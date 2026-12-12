@@ -1,8 +1,9 @@
 # Sits between Codex and gpt-oss-120b on Azure, and works around three problems:
 #
-# 1. In coding sessions gpt-oss-120b calls tools it was trained with, repo_browser.* and container.exec, which Codex
-#    doesn't offer. Azure drops calls to tools that aren't in the request, so the reply comes back empty and Codex stops.
-#    The shim offers those tools in every request, and rewrites calls to them as exec_command calls, which Codex runs.
+# 1. In coding sessions gpt-oss-120b calls tools it was trained with, repo_browser.*, container.exec and apply_patch,
+#    which Codex doesn't offer. Azure drops calls to tools that aren't in the request, so the reply comes back empty and
+#    Codex stops. The shim offers those tools in every request, and rewrites calls to them as exec_command calls, which
+#    Codex runs (it applies an apply_patch heredoc itself).
 # 2. Some calls come back as the end of the reasoning text instead, with the tool's name lost: the model wrote them on
 #    its analysis channel, which Azure doesn't parse for tool calls. When a reply has no call and no text, the shim
 #    recovers a call from a JSON object at the end of the reasoning, guessing the tool from the argument names.
@@ -35,6 +36,13 @@ TRAINED_TOOLS = [
     {"type": "namespace", "name": "container", "description": "Run commands in the working directory.", "tools": [
         {"type": "function", "name": "exec", "description": "Run a command, given as a list of arguments.",
          "parameters": schema({"cmd": {"type": "array", "items": {"type": "string"}}})}]},
+    # Codex used to offer gpt-oss this JSON version of its apply_patch tool; it now offers only a freeform one, if any.
+    {"type": "function", "name": "apply_patch", "description": (
+        "Edit files with a patch. The input starts with '*** Begin Patch' and ends with '*** End Patch'. In between, "
+        "each file starts with '*** Add File: <path>' (then every line of the new file, prefixed with +), "
+        "'*** Delete File: <path>', or '*** Update File: <path>' (then hunks that start with '@@', with context lines "
+        "prefixed with a space, removed lines with - and added lines with +)."),
+     "parameters": schema({"input": {"type": "string", "description": "The whole patch."}})},
 ]
 
 
@@ -45,9 +53,17 @@ def number(value, default):
         return default
 
 
+def patch_command(patch):
+    """An apply_patch heredoc, which Codex applies itself when it sees one in exec_command."""
+    return "apply_patch <<'PATCH_EOF'\n" + patch.strip("\n") + "\nPATCH_EOF"
+
+
 def as_shell(namespace, name, args):
     """The shell command that does what a call to a trained tool asks, or None for tools the shim doesn't know."""
     q = shlex.quote
+    if (namespace, name) == (None, "apply_patch"):
+        patch = args.get("input") or args.get("patch")
+        return patch_command(patch) if isinstance(patch, str) and patch.strip() else None
     if (namespace, name) == ("repo_browser", "print_tree"):
         return (f"find {q(args.get('path') or '.')} -maxdepth {number(args.get('depth'), 3)} "
                 "-not -path '*/.git' -not -path '*/.git/*' -not -path '*/node_modules/*' | sort | head -500")
@@ -60,19 +76,23 @@ def as_shell(namespace, name, args):
                 f"-- {q(args.get('path') or '.')} | head -200")
     if (namespace, name) == ("container", "exec"):
         cmd = args.get("cmd") or args.get("command") or ""
+        if isinstance(cmd, list) and len(cmd) == 2 and cmd[0] in ("apply_patch", "applypatch"):
+            return patch_command(cmd[1])
         return shlex.join(cmd) if isinstance(cmd, list) else str(cmd)
     return None
 
 
 def rewritten(item):
     """An exec_command version of a function call to a trained tool, or None if the item isn't one."""
-    if item.get("type") != "function_call" or not item.get("namespace"):
+    namespace, name = item.get("namespace"), item.get("name")
+    if item.get("type") != "function_call" or not (namespace or name == "apply_patch"):
         return None
+    raw = item.get("arguments") or "{}"
     try:
-        args = json.loads(item.get("arguments") or "{}")
+        args = json.loads(raw, strict=False)
     except ValueError:
-        args = {}
-    cmd = as_shell(item["namespace"], item.get("name"), args if isinstance(args, dict) else {})
+        args = {"input": raw} if name == "apply_patch" else {}  # a bare patch instead of JSON
+    cmd = as_shell(namespace, name, args if isinstance(args, dict) else {})
     if cmd is None:
         return None
     new = {k: v for k, v in item.items() if k != "namespace"}
@@ -85,7 +105,7 @@ def trailing_json(text):
     text = text.rstrip()
     if not text.endswith("}"):
         return None
-    decoder = json.JSONDecoder()
+    decoder = json.JSONDecoder(strict=False)  # models often leave raw newlines and tabs in JSON strings
     for i, ch in enumerate(text):
         if ch == "{":
             try:
@@ -102,6 +122,8 @@ def guess_tool(args):
     keys = set(args)
     if "cmd" in keys:
         return ("container", "exec") if isinstance(args["cmd"], list) else (None, "exec_command")
+    if keys & {"input", "patch"}:
+        return None, "apply_patch"
     if "session_id" in keys:
         return None, "write_stdin"
     if keys & {"line_start", "line_end"}:
@@ -121,15 +143,18 @@ def recovered(item):
     if item.get("type") != "reasoning":
         return None
     parts = (item.get("summary") or []) + (item.get("content") or [])
-    args = trailing_json("".join(p.get("text", "") for p in parts if isinstance(p, dict)))
+    text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+    args = trailing_json(text)
     tool = guess_tool(args) if args else None
+    if tool is None and text.rstrip().endswith("*** End Patch") and "*** Begin Patch" in text:
+        args, tool = {"input": text[text.rindex("*** Begin Patch"):].rstrip()}, (None, "apply_patch")  # a bare patch
     if tool is None:
         return None
     namespace, name = tool
     call = {"type": "function_call", "call_id": f"call_shim_{uuid.uuid4().hex[:24]}", "status": "completed",
             "name": name, "arguments": json.dumps(args)}
-    if namespace:
-        call = rewritten(dict(call, namespace=namespace))
+    if namespace or name == "apply_patch":
+        call = rewritten(dict(call, namespace=namespace) if namespace else call)
     return (call, f"{namespace}.{name}" if namespace else name) if call else None
 
 
@@ -174,7 +199,7 @@ def rewrite_stream(raw):
             elif t == "response.output_item.added":
                 e["item"] = dict(done[item_id], arguments="")
             elif t == "response.output_item.done":
-                calls.append(f"{e['item']['namespace']}.{e['item'].get('name')}")
+                calls.append(".".join(filter(None, (e["item"].get("namespace"), e["item"].get("name")))))
                 e["item"] = done[item_id]
         if t in ("response.completed", "response.incomplete") and "response" in e:
             e["response"]["output"] = [done.get(i.get("id"), i) for i in e["response"].get("output", [])]
