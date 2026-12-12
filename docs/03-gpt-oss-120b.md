@@ -1,0 +1,108 @@
+# 3. gpt-oss-120b as the factory's worker model
+
+> **Question:** gpt-oss-120b is the model this subscription has the most quota for. Is it good enough to write reasonably correct code under Opus' guidance, and how far will $100 a month go?
+
+Researched with Claude on 2026-12-12, from the subscription's own quota data, the Azure price list and published evaluations. Prices, quotas and terms change often, so re-check before relying on a number.
+
+**Short answer:** it's worth using, for narrow jobs. It's the strongest coding model this subscription can deploy, and $100 buys more tokens than one person can review, so money isn't what limits it: quality is. In independent tests it resolves about a quarter of SWE-bench's real GitHub issues on its own, far behind frontier models. Give it small tasks that tests can check, plus reviews as the second model family, and keep Opus for planning, hard changes and final review.
+
+## What the subscription can use
+
+Quotas read from the subscription on 2026-12-12, for pay-as-you-go deployments of text models:
+
+| Model | Deployment type | Tokens/min | Requests/min | Retires |
+|---|---|---|---|---|
+| `gpt-oss-120b` | Global Standard | 5M | 5K | 2027-09-15 |
+| `gpt-4.1-mini` | Global Standard | 200K | 200 | 2027-04-14 |
+| Llama 3.3 70B, Llama 4 Scout | Global Standard | 20K each | 20 | none set |
+| `mistral-small-2503`, `Codestral-2501` | Global Standard | 20K each | 20 | 2027-02-15 |
+| Phi-4 family | Global Standard | 20K each | 20 | 2027-01-17 |
+| `gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano` | Batch | 90K tokens queued at a time | | 2027-04-14 |
+
+- **Every GPT-5.x and GPT-6 model has zero quota**, including `gpt-6.2-astra` and the Codex models. So [note 02](02-azure-ai-options.md)'s Astra reviews and Codex night shift on GPT models won't work on this subscription. Claude, Grok, DeepSeek, Kimi and Mistral Large 3 are also at zero.
+- **The subscription looks like it's in the Free tier (Tier 0).** Its shared-pool limits match Microsoft's Tier 0 table exactly: 200K for `gpt-4.1-mini`, 100K for `o4-mini` and 0 for `gpt-5-mini` ([quota tiers](https://learn.microsoft.com/azure/foundry/openai/quotas-limits#quota-tiers)). That's an inference: the `quotaTiers` API returned nothing with the read-only quota role. Free-tier subscriptions can't request more quota, but Microsoft upgrades tiers automatically based on usage and payment history.
+- `o4-mini` also has quota, but its retirement date (2026-11-19) has passed.
+- Larger figures of 250K–500K for the gpt-4.1 family and `o4-mini` apply only to fine-tuned deployments.
+- Global Standard quota is one pool for the whole subscription, not one per region.
+
+## Prices
+
+List prices from the Azure Retail Prices API on 2026-12-12, in USD per million tokens:
+
+| Model | Input | Cached input | Output |
+|---|---|---|---|
+| `gpt-oss-120b` | $0.15 | none listed | $0.60 |
+| `gpt-4.1-mini` | $0.40 | $0.10 | $1.60 |
+| Llama 4 Scout | $0.16 | none listed | $0.64 |
+| Phi-4 | $0.125 | none listed | $0.50 |
+| `Codestral-2501` | $0.30 | none listed | $0.90 |
+| `gpt-4.1`, batch (its only usable option here) | $1.00 | | $4.00 |
+
+These are Global Standard prices. Data Zone deployments cost about 10% more.
+
+## How good is it at coding?
+
+gpt-oss-120b is an open-weight reasoning model from OpenAI. It's a mixture-of-experts model with 117B parameters, about 5.1B of them active per token, and three reasoning-effort settings ([model card](https://arxiv.org/abs/2508.10925)). On Azure it has a 131K-token context window, function calling and structured outputs, and its training data stops at May 31, 2024 ([Azure model page](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure#gpt-oss)).
+
+| Evaluation | Score | Source |
+|---|---|---|
+| SWE-bench Verified, OpenAI's own harness, high effort | 62.4% | [model card](https://arxiv.org/abs/2508.10925) |
+| SWE-bench Bash Only (independent leaderboard) | 26% | [2026 study](https://arxiv.org/abs/2604.00362), [llmrun.dev](https://llmrun.dev/model/openai-gpt-oss-120b/benchmarks) |
+| Terminal-Bench | 18.7% | [llmrun.dev](https://llmrun.dev/model/openai-gpt-oss-120b/benchmarks) (an aggregator) |
+| Aider Polyglot | 41.8% (best model tracked: 88%) | [Epoch AI](https://epoch.ai/models/gpt-oss-120b) |
+
+What that means for the factory:
+
+- **Trust the independent numbers.** OpenAI's 62.4% doesn't reproduce in other agent harnesses, according to the 2026 study and [community runs](https://github.com/SWE-agent/mini-swe-agent/issues/798). Unattended, expect something closer to a quarter of realistic issues fixed on the first try.
+- **It knows nothing after May 2024.** That includes Foundry's renames, newer Bicep functions like `deployer()`, and recent SDK versions. Tasks need to spell out the APIs it should use.
+- **It makes things up more often than OpenAI's larger models.** The model card reports more hallucination than `o4-mini` on OpenAI's factual-accuracy tests. Tests and reviews have to catch it.
+- **A strong planner does help.** Aider's architect mode, where one model plans and another writes the edits, set records with pairs like R1 planning and Sonnet editing ([architect mode](https://aider.chat/2024/09/26/architect.html), [R1 and Sonnet](https://aider.chat/2025/01/24/r1-sonnet.html)). The catch is that the more of the solution Opus writes into a task, the more of the Claude plan each task uses. The cheapest tasks are the ones where a test decides whether the code is right.
+
+## Where it fits
+
+Good jobs for it:
+
+- **Second-family reviewer** on every pull request, the role the AWS team gave Astra. It costs under a cent per review.
+- **Small, well-specified coding tasks with a test oracle.** duckdb-kql is close to ideal: Opus writes the issue with the expected behavior and a failing test against the Kusto emulator, gpt-oss writes the code, and CI decides.
+- **Several attempts per task.** With 5M tokens a minute, running three attempts and keeping one that passes is cheap.
+- **Chores:** labeling issues, summarizing CI logs, writing the 6-hour digest.
+
+Keep these for Claude: design, multi-file refactors, flaky or cross-cutting failures, anything that needs post-2024 APIs, and security-sensitive code.
+
+Guardrails:
+
+- Cap the turns per task, and hand a task to Claude after two failed attempts.
+- Keep diffs small, so Opus reviews stay cheap.
+- Track the pass rate, the cost per merged pull request and review rejections. Reconsider after about 20 tasks.
+
+## Connecting it to Codex
+
+- Codex CLI only speaks the Responses API now; its Chat Completions mode was [deprecated](https://github.com/openai/codex/discussions/7782). The gpt-oss model page lists only Chat Completions, but Microsoft's Responses API guide lists `gpt-oss-120b` as supported through a Foundry project endpoint ([supported models](https://learn.microsoft.com/azure/foundry/foundry-models/how-to/generate-responses#supported-foundry-models)). `gpt-oss-120b` needs a Foundry project to deploy anyway. Point Codex at `https://<resource>.services.ai.azure.com/api/projects/<project>/openai/v1` with `wire_api = "responses"`, as in Microsoft's [model router example](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-agents#codex). Microsoft doesn't document this exact pairing, so test it first.
+- Codex can't sign in to Azure with Entra ID, so it needs an API key ([Codex with Azure](https://learn.microsoft.com/azure/foundry/openai/how-to/codex#troubleshooting)). Keep the key in a GitHub secret, and add the Foundry cost control from note 02.
+- If Codex and gpt-oss don't work together, OpenCode can call Foundry through Chat Completions (same model router page).
+
+## How far $100 goes
+
+These are estimates. They assume agents resend their whole context on every turn, with no caching discount, since the price list has no cached rate for gpt-oss-120b.
+
+| Job | Tokens | Cost | Per $100 |
+|---|---|---|---|
+| Pull request review | 30K in, 4K out | under $0.01 | about 14,000 |
+| Small coding task | 20 turns averaging 25K tokens of context: 0.5M in, 30K out | about $0.09 | about 1,000 |
+| Larger coding task | 60 turns averaging 60K: 3.6M in, 120K out | about $0.61 | about 160 |
+
+- Failed attempts cost as much as successful ones, so with a weak model each merged change costs a few attempts' worth. Even so, note 02's $90 night-shift budget covers roughly 150 large or 1,000 small attempts a month, more than one person can review.
+- Quota isn't a constraint either: 5M tokens a minute allows about 80 requests a minute at 60K tokens each.
+- So the real limits are the model's quality, the Claude plan's capacity for planning and review, and your attention.
+
+## Other options
+
+- **`gpt-4.1-mini`** is the only other usable OpenAI model. It doesn't reason, its 200K tokens a minute allows only about three 60K-token requests a minute, and it retires in April 2027. It's not worth building on.
+- **Claude through Max's API credit.** If you choose Max, its $100–$200 a month of API credit could pay for a Claude worker, which is stronger than gpt-oss but billed outside Azure ([note 01](01-factory-plan.md)).
+- **A higher quota tier** would unlock the GPT-5 Codex models. Check the subscription's quotas every month or so.
+
+## Next steps
+
+1. Create a Foundry resource and project in the resource group, and deploy `gpt-oss-120b` with Global Standard.
+2. Run Codex CLI against the project endpoint on one duckdb-kql issue.
+3. Run 10–20 issues, and record the pass rate, cost and review effort.

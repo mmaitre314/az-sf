@@ -4,6 +4,8 @@
 
 Researched with Claude on 2026-12-12, following on from [note 01](01-factory-plan.md). Prices, quotas and terms change often, so re-check the linked sources before relying on a number.
 
+> **Update, 2026-12-12:** the subscription turned out to have no quota for any GPT-5.x or GPT-6 model, Astra and the Codex models included. [Note 03](03-gpt-oss-120b.md) looks at the best model it can use instead, with quotas and prices.
+
 **Short answer:** yes, a few Azure pieces are worth adding. The best one: the "Astra 6.2" reviewer in the AWS team's dashboard looks like OpenAI's `gpt-6.2-astra`, which Microsoft sells directly in Foundry. That means the AWS pairing could run on the Azure credit, with Claude writing the code and Astra reviewing it. First, though, check that the subscription gets quota for these models.
 
 ## Check this first: the quota tier

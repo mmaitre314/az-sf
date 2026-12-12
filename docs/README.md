@@ -6,6 +6,7 @@ Research notes for the factory, numbered in reading order, and the source materi
 |---|---|
 | [01-factory-plan.md](01-factory-plan.md) | What each resource allows, the AWS setup mapped to cheap equivalents, a first project and a first-weekend plan |
 | [02-azure-ai-options.md](02-azure-ai-options.md) | Which Azure AI services are worth using (GPT models in Foundry, Codex on Azure, Prompt Shields) and which to skip (SRE Agent) |
+| [03-gpt-oss-120b.md](03-gpt-oss-120b.md) | What the subscription can actually use (quotas and prices), and whether gpt-oss-120b is good enough to be the factory's worker model |
 | [transcript_steve.txt](transcript_steve.txt) | YouTube's auto-generated transcript of the AWS talk [*See how agent swarms built AI-native sheets and slides in AWS Quick*](https://youtu.be/ZvleA7rUqzs), by Steve and Pedrum |
 
 ## About the transcript
