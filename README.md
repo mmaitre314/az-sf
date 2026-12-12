@@ -4,9 +4,10 @@ This is a personal, low-cost take on the AI "software factory" AWS described in 
 
 ## Contents
 
-- [sources/transcript_steve.txt](sources/transcript_steve.txt): transcript of the AWS talk (see [sources/README.md](sources/README.md) for notes on it)
-- [notes/01-factory-plan.md](notes/01-factory-plan.md): what each resource allows, the AWS setup mapped to cheap equivalents, a first project and a first-weekend plan
-- [notes/02-azure-ai-options.md](notes/02-azure-ai-options.md): which Azure AI services are worth using (GPT models in Foundry, Codex on Azure, Prompt Shields) and which to skip (SRE Agent)
+- [docs/transcript_steve.txt](docs/transcript_steve.txt): transcript of the AWS talk (see [docs/README.md](docs/README.md) for notes on it)
+- [docs/01-factory-plan.md](docs/01-factory-plan.md): what each resource allows, the AWS setup mapped to cheap equivalents, a first project and a first-weekend plan
+- [docs/02-azure-ai-options.md](docs/02-azure-ai-options.md): which Azure AI services are worth using (GPT models in Foundry, Codex on Azure, Prompt Shields) and which to skip (SRE Agent)
+- [AGENTS.md](AGENTS.md): instructions for coding agents working in this repo, including how to keep private identifiers out of it
 
 ## Open questions
 

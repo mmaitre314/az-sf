@@ -1,6 +1,6 @@
 Transcript from:
 See how agent swarms built AI-native sheets and slides in AWS Quick
-https://youtu.be/ZvleA7rUqzs?si=Ogw8NAaZul5ASZiu
+https://youtu.be/ZvleA7rUqzs
 
 Chapter 1: Building with agent swarms
 0:000 seconds Hi, my name is Steve. I'm joined here by my colleague Pedrum. Today we're going to talk about how we used agent swarms to build the new quick sheets and quick

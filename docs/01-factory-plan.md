@@ -1,6 +1,6 @@
 # 1. A personal software factory: first plan
 
-> **Question:** I watched a YouTube video from AWS about an AI software factory ([transcript](../sources/transcript_steve.txt)) and I'd like to build my own personal version. It needs to be much cheaper and simpler, since I don't have the resources Steve's team had. I have a Claude subscription, an MSDN Azure subscription and GitHub (free). Brainstorm what I could do with that.
+> **Question:** I watched a YouTube video from AWS about an AI software factory ([transcript](transcript_steve.txt)) and I'd like to build my own personal version. It needs to be much cheaper and simpler, since I don't have the resources Steve's team had. I have a Claude subscription, an MSDN Azure subscription and GitHub (free). Brainstorm what I could do with that.
 
 Researched with Claude on 2026-12-12. Prices, quotas and terms change often, so re-check the linked sources before relying on a number.
 
