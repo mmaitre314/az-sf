@@ -1,7 +1,8 @@
 #!/bin/bash
 # Smoke test for Codex CLI with gpt-oss-120b on Azure, signed in as the container's managed identity. No API keys.
 # Runs inside the container that run-in-azure.sh starts. Needs AGENT_CLIENT_ID (the identity's client ID) and OPENAI_BASE_URL.
-# Optional settings in run.env: ONLY="t1-durations ...", SHIM= (empty, to turn the shim off), SHIM_ATTEMPTS=6, DEBUG=1.
+# Optional settings in run.env: ONLY="t1-durations ...", SHIM= (empty, to turn the shim off), SHIM_ATTEMPTS=6, DEBUG=1,
+# MEMORY=1 (MEMORY_TRIALS=5).
 set -u
 W=${WORK:-/work}   # the folder this bundle was unpacked in
 cd "$W"
@@ -57,6 +58,11 @@ for i in $(seq 1 40); do
   log "try $i: HTTP $code $(err out/probe.json)"; sleep 15
 done
 [ -n "$ok" ] || { log "giving up: no access to the model"; exit 1; }
+
+if [ -n "${MEMORY:-}" ]; then
+  log "== probe: does the model get its own reasoning back between tool calls?"
+  python3 probes/memory.py "$OPENAI_BASE_URL" "${MEMORY_TRIALS:-5}"
+fi
 
 log "== probe: tool call round trip with store=false and encrypted reasoning"
 fn='{"type":"function","name":"get_weather","description":"Get the weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false}}'

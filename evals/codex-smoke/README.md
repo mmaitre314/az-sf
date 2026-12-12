@@ -26,6 +26,7 @@ Settings go in a `run.env` file next to `run.sh`:
 - `SHIM=`: turn off the shim (see below), to see Codex fail without it.
 - `SHIM_ATTEMPTS=6`: how many times the shim sends a request whose reply comes back empty.
 - `DEBUG=1`: log every request and response between Codex and Azure, without headers, and print a digest after each task, with the end of the reasoning text of each reply that came back empty.
+- `MEMORY=1`: before the tasks, check whether the model gets its own reasoning back between tool calls, with [probes/memory.py](probes/memory.py). `ONLY=none` runs the probes alone.
 
 ## How the pieces fit
 
