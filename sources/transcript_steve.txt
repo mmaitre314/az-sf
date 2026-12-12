@@ -1,0 +1,140 @@
+Transcript from:
+See how agent swarms built AI-native sheets and slides in AWS Quick
+https://youtu.be/ZvleA7rUqzs?si=Ogw8NAaZul5ASZiu
+
+Chapter 1: Building with agent swarms
+0:000 seconds Hi, my name is Steve. I'm joined here by my colleague Pedrum. Today we're going to talk about how we used agent swarms to build the new quick sheets and quick
+0:088 seconds slides feature for sheets. We thought it was really important that this is a fullfeatured spreadsheet engine. You can do pivot tables and pivot charts,
+0:1414 seconds conditional formatting, have access to 500 functions including all of the statistical and financial functions.
+0:2121 seconds Same is true for slides. We wanted it to be a professional slides solution with keynote style animations and the ability
+0:2929 seconds for agents and humans to collaborate to come up with the best way to present your ideas having speaker mode and uh
+0:3737 seconds speaker notes all the features that you expect for a from a professional slide uh solution. So how do we build it?
+Chapter 2: The factory model
+0:4343 seconds Well, we used agent swarms with a software factory. Uh the first thing that we did was we wanted there to be one factory and swarm per project, not
+0:5050 seconds per person. Here we could bring humans together uh to collaborate and build uh the solution uh together uh using uh
+1:001 minutekind of one set of rules uh one memory shared by the swarm uh and um uh all be able to collaborate uh in the open
+1:071 minute, 7 seconds inside of a of a of a chat room. So in this way uh the different stakeholders including engineering, PM and UX could
+1:151 minute, 15 seconds all collaborate together using the same swarm.
+Chapter 3: The role of the coordinator
+1:191 minute, 19 seconds So how do we do that? Well, we had one coordinator in one of our swarms that was called Rusty. So Rusty would be in
+1:271 minute, 27 seconds charge of talking to the humans, getting all of the rules, getting the new work that should happen, and then also coordinating that against hundreds of
+1:361 minute, 36 seconds agents that were running concurrently in their own lanes.
+1:401 minute, 40 seconds Rusty would keep the work moving, would review the patches, would judge the results, would respond to humans asking
+1:471 minute, 47 seconds for status updates, would create little videos to show show the progress, the current state of the product.
+1:551 minute, 55 seconds Rusty would also manage the merge queue and the build fleet. At the end of the day, Rusty is just coordinating across
+2:032 minutes, 3 seconds the human and agent teammates who are working together to build this software.
+Chapter 4: Infrastructure and security
+2:082 minutes, 8 seconds For each of the agents that's actually running to build the actual code or to do research from what a human asked for,
+2:162 minutes, 16 seconds those ran inside of lanes that ran in a little sandbox. So for each of those individual agents, they're running in a sealed sandbox that has no sensitive
+2:252 minutes, 25 seconds credentials. It has no access to the outside network. Everything that it wants to do has to go through a proxy which has strict guard rails that we can
+2:322 minutes, 32 seconds control. That proxy both constrains what each agent is allowed to do with the outside world and also provides some
+2:412 minutes, 41 seconds common services like a mailbox approach where agents can talk to each other and exchange information through through mailboxes both with the coordinator and
+2:482 minutes, 48 seconds with each other. When the agents want to actually get work done to build or to test their software, they can offload that to a build fleet uh that's running.
+2:572 minutes, 57 seconds So the sandbox provides that isolation that gives us confidence that we can run a lot of these agents autonomously.
+Chapter 5: Pipeline and performance
+3:033 minutes, 3 seconds When they're writing any particular feature, they write the code and then they have that code reviewed by two different agents. One, in our case, one was stable based and one was Astrobased.
+3:153 minutes, 15 seconds By having two different model families, we think we got a better overall review of that code. There was a small gate that ran a subset of the tests to make
+3:233 minutes, 23 seconds sure that it was conforming to our core acceptance tests and conforming to all of our llinter rules and then it would push that to Maine. After things went
+3:303 minutes, 30 seconds through and merged into Maine, we had a separate more comprehensive set of acceptance tests that ran the full battery of the entire product experience
+3:383 minutes, 38 seconds and when they found new problems, they would file those to as new new issues for the factory to go work on. This allowed us to achieve a high throughput.
+3:463 minutes, 46 seconds Uh we averaged about 50 merges to main per hour which represented uh about 100 or a little over 100 commits per hour.
+3:533 minutes, 53 seconds Um and in the background we had um uh recursive self-improvement loops that were trying to optimize the factory itself. And for those they were trying
+4:014 minutes, 1 secondto balance um goals like keeping Maine green with minimizing the amount of time uh in this local gate that ran before we
+4:094 minutes, 9 seconds uh merged into Maine. Now, Pedrum will show some examples of what it's actually like to interact with Rusty in the Swarm.
+Chapter 6: Human-agent collaboration
+4:174 minutes, 17 seconds Thank you, Steve. I want to show you the future of building here. We're building slides and sheets as part of AWS quick line of products.
+4:264 minutes, 26 seconds Every single major feature like a slides or sheets get their own Slack channel and everybody contributes and builds within the Slack channel. Nobody ever
+4:354 minutes, 35 seconds leaves the Slack channel to an ID or AD or use a terminal. We always start with a spec. We delegate permission to other
+4:434 minutes, 43 seconds people and judgment to other people as and when they join and if they're part of the part of this effort. And there are other agents beside Rusty, which is
+4:524 minutes, 52 seconds the main agent that is the factory agent that are participating in the channel.
+4:564 minutes, 56 seconds For example, Cliff is our UX agent that understands the design language of the product and can help Rusty decide whether or not what it is building meets
+5:045 minutes, 4 seconds the UX set of criteria we have for the product. The last point to make here before I show you is that everything happens in the open. These Slack
+5:125 minutes, 12 seconds channels are public. They're accessible to anybody within Amazon. They can join and they can observe what happens. It only takes instructions of anybody who
+5:205 minutes, 20 seconds has permission to instruct it though within that channel. So in the case of the slides one, we had 65 people in a single Slack room all working with 10
+5:285 minutes, 28 seconds agents in there and Rusty is the main agent that is building. You can see Rusty here um talking to people and talking to other agents. Let's meet some of these agents.
+Chapter 7: Managing specifications
+5:385 minutes, 38 seconds Um Brad is our director of design. He introduced Glyph to Rusty and told Rusty that he can listen to Glyph as his
+5:475 minutes, 47 seconds design counterpart. These are some of the other agents that are within that particular channel. We always start with
+5:555 minutes, 55 seconds the spec. Spec is incredibly important, right? So we had a lot of back and forth with Rusty and our PM organization to
+6:026 minutes, 2 seconds decide on the spec. So you see here that we went back and forth on the spec. The spec was shared over Slack canvas and here you see Joe's our director of
+6:116 minutes, 11 seconds product had bunch of feedback to provide. So he provided the feedback and they go back and forth and continuously update the product spec. Who gets to
+6:206 minutes, 20 seconds sign up? There were four yeses before you started building anything. So I asked the team, hey, are we ready to go building? And and the PM team and everybody else said, yep, look, let's
+6:296 minutes, 29 seconds start building. and ask Russy to start building with a huge swarm of agents on it.
+6:356 minutes, 35 seconds Everything is converted to GitHub issues, every product definition requirement and then each of them gets a
+Chapter 8: Decision making process
+6:426 minutes, 42 seconds design document associated with it and that was the design that was being shared. Right? So we go back and forth on the actual architecture of it. Here
+6:506 minutes, 50 seconds you see I've given Joe's our director of product access to be able to direct RSD on any product questions. product
+6:576 minutes, 57 seconds decides on the product. Design decides on design questions and so on. Here I'm giving also Rea, another PM on the team, access to define product definition and
+7:067 minutes, 6 seconds Brad here, our director of design to be able to direct UX decisions. Anyone can come along and ask questions.
+7:157 minutes, 15 seconds Russy here is being asked by Joe's, our director of product. Hey, what are all the product questions waiting on me?
+7:207 minutes, 20 seconds Right? And then Joe can respond to those product questions immediately. This is a really interesting thread where Russia has a bunch of design signoff questions.
+7:287 minutes, 28 seconds So he posts those screenshots and you see our director of design Brad himself responds to some of it saying hey this
+7:367 minutes, 36 seconds doesn't look right and it's asking Cliff to jump in and help out and you see Cliff is now responding to Rusty with hey I need it to look like this and so
+7:447 minutes, 44 seconds on and and Rusty is then listening to that and go back and forth right it's very interesting to watch agents work with agents. So Russian Glyphy um we have threads that are very very long.
+Chapter 9: Inter-agent cooperation
+7:567 minutes, 56 seconds You see here that Rusty is just sharing pictures of what he has built and uh it wants to get design sign off from the
+8:048 minutes, 4 seconds designer. Um and you see he's sharing them all with Cliff and Cliff is responding with his feedback and once in a while you see Brad also jump in and provide some feedback.
+8:148 minutes, 14 seconds They don't really fully always trust each other. They validate each other's requests. So here Rusty said to Cliff, "Hey, you said something that was incorrect." And Cliff says, "Yeah,
+8:228 minutes, 22 seconds you're right." You see this one particular thread between Rusty and Cliff. Some of our people in there reached over a thousand
+8:308 minutes, 30 seconds replies and uh it decided to go start a new thread because it reached a thousand. It's very hard. So everything is built in the open with a set of
+Chapter 10: Governance and safety rules
+8:388 minutes, 38 seconds rules. Delegation is what moves the decisions. So here as you can see Joe's our director of product had instructed
+8:468 minutes, 46 seconds Rusty to design and add to the product the spec the ability to generate HTML decks as well as PPTx decks. But when he
+8:568 minutes, 56 seconds came back Russy had not built any of this into the product. So you ask hey why are there zero HTML decks? And Russ's response here is that hey yes you
+9:059 minutes, 5 seconds can define the product aspect but I only take instructions to build from the engineers right so it comes and ask me
+9:129 minutes, 12 seconds hey should I go build this and my response is hey actually you need to listen to Joe's right just listen to Joe's moving forward in these type of
+9:209 minutes, 20 seconds questions and it will do so from then on so if Joe's ask for something as long as it's defined in the spec it will go and build agents can also ask for new rules
+9:289 minutes, 28 seconds to be added so for example in this case you see that cliff Our design agent comes and says, "You know what? There is a new member of the team called Uchin.
+9:379 minutes, 37 seconds Make sure that they are tagged on anything to do with design as well as they can sign off on design request."
+9:449 minutes, 44 seconds And Russy responds in a really interesting manner. He says, "Okay, I'll tag them from now on, but you're not human. You can't delegate permission to
+9:529 minutes, 52 seconds somebody else, so I'm not going to listen to them signing off until my owner tells me to do so." Security and
+9:599 minutes, 59 seconds access is incredibly important. If there are security concerns or whatever agent always asks. So for example in this case it is asking may a tester insert a
+10:0810 minutes, 8 seconds picture into the uploaded preview. The preview decks are running on our infrastructure. So uploading an image can expose security risks. So it's
+10:1610 minutes, 16 seconds asking that questions providing a set of options and um as you see down here that I get to choose one of those options and it goes and builds against that. I can
+10:2410 minutes, 24 seconds also delegate ownership to other folks here. So here I'm delegating ownership of this entire factory to Nitan. So he
+10:3210 minutes, 32 seconds can also help. Here's another really interesting part. Anybody within Amazon can join any of these channels because they're publicly available within
+Chapter 11: Onboarding and transparency
+10:3910 minutes, 39 seconds Amazon. One of our leaders, James, joined and asked, "Hey, agents don't always follow rules, do they? How do you handle that?" And I want to show you how
+10:4710 minutes, 47 seconds Russ responded to this. It's really interesting. He says, "Hey, a lot of these rules are actually code when it matters. They get converted to code when it matters and they get checked.
+10:5710 minutes, 57 seconds When a new engineer joins the organization, the ramp up is pretty fast. They come in, they ask how Rusty works, they ask where we are with the
+11:0411 minutes, 4 seconds product, they ask about his architecture and Rusty just responds to all of their questions. Another interesting part is every 6 hours Rusty post what he has
+11:1211 minutes, 12 seconds done in the past 6 hours in the form of text and a video. So here is posting and it's a video of a set of slides that
+11:2011 minutes, 20 seconds generated and the work that he has completed. All right. A question I always get is how do I see the command center? Is there a command center? Is this some sort of a crew dashboard I can go to and see what the agents are up to?
+Chapter 12: Command center dashboard
+11:3111 minutes, 31 seconds Absolutely. As you're about to see here, there is this really interesting command center that ships as part of the
+11:3711 minutes, 37 seconds product. Here at the time where this screenshot was taken, there were 72 agents running for this particular factory. This is the one that is
+11:4511 minutes, 45 seconds building the sheets product and you can see how many tokens it's used in the past 24 hours. You can see the models it's using. It's using Fable 5.2 to
+11:5311 minutes, 53 seconds actually build the code. It's using Astra 6.2 to do the reviews and so on.
+11:5811 minutes, 58 seconds You can also see that all the lanes that are active. So everything that is getting built um you can see them all
+12:0512 minutes, 5 seconds here and and all the work that's happening there. And all the actual active agents are also shown down below and all the PRs on the right hand side
+12:1312 minutes, 13 seconds as you can see. Another super interesting part of this product is the notion of labs. This is when the product runs fully and then it takes screen
+Chapter 13: Automated testing labs
+12:2112 minutes, 21 seconds recordings of some of the key scenarios that it is testing. In this case you can see two sheets are running opening the
+12:2912 minutes, 29 seconds same worksheet and both of them are modifying at the same time. The one on the left hand side is doing a find and replace and the one on the right hand
+12:3712 minutes, 37 seconds side is actually modifying the sheet while the one on the left hand side is doing final replace. So you can see it's analyzing this entire recording and if
+12:4512 minutes, 45 seconds there are issues it files GitHub issues and goes and fixes them. The next thing I wanted to show you is all the work that happens in this case around
+12:5312 minutes, 53 seconds calculation functions. You see where we are. So it built this specific tab was added to the dashboard that is specific to this particular feature that's
+13:0213 minutes, 2 seconds getting built. So, so it's showing you how compatible we're with all the calculation functions. Here you can see
+13:0913 minutes, 9 seconds all the hardening work that's happening for each part of the product. You'll also see the red teaming that is running. You see all the fast tests that
+13:1813 minutes, 18 seconds are running on the right hand side and so on. That's awesome, Pedum. All right, I'm going to briefly just summarize some of the lessons that we learned. Uh, one of the things is these swarms are
+Chapter 14: Lessons learned
+13:2613 minutes, 26 seconds incredibly powerful. Um, they are also dangerous. they can easily spend a lot of tokens and a lot of money doing the wrong thing uh if you don't steer it
+13:3413 minutes, 34 seconds properly or have a good spec that you have uh built in advance. Kind of to summarize uh you can uh easily write a
+13:4113 minutes, 41 seconds good rule which uh kind of at scale across the swarm uh helps do a lot of good things or you can write a bad rule and then uh waste a lot of time uh in a
+13:5013 minutes, 50 seconds lot of um a lot of tokens. Um, so it's we found that it's uh very important uh to have high judgment uh and to uh steer
+13:5813 minutes, 58 seconds and to kind of quickly pay attention to uh what's going on in the swarm. Um here's a couple of very specific things that we learned. Uh one of which is um
+14:0814 minutes, 8 seconds it's u a set of lessons around um how we make sure the swarm can continue to keep moving forward. Um there were a lot of
+14:1614 minutes, 16 seconds iterations that we had to do um around do we go through a merge queue? Do we always have a linear history? Do we allow Maine to go red? And we found that
+14:2414 minutes, 24 seconds actually allowing Maine to go red a couple times a day, as long as we have the right mechanisms to detect it and improve it and uh make sure that things don't flow downstream before they go
+14:3214 minutes, 32 seconds through a full acceptance test, uh allowed us to get higher throughput. We kind of saved that full battery of acceptance tests uh to run against a
+14:3914 minutes, 39 seconds batch of commits uh rather than forcing it through every single one. Um, another family of of lessons that we learned is
+14:4614 minutes, 46 seconds all around keeping the swarm moving um and uh not letting things linger. Um, so, uh, unchecked, it was very easy for,
+14:5414 minutes, 54 seconds uh, either different work to stall or, uh, for Rusty to forget to keep up with something. And so, we developed a bunch
+15:0115 minutes, 1 secondof mechanisms to write down goals and, uh, decisions and have loops that would kind of automate those. Um, we also had
+15:0915 minutes, 9 seconds a couple of uh of just miscellaneous learnings. Uh, like for example, uh, it was very easy for us to uh, uh, step into uh, pitfalls around having disks
+15:1715 minutes, 17 seconds uh, get full. And so we had to create routines uh that um would uh clean them up uh automatically over time. Uh overall we ended up learning dozens and
+15:2615 minutes, 26 seconds dozens of these lessons which turned into um enforcement and improvements in the factory itself. Um and the overall
+15:3315 minutes, 33 seconds lesson to take away from this is that essentially we treat the swarm just like another teammate. Uh it's important to give the right goals uh to set the right context and to get progress reports so
+15:4215 minutes, 42 seconds that you can easily uh intervene when early when things are uh not going in the in the right direction. Exo.
+
+Sync to video time
