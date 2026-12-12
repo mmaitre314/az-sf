@@ -1,6 +1,6 @@
 // A Foundry resource with one project and a pay-as-you-go gpt-oss-120b deployment.
-// No API keys: callers sign in with Microsoft Entra ID, and a policy denies AI Services
-// or AI Search resources in this resource group that turn keys back on.
+// No API keys: callers sign in with Microsoft Entra ID, and policies deny AI Services, AI Search
+// or storage accounts in this resource group that turn keys back on.
 // Deploy at resource-group scope: see AGENTS.md for the commands.
 
 @description('Region for the Foundry resource and the agents\' identity. gpt-oss-120b Global Standard isn\'t offered everywhere: as of December 2026, westus2, westcentralus, ukwest and japanwest.')
@@ -43,6 +43,26 @@ resource denyKeys 'Microsoft.Authorization/policyAssignments@2025-03-01' = {
     nonComplianceMessages: [
       {
         message: 'API keys aren\'t allowed here. Set disableLocalAuth to true and sign in with Microsoft Entra ID.'
+      }
+    ]
+  }
+}
+
+// Built-in policy "Storage accounts should prevent shared key access", the same guard for storage accounts and SAS tokens
+// signed with their keys. Nothing here uses storage yet; this keeps any account added later keyless.
+resource denyStorageKeys 'Microsoft.Authorization/policyAssignments@2025-03-01' = {
+  name: 'deny-storage-keys'
+  properties: {
+    displayName: 'Deny shared key access on storage accounts'
+    policyDefinitionId: tenantResourceId('Microsoft.Authorization/policyDefinitions', '8c6a50c6-9ffd-4ae7-986f-5fa6111f9a54')
+    parameters: {
+      effect: {
+        value: 'Deny'
+      }
+    }
+    nonComplianceMessages: [
+      {
+        message: 'Shared keys aren\'t allowed here. Set allowSharedKeyAccess to false and sign in with Microsoft Entra ID.'
       }
     ]
   }
