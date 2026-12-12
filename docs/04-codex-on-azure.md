@@ -4,7 +4,7 @@
 
 Tested with Claude on 2026-12-12: Codex CLI 0.177.3, gpt-oss-120b version 1 on Global Standard in westus2, and a Foundry resource with keys turned off ([infra/main.bicep](../infra/main.bicep)). Codex ran in an Azure container signed in as a managed identity ([evals/codex-smoke](../evals/codex-smoke/)). Codex and Azure both change fast, so re-run the smoke test before relying on this.
 
-**Short answer:** signing in works, coding doesn't yet. Codex gets an Entra token by running a command, and the resource refuses keys. But Azure loses many of gpt-oss-120b's tool calls, so Codex stops after a step or two. A shim that recovers the lost calls keeps the agent going for minutes, but in the first test it read the code over and over and never changed it. Testing continues.
+**Short answer:** signing in works, coding doesn't yet. Codex gets an Entra token by running a command, and the resource refuses keys. But Azure loses many of gpt-oss-120b's tool calls, so Codex stops after a step or two, and it doesn't give the model back its own reasoning between steps. A shim recovers the lost calls and keeps the agent going for minutes, but in every test so far it re-read the code over and over and changed nothing. A run with edits enabled is going.
 
 ## Signing in without keys
 
@@ -42,9 +42,9 @@ enabled = false
 
 Azure accepted everything else Codex sends, too: `store: false` with encrypted reasoning, `client_metadata`, `prompt_cache_key`, and its `namespace` tool type. A two-turn tool call round trip worked.
 
-## Problem: Azure loses gpt-oss-120b's tool calls
+## Problem: Azure loses gpt-oss-120b's tool calls, and its reasoning
 
-Out of the box, Codex stopped within seconds on every task, having changed nothing. A logging proxy showed why. Azure answered the first request with a reasoning item ("First, explore repository.") followed by an empty message instead of a tool call, and Codex took the empty message as the end of the turn. There turned out to be two causes.
+Out of the box, Codex stopped within seconds on every task, having changed nothing. A logging proxy showed why. Azure answered the first request with a reasoning item ("First, explore repository.") followed by an empty message instead of a tool call, and Codex took the empty message as the end of the turn. Working through it turned up three separate problems.
 
 ### 1. Calls to tools Codex doesn't offer are dropped
 
@@ -60,25 +60,33 @@ Replaying Codex's first request, unchanged and with one change at a time, found 
 
 In a coding session gpt-oss-120b reaches for tools it was trained with, `repo_browser.*` above all. Codex doesn't offer them, and Azure silently drops calls to tools that aren't in the request. Retrying doesn't fix it: with a shim that only retried empty replies, every task stalled on its second step after eight empty replies in a row.
 
+The same goes for editing. Codex used to offer gpt-oss a JSON `apply_patch` tool, but version 0.177.3 offers this model none, only `exec_command` and a few others. Every time the agent got as far as an edit, its reasoning ended at "Now apply patch." and the reply came back empty: the call to the missing tool was dropped.
+
 ### 2. Some calls come back as reasoning text
 
 With the trained tools offered, the first step worked on every task, and the second still came back empty six times in a row. This time the call was in the reply, but as the end of the reasoning text, with the tool's name gone:
 
 > We see the repository: durations/\_\_init\_\_.py, tests/test_durations.py. Open durations/\_\_init\_\_.py.`{"path":"durations/__init__.py","line_start":1,"line_end":400}`
 
-gpt-oss writes its reasoning on an *analysis* channel and function calls on a *commentary* channel. But, as the [harmony format guide](https://developers.openai.com/cookbook/articles/openai-harmony) puts it, "built-in tools will normally be triggered on the analysis channel", and the model most likely treated `repo_browser` as one of them. Azure apparently only parses the commentary channel for calls, so this one came back as reasoning text. Other agent frameworks hit similar failures with this model ([LangChain forum](https://forum.langchain.com/t/harmony-response-format-sometimes-outputted-when-using-gpt-oss-120b-as-an-agent/2554)).
+gpt-oss writes its reasoning on an *analysis* channel and function calls on a *commentary* channel. But, as the [harmony format guide](https://developers.openai.com/cookbook/articles/openai-harmony) puts it, "built-in tools will normally be triggered on the analysis channel", and the model most likely treated `repo_browser` as one of them. Azure apparently only parses the commentary channel for calls, so this one came back as reasoning text. After each task's first step almost every call went this way: 26 of the 29 calls in one run of the three tasks. Other agent frameworks hit similar failures with this model ([LangChain forum](https://forum.langchain.com/t/harmony-response-format-sometimes-outputted-when-using-gpt-oss-120b-as-an-agent/2554)).
 
-### The fix
+### 3. The model doesn't get its reasoning back
 
-[shim/gpt_oss_shim.py](../evals/codex-smoke/shim/gpt_oss_shim.py) is a small local proxy between Codex and Azure. It does three things:
+With calls flowing, the agent ran 10 or 11 commands per task, but restarted its reasoning at every step ("We need to implement parse_duration...") and re-read the same files. gpt-oss is meant to see its earlier reasoning until it gives its final answer. Codex sends the reasoning back as encrypted items, as the Responses API asks when nothing is stored on the server.
 
-1. It adds the trained tools to each request, and rewrites calls to them as the equivalent `exec_command` shell commands (`find`, `cat -n | sed`, `grep`), which Codex runs.
-2. When a reply has no call and no text, it turns a JSON object at the end of the reasoning back into a call. It guesses the tool from the argument names: `cmd` means a command, `line_start` a file to open, `depth` a tree to print.
+[probes/memory.py](../evals/codex-smoke/probes/memory.py) checks whether that works. The model picks a secret number in its reasoning, calls a tool, then states the number. It never matched, in 6 usable trials: Azure accepts the encrypted items, and a summary-only form, but the model doesn't see them. Plain reasoning text is refused with a 400. So on Azure gpt-oss-120b plans from scratch after every tool call, and no request format tried changes that.
+
+### The shim
+
+[shim/gpt_oss_shim.py](../evals/codex-smoke/shim/gpt_oss_shim.py) is a small local proxy between Codex and Azure, for the first two problems. It does three things:
+
+1. It adds the trained tools to each request, `apply_patch` included, and rewrites calls to them as `exec_command` calls. Reads become `find`, `cat -n | sed` or `grep`. Edits become an `apply_patch` heredoc, which Codex spots and applies itself.
+2. When a reply has no call and no text, it turns a JSON object or a patch at the end of the reasoning back into a call. It guesses the tool from the argument names: `cmd` means a command, `line_start` a file to open, `depth` a tree to print, `input` a patch.
 3. It sends a reply that is still empty again, up to six times.
 
-Either way, the model then sees its calls as `exec_command` calls with their output.
+Either way, the model then sees its calls as `exec_command` calls with their output. Nothing in the shim can fix the third problem.
 
-Without the shim, Codex's `developer_instructions` setting can carry the instruction from the table, which halves the misses on the first step. It was only measured on that step, and does nothing for the second problem.
+Without the shim, Codex's `developer_instructions` setting can carry the instruction from the table, which halves the misses on the first step. It was only measured on that step, and does nothing for the other problems.
 
 ## Results
 
@@ -90,9 +98,10 @@ Tests passing after the agent's turn, out of 23 for `t1-durations` and 5 held-ou
 | Codex out of the box | 0 | 2 | 1 | 0–1 |
 | Shim that only retries empty replies | 0 | 2 | 1 | 1 |
 | Shim that also offers the trained tools | 0 | 2 | 1 | 1 |
-| Shim that also recovers calls from reasoning | 0 | running | running | 10 |
+| Shim that also recovers calls from reasoning | 0 | 2 | 1 | 10–11 |
+| Shim that also offers `apply_patch` | running | running | running | |
 
-With the full shim, `t1-durations` ran for four and a half minutes and $0.02. The agent listed the files, read the module and its tests, then listed and re-read them several more times without writing anything, until a reply came back empty six times in a row. Every other run so far ended within 20 seconds, for under $0.002 a task.
+With calls recovered from reasoning, each task ran for four to five minutes and about $0.02. The agent listed the files, read the code and the tests, then re-read them several more times, working the problem out afresh at each step. Each time it got to an edit, the reply came back empty, six times in a row, and the turn ended. Every earlier run ended within 20 seconds, for under $0.002 a task.
 
 ## What it means for the factory
 
