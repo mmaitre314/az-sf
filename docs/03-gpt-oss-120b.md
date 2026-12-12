@@ -63,7 +63,7 @@ What that means for the factory:
 Good jobs for it:
 
 - **Second-family reviewer** on every pull request, the role the AWS team gave Astra. It costs under a cent per review.
-- **Small, well-specified coding tasks with a test oracle.** duckdb-kql is close to ideal: Opus writes the issue with the expected behavior and a failing test against the Kusto emulator, gpt-oss writes the code, and CI decides.
+- **Small, well-specified coding tasks with a test oracle.** Opus writes the issue with the expected behavior and a failing test, gpt-oss writes the code, and CI decides. Any project with a fast test suite can work this way.
 - **Several attempts per task.** With 5M tokens a minute, running three attempts and keeping one that passes is cheap.
 - **Chores:** labeling issues, summarizing CI logs, writing the 6-hour digest.
 
@@ -77,9 +77,12 @@ Guardrails:
 
 ## Connecting it to Codex
 
-- Codex CLI only speaks the Responses API now; its Chat Completions mode was [deprecated](https://github.com/openai/codex/discussions/7782). The gpt-oss model page lists only Chat Completions, but Microsoft's Responses API guide lists `gpt-oss-120b` as supported through a Foundry project endpoint ([supported models](https://learn.microsoft.com/azure/foundry/foundry-models/how-to/generate-responses#supported-foundry-models)). `gpt-oss-120b` needs a Foundry project to deploy anyway. Point Codex at `https://<resource>.services.ai.azure.com/api/projects/<project>/openai/v1` with `wire_api = "responses"`, as in Microsoft's [model router example](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-agents#codex). Microsoft doesn't document this exact pairing, so test it first.
-- Codex can't sign in to Azure with Entra ID, so it needs an API key ([Codex with Azure](https://learn.microsoft.com/azure/foundry/openai/how-to/codex#troubleshooting)). Keep the key in a GitHub secret, and add the Foundry cost control from note 02.
-- If Codex and gpt-oss don't work together, OpenCode can call Foundry through Chat Completions (same model router page).
+Tested on 2026-12-12: see [note 04](04-codex-on-azure.md).
+
+- Codex CLI only speaks the Responses API now; its Chat Completions mode was [deprecated](https://github.com/openai/codex/discussions/7782). The gpt-oss model page lists only Chat Completions, but the Responses API works with `gpt-oss-120b`, as Microsoft's Responses API guide says ([supported models](https://learn.microsoft.com/azure/foundry/foundry-models/how-to/generate-responses#supported-foundry-models)).
+- Point Codex at the resource's endpoint, `https://<resource>.openai.azure.com/openai/v1`, with `wire_api = "responses"`. The project endpoint answered `DeploymentNotFound`.
+- Codex signs in with Entra ID through a token command, so it doesn't need an API key, whatever Microsoft's [Codex page](https://learn.microsoft.com/azure/foundry/openai/how-to/codex#troubleshooting) says.
+- Azure loses some of gpt-oss-120b's tool calls, which stalls Codex after a step or two. It drops calls to tools the model was trained with but Codex doesn't offer, and returns some other calls as reasoning text. A small shim between them works around both. Chat Completions drops the first kind too, so switching to a harness that uses it, such as OpenCode, wouldn't help.
 
 ## How far $100 goes
 
@@ -103,6 +106,6 @@ These are estimates. They assume agents resend their whole context on every turn
 
 ## Next steps
 
-1. Create a Foundry resource and project in the resource group, and deploy `gpt-oss-120b` with Global Standard.
-2. Run Codex CLI against the project endpoint on one duckdb-kql issue.
-3. Run 10–20 issues, and record the pass rate, cost and review effort.
+1. Done: a Foundry resource and project with `gpt-oss-120b` on Global Standard, with API keys turned off ([infra/main.bicep](../infra/main.bicep)).
+2. In progress: Codex CLI on three small tasks ([note 04](04-codex-on-azure.md)). Signing in with Entra ID works; the agent needs a shim to keep going, and hasn't finished a task yet.
+3. If it can finish them, run 10–20 real issues from a project through Codex and the shim, and record the pass rate, cost and review effort.
