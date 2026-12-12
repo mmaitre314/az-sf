@@ -1,0 +1,23 @@
+model = "gpt-oss-120b"
+model_provider = "azure"
+model_reasoning_effort = "high"
+web_search = "disabled"
+
+[model_providers.azure]
+name = "Azure AI Foundry (Entra ID)"
+base_url = "__OPENAI_BASE_URL__"
+wire_api = "responses"
+
+# Codex runs this command for a bearer token, and again when a request gets a 401. No API key.
+[model_providers.azure.auth]
+command = "__WORK__/bin/entra-token"
+refresh_interval_ms = 1800000
+
+# Fewer tools for a smaller model: no hosted web search, goals or sub-agents.
+[features]
+goals = false
+multi_agent = false
+
+# No usage analytics sent to OpenAI.
+[analytics]
+enabled = false

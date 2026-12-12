@@ -1,0 +1,269 @@
+# Sits between Codex and gpt-oss-120b on Azure, and works around three problems:
+#
+# 1. In coding sessions gpt-oss-120b calls tools it was trained with, repo_browser.* and container.exec, which Codex
+#    doesn't offer. Azure drops calls to tools that aren't in the request, so the reply comes back empty and Codex stops.
+#    The shim offers those tools in every request, and rewrites calls to them as exec_command calls, which Codex runs.
+# 2. Some calls come back as the end of the reasoning text instead, with the tool's name lost: the model wrote them on
+#    its analysis channel, which Azure doesn't parse for tool calls. When a reply has no call and no text, the shim
+#    recovers a call from a JSON object at the end of the reasoning, guessing the tool from the argument names.
+# 3. A reply that still holds neither a tool call nor any text is sent again, up to N times.
+#
+# Usage: python3 gpt_oss_shim.py PORT UPSTREAM_ORIGIN ATTEMPTS LOG_FILE
+# Requests pass through otherwise unchanged, Authorization header included. The log holds one line per request:
+# its path, the outcome of each try and the tool calls rewritten or recovered, never headers or content.
+import http.client, http.server, json, shlex, ssl, sys, threading, time, urllib.parse, uuid
+
+port, upstream, attempts, log_path = int(sys.argv[1]), urllib.parse.urlparse(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+lock = threading.Lock()
+HOP = {"host", "content-length", "accept-encoding", "connection", "transfer-encoding"}
+
+
+def schema(props):
+    return {"type": "object", "properties": props, "additionalProperties": False}
+
+
+TRAINED_TOOLS = [
+    {"type": "namespace", "name": "repo_browser", "description": "Browse the repository in the working directory.", "tools": [
+        {"type": "function", "name": "print_tree", "description": "Print the tree of files under a path.",
+         "parameters": schema({"path": {"type": "string"}, "depth": {"type": "integer"}})},
+        {"type": "function", "name": "open_file", "description": "Show a file's lines, numbered.",
+         "parameters": schema({"path": {"type": "string"}, "line_start": {"type": "integer"}, "line_end": {"type": "integer"}})},
+        {"type": "function", "name": "search", "description": "Search the files under a path for a regular expression.",
+         "parameters": schema({"query": {"type": "string"}, "path": {"type": "string"}})}]},
+    {"type": "namespace", "name": "container", "description": "Run commands in the working directory.", "tools": [
+        {"type": "function", "name": "exec", "description": "Run a command, given as a list of arguments.",
+         "parameters": schema({"cmd": {"type": "array", "items": {"type": "string"}}})}]},
+]
+
+
+def number(value, default):
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def as_shell(namespace, name, args):
+    """The shell command that does what a call to a trained tool asks, or None for tools the shim doesn't know."""
+    q = shlex.quote
+    if (namespace, name) == ("repo_browser", "print_tree"):
+        return (f"find {q(args.get('path') or '.')} -maxdepth {number(args.get('depth'), 3)} "
+                "-not -path '*/.git' -not -path '*/.git/*' -not -path '*/node_modules/*' | sort | head -500")
+    if (namespace, name) == ("repo_browser", "open_file"):
+        start = number(args.get("line_start"), 1)
+        end = max(start, number(args.get("line_end"), start + 399))
+        return f"cat -n -- {q(args.get('path') or '')} | sed -n '{start},{end}p'"
+    if (namespace, name) == ("repo_browser", "search"):
+        return (f"grep -rnE --exclude-dir=.git --exclude-dir=node_modules -e {q(str(args.get('query') or ''))} "
+                f"-- {q(args.get('path') or '.')} | head -200")
+    if (namespace, name) == ("container", "exec"):
+        cmd = args.get("cmd") or args.get("command") or ""
+        return shlex.join(cmd) if isinstance(cmd, list) else str(cmd)
+    return None
+
+
+def rewritten(item):
+    """An exec_command version of a function call to a trained tool, or None if the item isn't one."""
+    if item.get("type") != "function_call" or not item.get("namespace"):
+        return None
+    try:
+        args = json.loads(item.get("arguments") or "{}")
+    except ValueError:
+        args = {}
+    cmd = as_shell(item["namespace"], item.get("name"), args if isinstance(args, dict) else {})
+    if cmd is None:
+        return None
+    new = {k: v for k, v in item.items() if k != "namespace"}
+    new.update(name="exec_command", arguments=json.dumps({"cmd": cmd}))
+    return new
+
+
+def trailing_json(text):
+    """The JSON object that ends the text, or None."""
+    text = text.rstrip()
+    if not text.endswith("}"):
+        return None
+    decoder = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch == "{":
+            try:
+                value, end = decoder.raw_decode(text, i)
+            except ValueError:
+                continue
+            if end == len(text) and isinstance(value, dict):
+                return value
+    return None
+
+
+def guess_tool(args):
+    """(namespace, name) of the tool that takes these arguments, or None."""
+    keys = set(args)
+    if "cmd" in keys:
+        return ("container", "exec") if isinstance(args["cmd"], list) else (None, "exec_command")
+    if "session_id" in keys:
+        return None, "write_stdin"
+    if keys & {"line_start", "line_end"}:
+        return "repo_browser", "open_file"
+    if "depth" in keys:
+        return "repo_browser", "print_tree"
+    if "query" in keys:
+        return "repo_browser", "search"
+    if keys == {"path"}:
+        name = (args["path"] or ".").rstrip("/").rsplit("/", 1)[-1]
+        return ("repo_browser", "open_file") if "." in name.strip(".") else ("repo_browser", "print_tree")
+    return None
+
+
+def recovered(item):
+    """A function call made from a JSON object at the end of a reasoning item's text, and the tool guessed; or None."""
+    if item.get("type") != "reasoning":
+        return None
+    parts = (item.get("summary") or []) + (item.get("content") or [])
+    args = trailing_json("".join(p.get("text", "") for p in parts if isinstance(p, dict)))
+    tool = guess_tool(args) if args else None
+    if tool is None:
+        return None
+    namespace, name = tool
+    call = {"type": "function_call", "call_id": f"call_shim_{uuid.uuid4().hex[:24]}", "status": "completed",
+            "name": name, "arguments": json.dumps(args)}
+    if namespace:
+        call = rewritten(dict(call, namespace=namespace))
+    return (call, f"{namespace}.{name}" if namespace else name) if call else None
+
+
+def parse(raw):
+    events = []
+    for block in raw.decode("utf-8", "replace").split("\n\n"):
+        data = "\n".join(l[6:] for l in block.split("\n") if l.startswith("data: "))
+        try:
+            events.append(json.loads(data) if data else block)
+        except ValueError:
+            events.append(block)
+    return events
+
+
+def rewrite_stream(raw):
+    """Rewrites calls to trained tools in a Responses stream, and recovers calls left in the reasoning text.
+    Returns the new stream and the calls rewritten or recovered."""
+    events = parse(raw)
+    done = {}  # item id -> rewritten item, from the final version of each item
+    for e in events:
+        if isinstance(e, dict) and e.get("type") == "response.output_item.done":
+            new = rewritten(e["item"])
+            if new:
+                done[e["item"].get("id")] = new
+    if outcome(raw) == "empty":
+        events, label = recover(events)
+        if label:
+            return ("\n\n".join(f"event: {e['type']}\ndata: {json.dumps(e)}" if isinstance(e, dict) else e
+                                 for e in events) + "\n\n").encode(), [], [label]
+    out, calls = [], []
+    for e in events:
+        if not isinstance(e, dict):
+            if e.strip():
+                out.append(e)
+            continue
+        t, item_id = e.get("type"), e.get("item_id") or (e.get("item") or {}).get("id")
+        if item_id in done:
+            if t == "response.function_call_arguments.delta":
+                continue
+            if t == "response.function_call_arguments.done":
+                e["arguments"] = done[item_id]["arguments"]
+            elif t == "response.output_item.added":
+                e["item"] = dict(done[item_id], arguments="")
+            elif t == "response.output_item.done":
+                calls.append(f"{e['item']['namespace']}.{e['item'].get('name')}")
+                e["item"] = done[item_id]
+        if t in ("response.completed", "response.incomplete") and "response" in e:
+            e["response"]["output"] = [done.get(i.get("id"), i) for i in e["response"].get("output", [])]
+        out.append(f"event: {t}\ndata: {json.dumps(e)}")
+    return ("\n\n".join(out) + "\n\n").encode(), calls, []
+
+
+def recover(events):
+    """For a reply with no call and no text: replaces the empty message with a call recovered from the reasoning.
+    Returns the events, changed or not, and a label for the call recovered, or None."""
+    items = [e["item"] for e in events if isinstance(e, dict) and e.get("type") == "response.output_item.done"]
+    found = next((r for r in map(recovered, reversed(items)) if r), None)
+    if found is None:
+        return events, None
+    call, label = found
+    empty = {i["id"] for i in items if i.get("type") == "message" and i.get("id")}
+    index = next((e.get("output_index") for e in events if isinstance(e, dict) and e.get("type") == "response.output_item.added"
+                  and e["item"].get("id") in empty), len(items))
+    out = []
+    for e in events:
+        if not isinstance(e, dict):
+            if e.strip():
+                out.append(e)
+            continue
+        if (e.get("item_id") or (e.get("item") or {}).get("id")) in empty:
+            continue
+        if e.get("type") in ("response.completed", "response.incomplete") and "response" in e:
+            out.append({"type": "response.output_item.added", "output_index": index, "item": dict(call, arguments="")})
+            out.append({"type": "response.output_item.done", "output_index": index, "item": call})
+            e["response"]["output"] = [i for i in e["response"].get("output", []) if i.get("type") != "message"] + [call]
+        out.append(e)
+    return out, label
+
+
+def outcome(raw):
+    """'call', 'text' or 'empty' for a completed Responses stream; None if there's no completed response."""
+    final = None
+    for e in parse(raw):
+        if isinstance(e, dict) and e.get("type") == "response.completed":
+            final = e["response"]
+    if final is None:
+        return None
+    output = final.get("output", [])
+    if any(o.get("type") == "function_call" for o in output):
+        return "call"
+    texts = ("".join(c.get("text", "") for c in o.get("content") or [] if isinstance(c, dict))
+             for o in output if o.get("type") == "message")
+    return "text" if any(t.strip() for t in texts) else "empty"
+
+
+class Shim(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def relay(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n) if n else None
+        responses = self.command == "POST" and self.path.split("?")[0].endswith("/responses")
+        if responses and body and not self.headers.get("Content-Encoding"):
+            request = json.loads(body)
+            request["tools"] = request.get("tools", []) + TRAINED_TOOLS
+            body = json.dumps(request).encode()
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
+        tries, calls, recoveries = [], [], []
+        for _ in range(attempts if responses else 1):
+            conn = (http.client.HTTPConnection(upstream.hostname, upstream.port, timeout=900) if upstream.scheme == "http"  # tests
+                    else http.client.HTTPSConnection(upstream.hostname, 443, context=ssl.create_default_context(), timeout=900))
+            conn.request(self.command, self.path, body=body, headers=headers)
+            r = conn.getresponse()
+            raw = r.read()
+            result = None
+            if responses and r.status == 200:
+                raw, calls, recoveries = rewrite_stream(raw)
+                result = outcome(raw)
+            tries.append(result or str(r.status))
+            if result != "empty":
+                break
+        with lock, open(log_path, "a") as f:
+            f.write(json.dumps({"time": round(time.time(), 1), "path": self.path.split("?")[0], "tries": tries, "rewritten": calls,
+                                "recovered": recoveries}) + "\n")
+        self.send_response(r.status)
+        for k, v in r.getheaders():
+            if k.lower() not in HOP and k.lower() != "content-encoding":
+                self.send_header(k, v)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    do_GET = do_POST = relay
+
+    def log_message(self, *args):
+        pass
+
+
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Shim).serve_forever()

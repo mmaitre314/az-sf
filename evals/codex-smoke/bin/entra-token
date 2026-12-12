@@ -1,0 +1,5 @@
+#!/bin/sh
+# Prints a Microsoft Entra access token for Azure AI services, from the container's managed identity.
+curl -sS --fail --retry 3 -H Metadata:true \
+  "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://cognitiveservices.azure.com&client_id=$AGENT_CLIENT_ID" |
+  jq -r .access_token

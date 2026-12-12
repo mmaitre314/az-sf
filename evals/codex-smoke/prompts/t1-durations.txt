@@ -1,0 +1,1 @@
+Implement `parse_duration` in `durations/__init__.py` so it follows its docstring. The tests in `tests/` describe the expected behavior: make them all pass without changing them. Run them with `python3 -m pytest -q`.

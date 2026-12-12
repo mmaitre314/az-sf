@@ -1,0 +1,6 @@
+Add two commands to the todo CLI in `src/cli.js`:
+
+- `todo list --json` prints all todos as one JSON array of objects with `id`, `text` and `done`.
+- `todo remove <id>` deletes that todo and prints `Removed <id>`. If no todo has that id, it prints an error that includes the id to stderr, prints nothing to stdout, and returns exit code 1.
+
+Update the usage message, and add tests for both commands to `test/cli.test.js`. Run the tests with `npm test`.
