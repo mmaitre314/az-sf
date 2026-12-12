@@ -25,7 +25,7 @@ Settings go in a `run.env` file next to `run.sh`:
 - `ONLY="t2-orders"`: run some of the tasks.
 - `SHIM=`: turn off the shim (see below), to see Codex fail without it.
 - `SHIM_ATTEMPTS=6`: how many times the shim sends a request whose reply comes back empty.
-- `DEBUG=1`: log every request and response between Codex and Azure, without headers, and print a digest after each task.
+- `DEBUG=1`: log every request and response between Codex and Azure, without headers, and print a digest after each task, with the end of the reasoning text of each reply that came back empty.
 
 ## How the pieces fit
 

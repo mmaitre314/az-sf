@@ -8,12 +8,14 @@
 #    recovers a call from a JSON object at the end of the reasoning, guessing the tool from the argument names.
 # 3. A reply that still holds neither a tool call nor any text is sent again, up to N times.
 #
-# Usage: python3 gpt_oss_shim.py PORT UPSTREAM_ORIGIN ATTEMPTS LOG_FILE
+# Usage: python3 gpt_oss_shim.py PORT UPSTREAM_ORIGIN ATTEMPTS LOG_FILE [debug]
 # Requests pass through otherwise unchanged, Authorization header included. The log holds one line per request:
-# its path, the outcome of each try and the tool calls rewritten or recovered, never headers or content.
+# its path, the outcome of each try and the tool calls rewritten or recovered, never headers. With "debug", it also
+# holds the end of the reasoning text of each empty reply.
 import http.client, http.server, json, shlex, ssl, sys, threading, time, urllib.parse, uuid
 
 port, upstream, attempts, log_path = int(sys.argv[1]), urllib.parse.urlparse(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+debug = len(sys.argv) > 5 and sys.argv[5] == "debug"  # also log the end of the reasoning in empty replies
 lock = threading.Lock()
 HOP = {"host", "content-length", "accept-encoding", "connection", "transfer-encoding"}
 
@@ -207,6 +209,16 @@ def recover(events):
     return out, label
 
 
+def reasoning_tail(raw, n=600):
+    """The end of the reasoning text in a reply, for the log when DEBUG is set."""
+    text = ""
+    for e in parse(raw):
+        if isinstance(e, dict) and e.get("type") == "response.output_item.done" and e["item"].get("type") == "reasoning":
+            parts = (e["item"].get("summary") or []) + (e["item"].get("content") or [])
+            text += "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+    return text[-n:]
+
+
 def outcome(raw):
     """'call', 'text' or 'empty' for a completed Responses stream; None if there's no completed response."""
     final = None
@@ -235,7 +247,7 @@ class Shim(http.server.BaseHTTPRequestHandler):
             request["tools"] = request.get("tools", []) + TRAINED_TOOLS
             body = json.dumps(request).encode()
         headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
-        tries, calls, recoveries = [], [], []
+        tries, calls, recoveries, tails = [], [], [], []
         for _ in range(attempts if responses else 1):
             conn = (http.client.HTTPConnection(upstream.hostname, upstream.port, timeout=900) if upstream.scheme == "http"  # tests
                     else http.client.HTTPSConnection(upstream.hostname, 443, context=ssl.create_default_context(), timeout=900))
@@ -247,11 +259,13 @@ class Shim(http.server.BaseHTTPRequestHandler):
                 raw, calls, recoveries = rewrite_stream(raw)
                 result = outcome(raw)
             tries.append(result or str(r.status))
+            if result == "empty" and debug:
+                tails.append(reasoning_tail(raw))
             if result != "empty":
                 break
         with lock, open(log_path, "a") as f:
             f.write(json.dumps({"time": round(time.time(), 1), "path": self.path.split("?")[0], "tries": tries, "rewritten": calls,
-                                "recovered": recoveries}) + "\n")
+                                "recovered": recoveries, **({"empty_reasoning_ends": tails} if tails else {})}) + "\n")
         self.send_response(r.status)
         for k, v in r.getheaders():
             if k.lower() not in HOP and k.lower() != "content-encoding":

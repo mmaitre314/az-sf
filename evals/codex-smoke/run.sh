@@ -13,10 +13,10 @@ SHIM=1; SHIM_ATTEMPTS=6
 
 log "== setup"
 if [ -z "${SKIP_SETUP:-}" ]; then
-  { $SUDO apt-get update -qq && $SUDO apt-get install -y -qq python3-pytest jq; } >/dev/null 2>&1 || log "apt-get failed"
+  { $SUDO apt-get update -qq && $SUDO apt-get install -y -qq python3-pytest jq ripgrep; } >/dev/null 2>&1 || log "apt-get failed"
   npm install -g --silent --no-fund --no-audit @openai/codex@0.177.3 >/dev/null 2>&1 || log "npm install failed"
 fi
-echo "$(codex --version 2>&1 | tail -1) | $(python3 -m pytest --version 2>&1) | node $(node --version) | $(jq --version)"
+echo "$(codex --version 2>&1 | tail -1) | $(python3 -m pytest --version 2>&1) | node $(node --version) | $(jq --version) | $(rg --version | head -1)"
 mkdir -p out ~/.codex
 # Keep the held-out tests and this script's files out of the agent's way.
 TASKS=${TASKS:-/tasks}; GRADING=$(mktemp -d)
@@ -30,7 +30,7 @@ fi
 if [ -n "${SHIM:-}" ]; then
   # Offer the tools gpt-oss-120b was trained with and map them to exec_command, and retry empty replies: see shim/gpt_oss_shim.py.
   # With DEBUG too, the shim sends its requests through the logging proxy, so the log shows every try.
-  python3 shim/gpt_oss_shim.py 8090 "$([ -n "${DEBUG:-}" ] && echo http://127.0.0.1:8080 || echo "${OPENAI_BASE_URL%%/openai/*}")" "${SHIM_ATTEMPTS:-6}" $W/out/shim.log & sleep 1
+  python3 shim/gpt_oss_shim.py 8090 "$([ -n "${DEBUG:-}" ] && echo http://127.0.0.1:8080 || echo "${OPENAI_BASE_URL%%/openai/*}")" "${SHIM_ATTEMPTS:-6}" $W/out/shim.log ${DEBUG:+debug} & sleep 1
   CODEX_BASE_URL=http://127.0.0.1:8090/openai/v1
 fi
 sed -e "s#__OPENAI_BASE_URL__#$CODEX_BASE_URL#" -e "s#__WORK__#$W#" codex-config.toml > ~/.codex/config.toml
@@ -114,7 +114,9 @@ for t in ${ONLY:-t1-durations t2-orders t3-todo}; do
   fi
   if [ -n "${SHIM:-}" ]; then
     shim=$(jq -s -r --arg n "${SHIM_ATTEMPTS:-6}" '[.[] | select(.path|endswith("/responses"))] | "\(length) model calls, \([.[].tries|length]|add // 0) tries, \([.[].rewritten|length]|add // 0) trained-tool calls mapped, \([.[].recovered // [] | length]|add // 0) calls recovered from reasoning, \([.[] | select(.tries[-1]=="empty")]|length) gave up after \($n) empty replies"' $W/out/shim.log 2>/dev/null)
-    echo "-- shim: $shim"; mv $W/out/shim.log $W/out/shim-$t.log 2>/dev/null
+    echo "-- shim: $shim"
+    [ -n "${DEBUG:-}" ] && jq -r 'select(.empty_reasoning_ends) | .empty_reasoning_ends[] | "(empty reply) ...\(gsub("\n"; " "))"' $W/out/shim.log 2>/dev/null
+    mv $W/out/shim.log $W/out/shim-$t.log 2>/dev/null
   fi
   res=$(grade $t)
   echo "RESULT $t | ${secs}s | $cmds commands | \$$cost | $res${shim:+ | $shim}" | tee -a $W/out/results.txt
