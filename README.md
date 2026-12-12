@@ -17,12 +17,13 @@ This is a personal, low-cost take on the AI "software factory" AWS described in 
 
 - Do Foundry model charges come out of the Visual Studio credit as expected? Check Cost Management after the first day.
 - Claude Pro or Max? Max adds a separate Fable allowance and $100–$200 a month of API credit.
-- Can gpt-oss-120b finish coding tasks through Codex once Azure's lost tool calls are worked around, and how many of its pull requests would pass review? See [docs/04](docs/04-codex-on-azure.md).
+- How many real issues can Codex with gpt-oss-120b resolve, and how many of its pull requests would pass review? It gets small, well-specified tasks right ([docs/04](docs/04-codex-on-azure.md)), but forgets its reasoning between steps.
 
 ## Answered
 
 - **Quota tier:** the subscription's limits match the Free tier (Tier 0), and every GPT-5.x and GPT-6 model has zero quota. [docs/03](docs/03-gpt-oss-120b.md) covers what's left.
 - **Codex without API keys:** Codex CLI signs in to the gpt-oss-120b deployment with Microsoft Entra ID, through a command that prints a token, and the resource refuses keys ([docs/04](docs/04-codex-on-azure.md)).
+- **Codex with gpt-oss-120b on Azure:** it works only with a shim, because Azure loses most of the model's tool calls. With the shim it got three small coding tasks right, for a few cents each ([docs/04](docs/04-codex-on-azure.md)).
 - **Cost of a review or a coding task:** with gpt-oss-120b, estimated at under a cent per review and roughly $0.10–$0.60 per coding attempt ([docs/03](docs/03-gpt-oss-120b.md)).
 
 The notes were researched with Claude on 2026-12-12. Prices, quotas and terms change often.

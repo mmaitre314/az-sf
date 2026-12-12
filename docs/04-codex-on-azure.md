@@ -4,7 +4,7 @@
 
 Tested with Claude on 2026-12-12: Codex CLI 0.177.3, gpt-oss-120b version 1 on Global Standard in westus2, and a Foundry resource with keys turned off ([infra/main.bicep](../infra/main.bicep)). Codex ran in an Azure container signed in as a managed identity ([evals/codex-smoke](../evals/codex-smoke/)). Codex and Azure both change fast, so re-run the smoke test before relying on this.
 
-**Short answer:** signing in works, coding doesn't yet. Codex gets an Entra token by running a command, and the resource refuses keys. But Azure loses many of gpt-oss-120b's tool calls, so Codex stops after a step or two, and it doesn't give the model back its own reasoning between steps. A shim recovers the lost calls and keeps the agent going for minutes, but in every test so far it re-read the code over and over and changed nothing. A run with edits enabled is going.
+**Short answer:** yes, with a shim. Codex signs in with Entra ID, and the resource refuses keys. Out of the box it can't code here: Azure loses most of gpt-oss-120b's tool calls, and doesn't give the model back its reasoning between steps. With a small local proxy that recovers the lost calls, the pair got all three small tasks right in its first full run, in 1.5 to 4.5 minutes and for under 10 cents each, and most of the code was ready to merge. The proxy works around how Azure serves the model, so it's fragile, and longer tasks will suffer from the lost reasoning.
 
 ## Signing in without keys
 
@@ -40,7 +40,7 @@ enabled = false
 - Callers need a data-plane role on the resource. [main.bicep](../infra/main.bicep) gives Cognitive Services OpenAI User, which can call models but can't list keys, to the agents' managed identity and to whoever deploys the template, if that's a person. Run the deployment yourself once to get the role: when Claude Code deploys from the cloud, the deployer is its service principal, which doesn't get it.
 - The settings under `[features]` and `web_search` keep the tool list short for a smaller model. `[analytics]` stops Codex sending usage data to OpenAI.
 
-Azure accepted everything else Codex sends, too: `store: false` with encrypted reasoning, `client_metadata`, `prompt_cache_key`, and its `namespace` tool type. A two-turn tool call round trip worked.
+Azure accepted everything else Codex sends, too: `store: false` with encrypted reasoning, `client_metadata`, `prompt_cache_key`, and its `namespace` tool type. A two-turn tool call round trip worked, though, as problem 3 below shows, the model never sees the reasoning sent back.
 
 ## Problem: Azure loses gpt-oss-120b's tool calls, and its reasoning
 
@@ -99,13 +99,32 @@ Tests passing after the agent's turn, out of 23 for `t1-durations` and 5 held-ou
 | Shim that only retries empty replies | 0 | 2 | 1 | 1 |
 | Shim that also offers the trained tools | 0 | 2 | 1 | 1 |
 | Shim that also recovers calls from reasoning | 0 | 2 | 1 | 10–11 |
-| Shim that also offers `apply_patch` | running | running | running | |
+| The full shim, which also offers `apply_patch` | **23** | **5** | **5** | 4, 31 and 12 |
 
-With calls recovered from reasoning, each task ran for four to five minutes and about $0.02. The agent listed the files, read the code and the tests, then re-read them several more times, working the problem out afresh at each step. Each time it got to an edit, the reply came back empty, six times in a row, and the turn ended. Every earlier run ended within 20 seconds, for under $0.002 a task.
+With the full shim:
+
+| Task | Time | Replies used (requests sent) | Cost |
+|---|---|---|---|
+| t1-durations | 1.5 min | 6 (14) | $0.007 |
+| t2-orders | 4.3 min | 35 (47) | $0.061 |
+| t3-todo | 1.6 min | 15 (20) | $0.021 |
+
+The costs count the tokens of the replies Codex used, at $0.15 per million input tokens and $0.60 per million output. The shim's retries are billed too, so the real cost is up to half as much again.
+
+The code, reviewed as pull requests:
+
+- **t1-durations:** correct, but it would need a tidy-up. It rewrote the docstring unasked, imports `re` inside the function, and keeps two branches it says can't be reached. Its next step, running the tests, was lost: six empty replies, so it stopped without running them or summarizing.
+- **t2-orders:** a minimal fix for both bugs, a regression test with the customer's numbers, and a clear summary. It ran `pytest` instead of `python3 -m pytest` as asked, and added a `conftest.py` to work around the import error that caused, which a reviewer would ask to drop.
+- **t3-todo:** clean, in the style of the existing commands, with three focused tests. Nothing to change but some chatty comments.
+
+The agent read the same files again and again on every task, which is what problem 3 predicts: it doesn't remember having read them.
 
 ## What it means for the factory
 
-Too early to tell. The sign-in setup is ready to reuse, but whether gpt-oss-120b can do the factory's routine coding through Codex depends on runs still going.
+- **gpt-oss-120b can do small, well-specified coding tasks through Codex**, for a few cents each, but only with the shim. The shim works around how Azure serves the model, so a Codex or Azure update can break it: re-run the smoke test after upgrading either.
+- **Longer tasks will struggle.** The model plans from scratch after every tool call, so it spends tokens re-reading, and the longer a task, the more steps it has to get right without its earlier thinking.
+- **Single calls without tools avoid all three problems.** Reviews, summaries and triage, which note 03 already gives this model, don't depend on any of this.
+- The sign-in setup carries over to any model on the Foundry resource, with or without the shim.
 
 ## Reproducing it
 
