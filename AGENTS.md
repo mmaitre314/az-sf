@@ -43,10 +43,21 @@ git diff --cached | grep -nF -e "${AZURE_SUBSCRIPTION_ID:?}" -e "${AZURE_TENANT_
 
 The first command lists every GUID being added, so you can confirm each is public. The second should print nothing.
 
+## No API keys
+
+Sign in with Microsoft Entra ID everywhere. Never use API keys, account keys, connection strings with secrets or SAS tokens, not even for a quick test. A leaked key works for anyone until someone notices and rotates it. An Entra token expires within a day, and each identity's access can be revoked on its own.
+
+- Turn key access off in Bicep: `disableLocalAuth: true` on AI Services (Foundry, Azure OpenAI) and AI Search, and the equivalent on any service you add, such as `allowSharedKeyAccess: false` on storage accounts. [infra/main.bicep](infra/main.bicep) assigns policies that deny AI Services, AI Search and storage accounts with keys turned on, so a template that turns them back on fails to deploy.
+- Grant access with role assignments in Bicep instead, using the narrowest built-in data-plane role, such as Cognitive Services OpenAI User to call models. Give roles to managed identities for code that runs in Azure, and to `deployer().objectId` for the person who deploys.
+- Get tokens from Entra: `az account get-access-token` on a computer, the managed identity endpoint in Azure, and OpenID Connect federation in CI.
+- Don't call actions that return secrets, such as `listKeys`. Don't put keys in environment variables, files, scripts, network secrets or CI secrets.
+- If a tool seems to need a key, look for its Entra option: Codex, for example, can run a command to get a token ([docs/04](docs/04-codex-on-azure.md)). If there isn't one, stop and ask.
+
 ## Azure access from the Claude Code cloud environment
 
 - A proxy adds the credentials to requests sent to `management.azure.com`. They belong to a service principal. You don't sign in, you can't read the token, and the `az` CLI isn't installed. Call the ARM REST API with `curl`. The `bicep` CLI and `jq` are installed.
 - That service principal is Owner of the resource group only, plus Cognitive Services Usages Reader on the subscription so it can read model quotas. It can't create resource groups or register resource providers, so ask the user for anything at subscription scope.
+- The proxy only signs requests to `management.azure.com`, so this environment can't get tokens for data planes such as the model endpoint. To test a data-plane call, run it in Azure as the agents' managed identity with [infra/agent-run.bicep](infra/agent-run.bicep), and read the output from the container's logs through ARM.
 
 ## Bicep deployments
 
