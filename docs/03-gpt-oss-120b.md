@@ -82,7 +82,7 @@ Tested on 2026-12-12: see [note 04](04-codex-on-azure.md).
 - Codex CLI only speaks the Responses API now; its Chat Completions mode was [deprecated](https://github.com/openai/codex/discussions/7782). The gpt-oss model page lists only Chat Completions, but the Responses API works with `gpt-oss-120b`, as Microsoft's Responses API guide says ([supported models](https://learn.microsoft.com/azure/foundry/foundry-models/how-to/generate-responses#supported-foundry-models)).
 - Point Codex at the resource's endpoint, `https://<resource>.openai.azure.com/openai/v1`, with `wire_api = "responses"`. The project endpoint answered `DeploymentNotFound`.
 - Codex signs in with Entra ID through a token command, so it doesn't need an API key, whatever Microsoft's [Codex page](https://learn.microsoft.com/azure/foundry/openai/how-to/codex#troubleshooting) says.
-- Azure loses most of gpt-oss-120b's tool calls, which stalls Codex after a step or two. It drops calls to tools the model was trained with but Codex doesn't offer, `apply_patch` included, and returns most other calls as reasoning text. A small shim between them works around both, and with it the pair got three small tasks right. Chat Completions drops the first kind too, so switching to a harness that uses it, such as OpenCode, wouldn't help.
+- Azure loses most of gpt-oss-120b's tool calls, which stalls Codex after a step or two. It drops calls to tools the model was trained with but Codex doesn't offer, `apply_patch` included, and returns most other calls as reasoning text. A small shim between them works around both, and with it the pair got three small tasks right, twice. Chat Completions drops the first kind too, so switching to a harness that uses it, such as OpenCode, wouldn't help.
 - Azure also doesn't give the model back its reasoning between tool calls, so it plans from scratch at every step. That costs tokens, and will hurt more on longer tasks.
 
 ## How far $100 goes
@@ -108,5 +108,5 @@ These are estimates. They assume agents resend their whole context on every turn
 ## Next steps
 
 1. Done: a Foundry resource and project with `gpt-oss-120b` on Global Standard, with API keys turned off ([infra/main.bicep](../infra/main.bicep)).
-2. Done: Codex CLI on three small tasks, signed in with Entra ID ([note 04](04-codex-on-azure.md)). With a shim for Azure's lost tool calls, it got all three right.
+2. Done: Codex CLI on three small tasks, signed in with Entra ID ([note 04](04-codex-on-azure.md)). With a shim for Azure's lost tool calls, it got all three right in both of two runs.
 3. Run 10–20 real issues from a project through Codex and the shim, and record the pass rate, cost and review effort.

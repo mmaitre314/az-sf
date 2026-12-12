@@ -4,7 +4,7 @@
 
 Tested with Claude on 2026-12-12: Codex CLI 0.177.3, gpt-oss-120b version 1 on Global Standard in westus2, and a Foundry resource with keys turned off ([infra/main.bicep](../infra/main.bicep)). Codex ran in an Azure container signed in as a managed identity ([evals/codex-smoke](../evals/codex-smoke/)). Codex and Azure both change fast, so re-run the smoke test before relying on this.
 
-**Short answer:** yes, with a shim. Codex signs in with Entra ID, and the resource refuses keys. Out of the box it can't code here: Azure loses most of gpt-oss-120b's tool calls, and doesn't give the model back its reasoning between steps. With a small local proxy that recovers the lost calls, the pair got all three small tasks right in its first full run, in 1.5 to 4.5 minutes and for under 10 cents each, and most of the code was ready to merge. The proxy works around how Azure serves the model, so it's fragile, and longer tasks will suffer from the lost reasoning.
+**Short answer:** yes, with a shim. Codex signs in with Entra ID, and the resource refuses keys. Out of the box it can't code here: Azure loses most of gpt-oss-120b's tool calls, and doesn't give the model back its reasoning between steps. With a small local proxy that recovers the lost calls, the pair got all three small tasks right in both of two runs, in 1 to 4.5 minutes and for under 10 cents each, and most of the code was ready to merge. The proxy works around how Azure serves the model, so it's fragile, and longer tasks will suffer from the lost reasoning.
 
 ## Signing in without keys
 
@@ -99,23 +99,23 @@ Tests passing after the agent's turn, out of 23 for `t1-durations` and 5 held-ou
 | Shim that only retries empty replies | 0 | 2 | 1 | 1 |
 | Shim that also offers the trained tools | 0 | 2 | 1 | 1 |
 | Shim that also recovers calls from reasoning | 0 | 2 | 1 | 10–11 |
-| The full shim, which also offers `apply_patch` | **23** | **5** | **5** | 4, 31 and 12 |
+| The full shim, which also offers `apply_patch`: two runs | **23**, **23** | **5**, **5** | **5**, **5** | 4–31 |
 
-With the full shim:
+With the full shim, in the two runs:
 
-| Task | Time | Replies used (requests sent) | Cost |
+| Task | Time | Requests to Azure | Cost |
 |---|---|---|---|
-| t1-durations | 1.5 min | 6 (14) | $0.007 |
-| t2-orders | 4.3 min | 35 (47) | $0.061 |
-| t3-todo | 1.6 min | 15 (20) | $0.021 |
+| t1-durations | 1.5 and 3.3 min | 14 and 37 | $0.007 and $0.033 |
+| t2-orders | 4.3 and 1.2 min | 47 and 21 | $0.061 and $0.018 |
+| t3-todo | 1.6 and 1.3 min | 20 and 13 | $0.021 and $0.017 |
 
-The costs count the tokens of the replies Codex used, at $0.15 per million input tokens and $0.60 per million output. The shim's retries are billed too, so the real cost is up to half as much again.
+The costs count the tokens of the replies Codex used, at $0.15 per million input tokens and $0.60 per million output. The shim's retries are billed too: it sent 152 requests for the 99 replies Codex used, so the real cost is up to half as much again.
 
 The code, reviewed as pull requests:
 
-- **t1-durations:** correct, but it would need a tidy-up. It rewrote the docstring unasked, imports `re` inside the function, and keeps two branches it says can't be reached. Its next step, running the tests, was lost: six empty replies, so it stopped without running them or summarizing.
-- **t2-orders:** a minimal fix for both bugs, a regression test with the customer's numbers, and a clear summary. It ran `pytest` instead of `python3 -m pytest` as asked, and added a `conftest.py` to work around the import error that caused, which a reviewer would ask to drop.
-- **t3-todo:** clean, in the style of the existing commands, with three focused tests. Nothing to change but some chatty comments.
+- **t1-durations:** correct both times, but each time it would need a tidy-up. It rewrote the docstring unasked, imported `re` inside the function, and kept branches it says can't be reached. The second time it also left behind a debugging `conftest.py` that prints `sys.path` on every test run. The first time, its last step, running the tests, was lost to six empty replies, so it stopped without running them or summarizing.
+- **t2-orders:** a minimal fix for both bugs, a regression test with the customer's numbers, and a clear summary, both times. The first time it ran `pytest` instead of `python3 -m pytest` as asked, and added a `conftest.py` to work around the import error that caused. The second fix was ready to merge.
+- **t3-todo:** clean both times, in the style of the existing commands, with three focused tests. Nothing to change but some chatty comments.
 
 The agent read the same files again and again on every task, which is what problem 3 predicts: it doesn't remember having read them.
 
@@ -132,4 +132,4 @@ The agent read the same files again and again on every task, which is what probl
 evals/codex-smoke/run-in-azure.sh
 ```
 
-It needs `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP` and the `main` deployment, takes 10–30 minutes and costs a few cents. See [evals/codex-smoke/README.md](../evals/codex-smoke/README.md).
+It needs `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP` and the `main` deployment, takes about 10 minutes and costs about 15 cents, container included. See [evals/codex-smoke/README.md](../evals/codex-smoke/README.md).

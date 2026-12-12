@@ -41,7 +41,7 @@ for _ in $(seq 60); do
   sleep 10
 done
 
-echo "Running; the three tasks take 10-30 minutes..." >&2
+echo "Running; the three tasks take about 10 minutes..." >&2
 for _ in $(seq 360); do
   state=$(arm GET "$cg?api-version=2025-09-01" | jq -r '.properties.containers[0].properties.instanceView.currentState.state')
   [ "$state" = Terminated ] && break

@@ -18,7 +18,7 @@ Deploy [infra/main.bicep](../../infra/main.bicep) first: it creates the agents' 
 evals/codex-smoke/run-in-azure.sh
 ```
 
-The script starts a container from [infra/agent-run.bicep](../../infra/agent-run.bicep) with this folder in it, waits for [run.sh](run.sh) to finish, prints the log and deletes the container. It uses the Azure CLI when it's installed, and plain `curl` otherwise, as in the Claude Code cloud environment. A run takes 10–30 minutes and costs a few cents.
+The script starts a container from [infra/agent-run.bicep](../../infra/agent-run.bicep) with this folder in it, waits for [run.sh](run.sh) to finish, prints the log, and deletes the container and its deployment record. It uses the Azure CLI when it's installed, and plain `curl` otherwise, as in the Claude Code cloud environment. A run takes about 10 minutes and costs about 15 cents, container included.
 
 Settings go in a `run.env` file next to `run.sh`:
 

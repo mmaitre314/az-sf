@@ -23,7 +23,7 @@ This is a personal, low-cost take on the AI "software factory" AWS described in 
 
 - **Quota tier:** the subscription's limits match the Free tier (Tier 0), and every GPT-5.x and GPT-6 model has zero quota. [docs/03](docs/03-gpt-oss-120b.md) covers what's left.
 - **Codex without API keys:** Codex CLI signs in to the gpt-oss-120b deployment with Microsoft Entra ID, through a command that prints a token, and the resource refuses keys ([docs/04](docs/04-codex-on-azure.md)).
-- **Codex with gpt-oss-120b on Azure:** it works only with a shim, because Azure loses most of the model's tool calls. With the shim it got three small coding tasks right, for a few cents each ([docs/04](docs/04-codex-on-azure.md)).
+- **Codex with gpt-oss-120b on Azure:** it works only with a shim, because Azure loses most of the model's tool calls. With the shim it got three small coding tasks right in both of two runs, for a few cents each ([docs/04](docs/04-codex-on-azure.md)).
 - **Cost of a review or a coding task:** with gpt-oss-120b, estimated at under a cent per review and roughly $0.10–$0.60 per coding attempt ([docs/03](docs/03-gpt-oss-120b.md)).
 
 The notes were researched with Claude on 2026-12-12. Prices, quotas and terms change often.
