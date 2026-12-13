@@ -147,6 +147,11 @@ Not yet tested: a live run in GitHub Actions. It needs the one-time setup below.
 - **The worker:** the dashboard's features, one small issue at a time.
   - Each issue comes with tests that run without Azure, against [dashboard/sample.json](../dashboard/sample.json).
   - The issues are labeled `dashboard`, and wait for the owner to add `factory:ready`.
+  - The first four:
+    - a 30-day pass rate ([#2](https://github.com/mmaitre314/az-sf/issues/2));
+    - a 14-day spend chart ([#3](https://github.com/mmaitre314/az-sf/issues/3));
+    - a page for each run ([#4](https://github.com/mmaitre314/az-sf/issues/4));
+    - the issue board ([#5](https://github.com/mmaitre314/az-sf/issues/5)).
 
 ## Steps for the owner
 
@@ -164,7 +169,7 @@ Not yet tested: a live run in GitHub Actions. It needs the one-time setup below.
    ```
 
    Then deploy main.bicep again, or ask Claude to, and open the dashboard's URL (the `dashboardUrl` output) on your phone.
-3. **Label an issue `factory:ready`.**
+3. **Label an issue `factory:ready`.** [#2](https://github.com/mmaitre314/az-sf/issues/2) is the smallest, so it suits the first live run.
 
 ## Next
 
