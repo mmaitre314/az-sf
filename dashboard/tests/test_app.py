@@ -146,3 +146,10 @@ def test_page_reports_a_failed_query(monkeypatch):
     monkeypatch.setattr(app, "_token", {"value": None, "expires": 0.0})
     status, _, body = get(serve(app.Handler) + "/")
     assert status == 200 and "Log Analytics didn&#x27;t answer: URLError." in body
+
+
+def test_app_ships_through_bicep():
+    """main.bicep ships app.py in an environment variable, with loadTextContent: keep it ASCII and under its cap."""
+    text = (DASHBOARD / "app.py").read_text(encoding="utf-8")
+    assert text.isascii(), "write other characters as escapes, such as \\u2013"
+    assert len(text) < 131_072
