@@ -6,7 +6,7 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
 
 ## Short answer
 
-- **The page works in a local browser, and Static Web Apps takes deploys without a key: a managed identity's Microsoft Entra token uploaded a test page, under an undocumented policy.**
+- **Static Web Apps takes deploys without a key, under an undocumented policy: a managed identity's Microsoft Entra token deployed the page and its functions, and the site serves them.**
   - Static Web Apps takes files only from its own deployment client. ARM's upload call, which would have taken an Entra token, answers 405.
   - Two deployment authorization policies have the client send another credential instead of the site's deployment token, which is a key: "GitHub", which takes GitHub's own OpenID Connect token, and the undocumented "AzureAccessToken", which takes a Microsoft Entra token for one named identity.
   - The client still won't start without a deployment token, but it only reads where to upload from it. A stand-in with the token's shape and no secret gets it to the server, which then judges the other credential alone.
@@ -14,7 +14,7 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
   - **AzureAccessToken policy: works.** It needs three things that nothing documents: a role on the site with `Microsoft.Web/staticSites/publish/action`, which a custom role can give on its own; the first label of the site's hostname as `DEFAULT_HOSTNAME`; and a token for `https://management.core.windows.net/`. Without the role, the server says it found no matching site. With the full hostname, it fails with a 500, role or not. A token for `https://management.azure.com/` gets a 401.
 - **Federated identity: yes, in two forms, one of them Entra.**
   - Under the GitHub policy, Static Web Apps trusts GitHub's ID token itself.
-  - Under the AzureAccessToken policy, it takes an Entra token for one named identity. GitHub can get one for a managed identity through a federated credential, as the factory's worker does. The identity's own token works, from a container in Azure. A token that GitHub gets for it hasn't been tried.
+  - Under the AzureAccessToken policy, it takes an Entra token for one named identity. GitHub can get one for a managed identity through a federated credential, as the factory's worker does. The identity's own token works, from a container in Azure. The workflow gets one from GitHub instead, but it needs two repository secrets that only the owner can set, so that hasn't been tried.
   - Under the default policy, an Azure token from `azure/login` can manage the site but not upload to it.
 - **MSAL in the page fills gaps that the site's built-in sign-in leaves on the Free plan.**
   - The built-in Entra sign-in lets in anyone with a Microsoft account. You can keep pages to people you invite to a role, but limiting the sign-in itself to your tenant needs the Standard plan, at $9 a month.
@@ -22,9 +22,9 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
   - MSAL signs you in to your own app registration, which lets only you in. The page then reads Log Analytics straight from your browser, with a token that can only read data.
 - **Keep the dashboard on Container Apps.** It deploys through ARM with Entra, which is documented, and it locks out everyone but you. What's worth keeping from this proof of concept is the pattern of reading logs from the browser with your own token. That pattern doesn't need Static Web Apps.
 - **Status:**
-  - Two sites exist on the Free plan: factory-swa-poc, under the GitHub policy, with no files, and factory-swa-mi, under the AzureAccessToken policy, with a one-line test page.
-  - The page passed its checks in a local browser, with Azure mocked. It isn't deployed yet.
-  - The deploy workflow, under the GitHub policy, reaches the server and stops at the workflow's name.
+  - Two sites exist on the Free plan: factory-swa-poc, under the GitHub policy, with no files, and factory-swa-mi, under the AzureAccessToken policy, which serves the page and its three functions.
+  - The page passed its checks in a local browser, with Azure mocked. On factory-swa-mi, it says that sign-in isn't set up until you deploy its sign-in app: see [On the site](#on-the-site).
+  - It was deployed as the deployer identity from a container in Azure, with the workflow's steps. The workflow now does the same from GitHub, but it needs two repository secrets that only you can set, so it hasn't run yet: see [Steps for the owner](#steps-for-the-owner).
   - The deployer identity has one role, from the template: a custom role on factory-swa-mi that can only upload to the site and read it. A deploy with it works. See [Deploying without a key](#deploying-without-a-key).
 
 ## What was built
@@ -32,10 +32,10 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
 | File | What it is |
 |---|---|
 | [infra/swa-poc.bicep](../infra/swa-poc.bicep) | Two Free sites in westus2: factory-swa-poc, linked to this repository, and factory-swa-mi, for the AzureAccessToken policy. Also the managed identity that factory-swa-mi trusts, which trusts this repository's runs on main in turn, and its one role: a custom role, on factory-swa-mi, that can only upload to the site and read it |
-| [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | The page's app registration, which only you may use, and the site settings that tell the page which tenant, app and workspace to use. You deploy it, because creating an app registration takes Microsoft Graph permissions |
+| [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | The page's app registration, which only you may use, and factory-swa-mi's settings that tell the page which tenant, app and workspace to use. You deploy it, because creating an app registration takes Microsoft Graph permissions |
 | [poc/swa/site/](../poc/swa/site/) | The dashboard as a static page ([app.js](../poc/swa/site/app.js)), two pages that show the site's own sign-in and roles, and [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json): routes, roles and a strict Content Security Policy |
 | [poc/swa/api/](../poc/swa/api/) | Three managed functions: the page's settings, who the site says you are, and what the functions run on |
-| [.github/workflows/swa-poc.yml](../.github/workflows/swa-poc.yml) | The deploy to factory-swa-poc, with GitHub's ID token and a stand-in for the deployment token. You start it by hand |
+| [.github/workflows/swa-poc.yml](../.github/workflows/swa-poc.yml) | The deploy to factory-swa-mi. It signs in as the deployer identity with the job's OpenID Connect token, looks up the site's address in Azure Resource Graph, and runs the client with the address's first label and a stand-in for the deployment token. You start it by hand |
 
 The page shows the same tiles and run list as [dashboard/app.py](../dashboard/app.py), from the same two queries.
 
@@ -68,6 +68,15 @@ Chromium ran the page from a local server that sends the config file's headers a
 - **With the real MSAL and no Microsoft Entra to reach,** the hidden iframe timed out after MSAL's 10 seconds, and the page showed its sign-in button.
 - **With a stand-in for MSAL and Log Analytics answers mocked from [dashboard/sample.json](../dashboard/sample.json),** the page showed the tiles and runs, and said the token came from the cached refresh token.
 - **Neither run broke the Content Security Policy.** The only console message was Chromium's warning about MSAL's own sandboxed iframe.
+
+### On the site
+
+Deployed to factory-swa-mi on 2026-12-13, then fetched from a container in Azure, signed out:
+
+- **Files and headers:** the page and MSAL's script come back with 200, with the Content Security Policy from [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json).
+- **Functions:** all three answer, on Node 22.24 in westus2. `/api/config` answers 503 with "Sign-in isn't set up yet" until the sign-in template gives the site its settings, so that's what the page shows. `/api/me` shows no one signed in.
+- **Routes:** `/me.html` and `/owner.html` send a signed-out visitor to the built-in sign-in, `/.auth/login/aad`, through the config's 401 override.
+- **An identity endpoint in the functions:** `/api/platform` found `IDENTITY_ENDPOINT` or `MSI_ENDPOINT` set, although Microsoft's docs say that managed functions can't use a managed identity. Whether it gives tokens, and as whom, wasn't tried.
 
 ## Deploying without a key
 
@@ -110,7 +119,7 @@ Every route above goes through Microsoft's deployment client. The GitHub Action 
 - **The server finds the site from the workflow's name.**
   - With GitHub's ID token and the stand-in, the server answered: "Could not determine the Static Web App from the GitHub OIDC workflow reference. Ensure the workflow file generated by Azure Static Web Apps has not been renamed. The expected workflow filename is 'azure-static-web-apps-<adjective>-<noun>-<hex>.yml'".
   - The `<adjective>-<noun>-<hex>` part is the first label of the site's address. The ID token gives the server the workflow's path in its `workflow_ref` claim.
-  - A workflow with that name would publish the site's address in this public repository. The page's `/api/config` would then show anyone the tenant ID, which [AGENTS.md](../AGENTS.md) keeps out of the repository. So that's left to the owner: see [Steps for the owner](#steps-for-the-owner).
+  - A workflow with that name would publish the site's address in this public repository. The page's `/api/config` would then show anyone the tenant ID, which [AGENTS.md](../AGENTS.md) keeps out of the repository. So it wasn't done. The workflow now deploys to factory-swa-mi under the AzureAccessToken policy, which keeps the address out of the repository; its version for the GitHub policy is in the repository's history.
 - **The portal wasn't tried.** It has the policy under *Settings* > *Configuration* > *Deployment configuration*, and presumably gets the GitHub token by having you sign in to GitHub. Microsoft's example workflow for the policy still passes the deployment token alongside `github_id_token`: as above, the client needs one either way.
 
 ### The AzureAccessToken policy
@@ -151,6 +160,7 @@ Every route above goes through Microsoft's deployment client. The GitHub Action 
   - `read` lets a workflow look up the site's address at run time instead of keeping it in the repository. Whether the upload needs it wasn't tried.
   - The role can be assigned in this resource group only. That's why the group's owner could create it, with no rights on the subscription: creating a custom role takes `Microsoft.Authorization/roleDefinitions/write` on every scope it can be assigned at.
   - It's a tenant-wide object all the same. Its name, `Static Web Apps publisher (<resource group>)`, has to be unique in the tenant, a tenant holds at most 5,000 custom roles, and deleting the site leaves it behind.
+- **The whole page went up the same way.** With only the custom role, the identity's token, the label and the stand-in, the client uploaded the page and its three functions: "Status: Succeeded" after 30 seconds. The identity first found the site's address through Azure Resource Graph, as the workflow does, given only the site's name: its role on the site was enough for Resource Graph to search the site's subscription.
 - **A repro for Microsoft.** [poc/swa/repro-azure-access-token-500.sh](../poc/swa/repro-azure-access-token-500.sh) shows both misleading answers. It needs only the Azure CLI. It makes a new identity and a site that trusts it, gives the identity no role, runs the client as the identity in a container instance, once with the hostname's first label and once with the full hostname, prints the answers and deletes what it made. `CAPTURE=1` records the exchange as above. Both answers came back on new sites.
 - **No documentation yet.** None of this is in Microsoft's docs, in its SDKs (which target 2025-05-01), in the inputs of the deploy action or the Azure Pipelines task, or in the Static Web Apps CLI 2.1.0. The docs still describe two policies: the deployment token and GitHub.
 
@@ -166,7 +176,7 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 | Routes, redirects, roles per route, response headers | Yes | One `staticwebapp.config.json`; this page sets a Content Security Policy with it |
 | Built-in sign-in (`/.auth`) | Entra and GitHub, preconfigured | The preconfigured Entra sign-in lets in any Microsoft account, from any tenant or a personal one. Restricting it to your tenant needs your own registration, which needs Standard |
 | Roles | Invitations, up to 25 people | Shown by [owner.html](../poc/swa/site/owner.html) |
-| Managed functions (the site's `/api`) | Yes | HTTP only, in one of the site's runtimes (Node 22 here). No managed identity, so they can't call Azure with Entra |
+| Managed functions (the site's `/api`) | Yes | HTTP only, in one of the site's runtimes (Node 22 here). The docs say they can't use a managed identity, so they can't call Azure with Entra. Their environment has an identity endpoint all the same, untried |
 | Your own backend (a Functions app, a container app, API Management) | No | Standard |
 | Password protection, private endpoints, SLA | No | Standard |
 | Where the resource lives | 5 regions | centralus, eastus2, westus2, westeurope and eastasia. The files are served from everywhere |
@@ -192,36 +202,43 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 
 ## Steps for the owner
 
-To finish the proof of concept, the AzureAccessToken route is now the better one, because it doesn't publish the site's address. [infra/swa-poc.bicep](../infra/swa-poc.bicep) gives the deployer identity its role. What's left is a workflow that signs in as the identity and runs the client with the stand-in and the hostname's label.
+The page and its functions are on factory-swa-mi. To sign in to it, and to deploy it from GitHub from now on:
 
-The GitHub policy's route, on factory-swa-poc, needs only these steps, but it publishes the site's address:
-
-1. **Rename the workflow.** Rename [.github/workflows/swa-poc.yml](../.github/workflows/swa-poc.yml) to `azure-static-web-apps-<name>.yml`, where `<name>` is the first part of the site's address, in its overview in the Azure portal.
-2. **Run it** from the Actions tab.
-3. **Deploy the sign-in app:**
+1. **Deploy the sign-in app,** which registers the page with Microsoft Entra and gives factory-swa-mi the page's settings:
 
    ```bash
    az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" --template-file infra/swa-poc-signin.bicep
    ```
 
-4. **Open the site on your phone.** Its address is in the site's overview in the Azure portal.
+2. **Open the site on your phone.** Its address is in factory-swa-mi's overview in the Azure portal. The first time you sign in, Entra asks you to let the app read Log Analytics data as you.
+3. **Give the workflow the deployer identity's IDs,** as repository secrets so that the public log masks them. From the repository's folder:
+
+   ```bash
+   gh secret set SWA_POC_CLIENT_ID --body "$(az identity show --resource-group "$AZURE_RESOURCE_GROUP" --name factory-swa-poc-deployer --query clientId --output tsv)"
+   ```
+
+   ```bash
+   gh secret set AZURE_TENANT_ID --body "$(az account show --query tenantId --output tsv)"
+   ```
+
+4. **Run the workflow** from the Actions tab, or with `gh workflow run swa-poc.yml`. It signs in only from main, the one branch that the identity's federated credential trusts.
 
 To report the AzureAccessToken policy's misleading errors, run [the repro](../poc/swa/repro-azure-access-token-500.sh) with `CAPTURE=1` and give Microsoft its output.
 
-To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-swa-mi` static sites, the `factory-swa-poc-deployer` managed identity, and then the custom role `Static Web Apps publisher (<resource group>)`, under the resource group's *Access control (IAM)* > *Roles*. On the Free plan they cost nothing while they wait.
+factory-swa-poc, the GitHub policy's site, has no files and no use left unless you finish that route, which would publish its address.
+
+To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-swa-mi` static sites, the `factory-swa-poc-deployer` managed identity, and then the custom role `Static Web Apps publisher (<resource group>)`, under the resource group's *Access control (IAM)* > *Roles*. Also delete the page's app registration, *Factory dashboard (Static Web Apps proof of concept)*, if you deployed it, and the two repository secrets. On the Free plan they cost nothing while they wait.
 
 ## What isn't verified
 
-Only a one-line test page is deployed, to factory-swa-mi, so none of these has been tried for real:
+The page is on factory-swa-mi, but only fetched while signed out, so none of these has been tried for real:
 
-- the managed functions;
 - the built-in sign-in and roles;
-- the response headers as Azure serves them;
-- the round trip to Microsoft Entra;
+- the round trip to Microsoft Entra, which needs the sign-in app;
 - a real query from a phone.
 
 On the deploy side:
 
+- whether the AzureAccessToken policy takes a token that GitHub gets for the managed identity through its federated credential. It's the same identity, so it should, but only the identity's own token was tried: the workflow needs two secrets that only you can set;
 - whether the GitHub policy takes the upload from a workflow with the name it expects, given that Azure refused the request that switched it;
-- whether the AzureAccessToken policy takes a token that GitHub gets for the managed identity through its federated credential. It's the same identity, so it should, but only the identity's own token was tried;
 - whether either policy stops the site from taking its deployment token. Trying that would mean reading the token, which [AGENTS.md](../AGENTS.md) rules out.

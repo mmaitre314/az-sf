@@ -1,17 +1,17 @@
-# Deploys the Static Web Apps proof of concept (poc/swa) to factory-swa-poc without a deployment token, which is a key.
+# Deploys the Static Web Apps proof of concept (poc/swa) to factory-swa-mi without a deployment token, which is a key.
 # An experiment, started by hand: see docs/06-static-web-apps-poc.md.
 #
-# The site's deployment authorization policy is GitHub: Azure takes GitHub's own ID token for the linked repository.
-# Microsoft's deployment client still won't start without a deployment token, though. It reads only the content
-# server's region and slice from it, and sends GitHub's token in its place. So the job gives it a stand-in with the
-# token's shape and no secret, and names the content server itself.
+# The site's deployment authorization policy is AzureAccessToken (infra/swa-poc.bicep): it takes a Microsoft Entra
+# token from an identity that may publish to the site. The job signs in as the deployer identity with the job's
+# OpenID Connect token, which the identity's federated credential trusts on this repository's main branch only, so
+# no secret is involved. The repository's secrets SWA_POC_CLIENT_ID and AZURE_TENANT_ID hold the identity's client
+# ID and the tenant ID, so that this public log masks them.
 #
-# Azure then looks for the site by this file's name, from the ID token's workflow_ref claim, and answers 400 unless
-# it's azure-static-web-apps-<the first label of the site's address>.yml. That name would publish the site's
-# address, so it's the owner's call: see "Steps for the owner" in docs/06.
-#
-# The job runs the client with docker rather than through its action, so that the site's address, which the client
-# prints, stays out of this public log.
+# Microsoft's deployment client still won't start without a deployment token. It reads only the content server's
+# slice from it, so the job gives it a stand-in with the token's shape and no secret. The server finds the site by
+# the first label of its address, which the job reads from Azure Resource Graph: other forms of the address get
+# misleading errors. The job masks the label, and runs the client with docker rather than through its action, so
+# that the site's address stays out of this public log.
 name: swa poc
 
 on:
@@ -28,37 +28,55 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Get GitHub's ID token, and a stand-in for the deployment token
-        id: tokens
+      - name: Sign in as the deployer identity, and find the site
+        id: site
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.SWA_POC_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
         run: |
-          token=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)
+          token=$(factory/bin/github-token https://management.core.windows.net/)
           echo "::add-mask::$token"
-          echo "github=$token" >>"$GITHUB_OUTPUT"
+          query="resources | where type =~ 'microsoft.web/staticsites' and name =~ 'factory-swa-mi'
+            | project hostname = tostring(properties.defaultHostname), content = tostring(properties.contentDistributionEndpoint)"
+          found=$(jq -n --arg query "$query" '{$query}' |
+            curl -sS --fail-with-body -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d @- \
+              'https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01')
+          hostname=$(jq -er 'if .count == 1 then .data[0].hostname else error("no single site named factory-swa-mi") end' <<<"$found")
+          label=${hostname%%.*}
+          echo "::add-mask::$label"
+          slice=$(sed -nE 's/^[^.]+\.([0-9]+)\.azurestaticapps\.net$/\1/p' <<<"$hostname")
           # A deployment token reads <64-character secret><slice>-<GUID><3-character region code>. Zeros, then the site's slice.
           zeros() { printf '0%.0s' $(seq "$1"); }
-          echo "standin=$(zeros 64)6-$(zeros 8)-0000-0000-0000-$(zeros 15)" >>"$GITHUB_OUTPUT"
+          {
+            echo "token=$token"
+            echo "label=$label"
+            echo "content=$(jq -r '.data[0].content | sub("^https://"; "") | rtrimstr("/")' <<<"$found")"
+            echo "standin=$(zeros 64)$slice-$(zeros 8)-0000-0000-0000-$(zeros 15)"
+          } >>"$GITHUB_OUTPUT"
 
       # The client's image is Microsoft's, from the Static Web Apps action's Dockerfile; no pin covers it.
-      - name: Deploy with GitHub's ID token
+      - name: Deploy with the identity's token
         env:
-          INPUT_AZURE_STATIC_WEB_APPS_API_TOKEN: ${{ steps.tokens.outputs.standin }}
-          INPUT_GITHUB_ID_TOKEN: ${{ steps.tokens.outputs.github }}
+          TOKEN: ${{ steps.site.outputs.token }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          DEFAULT_HOSTNAME: ${{ steps.site.outputs.label }}
+          DEPLOYMENT_TOKEN: ${{ steps.site.outputs.standin }}
+          PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT: ${{ steps.site.outputs.content }}
         run: |
-          set -o pipefail
-          docker run --rm -w /bin/staticsites --entrypoint ./StaticSitesClient \
-            -v "$GITHUB_WORKSPACE:/github/workspace" -v "$GITHUB_EVENT_PATH:/github/workflow/event.json:ro" \
-            -e GITHUB_ACTIONS -e GITHUB_EVENT_NAME -e GITHUB_REPOSITORY -e GITHUB_REF -e GITHUB_REF_NAME -e GITHUB_SHA \
-            -e GITHUB_SERVER_URL -e GITHUB_RUN_ID -e GITHUB_WORKSPACE=/github/workspace \
-            -e GITHUB_EVENT_PATH=/github/workflow/event.json \
-            -e DEPLOYMENT_ACTION=upload -e INPUT_APP_LOCATION=poc/swa/site -e INPUT_API_LOCATION=poc/swa/api \
-            -e INPUT_OUTPUT_LOCATION= -e INPUT_SKIP_APP_BUILD=true -e INPUT_SKIP_API_BUILD=true \
-            -e INPUT_PRODUCTION_BRANCH=main -e INPUT_VERBOSE=true \
-            -e INPUT_AZURE_STATIC_WEB_APPS_API_TOKEN -e INPUT_GITHUB_ID_TOKEN \
-            -e PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT=content-wus2.infrastructure.6.azurestaticapps.net \
-            mcr.microsoft.com/appsvc/staticappsclient:stable run 2>&1 |
-            sed -uE 's/[a-z0-9-]+\.[0-9]+\.azurestaticapps\.net/<site>/g'
+          AZURE_ACCESS_TOKEN=$(jq -nc --arg accessToken "$TOKEN" --arg tenant "$AZURE_TENANT_ID" '{$accessToken, $tenant}')
+          export AZURE_ACCESS_TOKEN
+          docker run --rm --entrypoint /bin/staticsites/StaticSitesClient -v "$GITHUB_WORKSPACE:/src" \
+            -e DEPLOYMENT_ACTION=upload -e DEPLOYMENT_PROVIDER=SwaCli -e VERBOSE=true -e REPOSITORY_BASE=/src \
+            -e APP_LOCATION=poc/swa/site -e API_LOCATION=poc/swa/api -e OUTPUT_LOCATION= \
+            -e SKIP_APP_BUILD=true -e SKIP_API_BUILD=true \
+            -e AZURE_ACCESS_TOKEN -e DEFAULT_HOSTNAME -e DEPLOYMENT_TOKEN -e PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT \
+            mcr.microsoft.com/appsvc/staticappsclient:stable 2>&1 |
+            sed -uE 's/[a-z]+-[a-z]+-[0-9a-f]{9}\.[0-9]+\.azurestaticapps\.net/<site>/g'

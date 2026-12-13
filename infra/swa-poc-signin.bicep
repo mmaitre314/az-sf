@@ -10,7 +10,7 @@
 extension 'br:mcr.microsoft.com/bicep/extensions/microsoftgraph/v1.0:1.0.0'
 
 @description('Name of the site, from swa-poc.bicep.')
-param siteName string = 'factory-swa-poc'
+param siteName string = 'factory-swa-mi'
 
 @description('Name of the factory\'s Log Analytics workspace, from main.bicep\'s outputs.')
 param workspaceName string = 'factory-logs'
