@@ -18,8 +18,9 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
   - Under the default policy, an Azure token from `azure/login` can manage the site but not upload to it.
 - **MSAL in the page fills gaps that the site's built-in sign-in leaves on the Free plan.**
   - The built-in Entra sign-in lets in anyone with a Microsoft account. You can keep pages to people you invite to a role, but limiting the sign-in itself to your tenant needs the Standard plan, at $9 a month.
+  - The built-in sign-in takes GitHub accounts too, and the Free plan has no full way to turn that off. The route that Microsoft documents for blocking a provider, which this site uses, matches the path in lower case only: `/.auth/login/GitHub` still leads to GitHub. A GitHub account would get nothing here but a page that shows who it is.
   - The built-in sign-in also gives the page no token for Azure.
-  - MSAL signs you in to your own app registration, which lets only you in. The page then reads Log Analytics straight from your browser, with a token that can only read data.
+  - MSAL signs you in to your own app registration, which lets only you in. The page then reads Log Analytics straight from your browser, with a token that can only read data. A browser test runs that with the real MSAL against fakes of Entra and Log Analytics.
 - **Keep the dashboard on Container Apps.** It deploys through ARM with Entra, which is documented, and it locks out everyone but you. What's worth keeping from this proof of concept is the pattern of reading logs from the browser with your own token. That pattern doesn't need Static Web Apps.
 - **Status:**
   - Two sites exist on the Free plan: factory-swa-poc, under the GitHub policy, with no files, and factory-swa-mi, under the AzureAccessToken policy, which serves the page and its three functions.
@@ -33,7 +34,8 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
 |---|---|
 | [infra/swa-poc.bicep](../infra/swa-poc.bicep) | Two Free sites in westus2: factory-swa-poc, linked to this repository, and factory-swa-mi, for the AzureAccessToken policy. Also the managed identity that factory-swa-mi trusts, which trusts this repository's runs on main in turn, and its one role: a custom role, on factory-swa-mi, that can only upload to the site and read it |
 | [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | The page's app registration, which only you may use, and factory-swa-mi's settings that tell the page which tenant, app and workspace to use. You deploy it, because creating an app registration takes Microsoft Graph permissions |
-| [poc/swa/site/](../poc/swa/site/) | The dashboard as a static page ([app.js](../poc/swa/site/app.js)), two pages that show the site's own sign-in and roles, and [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json): routes, roles and a strict Content Security Policy |
+| [poc/swa/site/](../poc/swa/site/) | The dashboard as a static page ([app.js](../poc/swa/site/app.js)), two pages that show the site's own sign-in and roles, and [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json): routes, roles, Microsoft's documented block on GitHub's built-in sign-in, and a strict Content Security Policy |
+| [poc/swa/test/](../poc/swa/test/) | A browser test of the page's sign-in to Log Analytics, with the real MSAL against fakes of Entra and Log Analytics. [factory/checks.sh](../factory/checks.sh) runs it where Node and Playwright are installed |
 | [poc/swa/api/](../poc/swa/api/) | Three managed functions: the page's settings, who the site says you are, and what the functions run on |
 | [.github/workflows/swa-poc.yml](../.github/workflows/swa-poc.yml) | The deploy to factory-swa-mi. It signs in as the deployer identity with the job's OpenID Connect token, looks up the site's address in Azure Resource Graph, and runs the client with the address's first label and a stand-in for the deployment token. You start it by hand |
 
@@ -63,11 +65,31 @@ Details:
 
 ### Tested locally
 
-Chromium ran the page from a local server that sends the config file's headers and a stand-in `/api/config`. Every request to anything other than the local server was either blocked or mocked:
+[poc/swa/test/msal-loganalytics.test.js](../poc/swa/test/msal-loganalytics.test.js) runs the page in Chromium with the real MSAL and no Azure. A local server sends the site's files with the config file's headers, and a stand-in `/api/config`. A fake Microsoft Entra and a fake Log Analytics answer for their hosts and check what the real ones would:
 
-- **With the real MSAL and no Microsoft Entra to reach,** the hidden iframe timed out after MSAL's 10 seconds, and the page showed its sign-in button.
-- **With a stand-in for MSAL and Log Analytics answers mocked from [dashboard/sample.json](../dashboard/sample.json),** the page showed the tiles and runs, and said the token came from the cached refresh token.
-- **Neither run broke the Content Security Policy.** The only console message was Chromium's warning about MSAL's own sandboxed iframe.
+- **Entra:** the app's client ID, the redirect URI, PKCE with S256, codes that work once, the nonce in the ID token, and silent sign-in (`prompt=none`) only once there's a session.
+- **Log Analytics:** a token that the fake Entra issued for `https://api.loganalytics.io` with `Data.Read`, still valid, for the page's workspace. The runs come from [dashboard/sample.json](../dashboard/sample.json).
+
+It goes through each way the page gets a token:
+
+| Case | What the page does |
+|---|---|
+| `/api/config` has no settings | Says that sign-in isn't set up, without calling Entra |
+| No Entra session | Tries the hidden iframe, which gets `login_required`, and shows the sign-in button. The button goes to Entra and back through redirect.html, then the page reads the runs |
+| A reload | Uses the access token cached in the browser, without calling Entra |
+| An Entra session | Signs in through the hidden iframe |
+| A token with less than five minutes left | Gets a new one with the refresh token |
+| Log Analytics refuses the token | Says that the account needs read access to the workspace |
+
+The test fails if the page asks for any scope besides `Data.Read` on Log Analytics, or on a script error, a Content Security Policy violation or a request to any other host. The one console message it lets through is Chromium's warning about MSAL's own sandboxed iframe. To check that it catches mistakes, the page was broken in seven ways, one at a time, and the test failed each time: a wrong scope, an extra scope, a wrong redirect URI, no Entra in `frame-src`, no Log Analytics in `connect-src`, a redirect page that doesn't hand the response back, and a token cache that doesn't outlast a reload.
+
+[factory/checks.sh](../factory/checks.sh) runs it when Node and Playwright with Chromium are installed, and skips it otherwise:
+
+```bash
+node --test poc/swa/test/msal-loganalytics.test.js
+```
+
+The fakes can't show that the real Entra and Log Analytics take the same requests. Only signing in on the site can, once the sign-in app is deployed.
 
 ### On the site
 
@@ -76,6 +98,18 @@ Deployed to factory-swa-mi on 2026-12-13, then fetched from a container in Azure
 - **Files and headers:** the page and MSAL's script come back with 200, with the Content Security Policy from [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json).
 - **Functions:** all three answer, on Node 22.24 in westus2. `/api/config` answers 503 with "Sign-in isn't set up yet" until the sign-in template gives the site its settings, so that's what the page shows. `/api/me` shows no one signed in.
 - **Routes:** `/me.html` and `/owner.html` send a signed-out visitor to the built-in sign-in, `/.auth/login/aad`, through the config's 401 override.
+- **GitHub's built-in sign-in is blocked in lower case only.** With the route that Microsoft documents, `{"route": "/.auth/login/github", "statusCode": 404}`:
+  - `/.auth/login/github` answers 404, with or without a query string or a trailing slash, with doubled slashes, and with letters percent-encoded. Right after the deploy, one of these still went to GitHub; a minute later, none did.
+  - Routes match case-sensitively, but the sign-in doesn't. `/.auth/login/GitHub`, `/.auth/login/GITHUB`, `/.auth/Login/github` and `/.AUTH/login/github` all lead, through the region's identity server, to GitHub's sign-in page. Completing a GitHub sign-in wasn't tried.
+  - A route with a wildcard, `/.auth/login/github*`, blocked nothing, even after three minutes, and the path has 15 letters, so routes can't cover every casing.
+  - Pages are served case-sensitively: `/ME.HTML` answers 404 rather than an unprotected `/me.html`.
+  - So GitHub's sign-in stays open in practice. A GitHub account would get only the `authenticated` role. Here that opens [me.html](../poc/swa/site/me.html), which shows who you are. The `owner` role comes only from an invitation, which names one provider, and the runs need MSAL's sign-in to your own app. To turn GitHub off for real, the Standard plan's custom providers replace the preconfigured ones.
+  - To see it, or to show Microsoft:
+
+    ```bash
+    for p in github GitHub; do curl -sS -o /dev/null -w "$p: %{http_code} %{redirect_url}\n" "https://<site>/.auth/login/$p"; done
+    ```
+
 - **An identity endpoint in the functions:** `/api/platform` found `IDENTITY_ENDPOINT` or `MSI_ENDPOINT` set, although Microsoft's docs say that managed functions can't use a managed identity. Whether it gives tokens, and as whom, wasn't tried.
 
 ## Deploying without a key
@@ -174,7 +208,7 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 | Custom domains, with free TLS certificates | 2 | |
 | Preview environments | 3 | From pull requests or branches |
 | Routes, redirects, roles per route, response headers | Yes | One `staticwebapp.config.json`; this page sets a Content Security Policy with it |
-| Built-in sign-in (`/.auth`) | Entra and GitHub, preconfigured | The preconfigured Entra sign-in lets in any Microsoft account, from any tenant or a personal one. Restricting it to your tenant needs your own registration, which needs Standard |
+| Built-in sign-in (`/.auth`) | Entra and GitHub, preconfigured | The preconfigured Entra sign-in lets in any Microsoft account, from any tenant or a personal one. Restricting it to your tenant needs your own registration, which needs Standard. A route that answers 404 blocks a provider, but only for the path in lower case: other casings still lead to the provider's sign-in. Custom providers, on Standard, turn the preconfigured ones off |
 | Roles | Invitations, up to 25 people | Shown by [owner.html](../poc/swa/site/owner.html) |
 | Managed functions (the site's `/api`) | Yes | HTTP only, in one of the site's runtimes (Node 22 here). The docs say they can't use a managed identity, so they can't call Azure with Entra. Their environment has an identity endpoint all the same, untried |
 | Your own backend (a Functions app, a container app, API Management) | No | Standard |
@@ -233,7 +267,7 @@ To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-
 
 The page is on factory-swa-mi, but only fetched while signed out, so none of these has been tried for real:
 
-- the built-in sign-in and roles;
+- the built-in sign-in and roles, and whether a GitHub sign-in through a path in another case completes;
 - the round trip to Microsoft Entra, which needs the sign-in app;
 - a real query from a phone.
 
