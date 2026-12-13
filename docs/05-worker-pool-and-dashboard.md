@@ -1,0 +1,174 @@
+# 05 · The worker, its telemetry and a phone dashboard
+
+**Question:** How can the factory turn GitHub issues into pull requests with nobody at a keyboard, record what every run does and costs, and show that on a phone? And how should the workers' first real project, that dashboard, be set up?
+
+Researched with Claude on 2026-12-13. Prices, limits and product features change, so check them before relying on them.
+
+## Short answer
+
+- **One worker, in GitHub Actions.** When the repository's owner labels an issue `factory:ready`, Codex with gpt-oss-120b works on it, and its change comes back as a draft pull request. The agent holds no token and can't push. The job that pushes runs none of the agent's code.
+- **Every run and model call goes to Log Analytics, without keys.** On the smoke test, the shim's token counts matched Azure's own metering exactly, once the harness's probe requests were set aside.
+- **The dashboard is a small web page on Azure Container Apps,** behind Microsoft Entra sign-in. It scales to zero, so it costs nothing while nobody looks at it. Portal dashboards and workbooks are hard to use on a phone, and the Azure mobile app doesn't show them.
+- **Status:**
+  - The telemetry is live and verified.
+  - The worker is built and tested against stand-ins. Its first live run waits on a one-time GitHub setup.
+  - The dashboard is deployed, and locked until its sign-in app exists.
+
+## Telemetry
+
+### What's recorded
+
+Two custom tables in the `factory-logs` workspace ([infra/telemetry.bicep](../infra/telemetry.bicep)):
+
+| Table | One row per | Columns |
+|---|---|---|
+| `FactoryRuns_CL` | Agent run (a worker run, or a smoke test task) | Where it came from (`Source`, `Repo`, `Task`, `Title`, `Url`), agent and model, `Outcome` (passed, failed, no_change, timeout, error), the checks, duration, commands, model calls and tries, tokens (input, cached, output, reasoning), and `CostUsd` |
+| `FactoryCalls_CL` | Model call through the shim | Run, model, status, tries, latency, tokens, and the tool calls the shim rewrote or recovered |
+
+The Foundry resource also sends its own logs and metrics to the workspace, through a diagnostic setting:
+
+- **`AzureDiagnostics`:** a row per request.
+- **`AzureMetrics`:** request counts, token counts and an estimated cost, by deployment.
+
+### How it gets there, without keys
+
+- **The workspace:** it turns shared keys off (`disableLocalAuth`), and a policy denies workspaces, or Application Insights, that turn them back on ([infra/main.bicep](../infra/main.bicep)).
+- **The route in:** records go through a data collection rule of kind Direct, which has its own Logs Ingestion endpoint.
+- **Who may send:** only identities with the Monitoring Metrics Publisher role on that rule. Today that's the agents' managed identity.
+- **The token:** [factory/telemetry.py](../factory/telemetry.py) sends with an Entra token. In Azure it comes from the managed identity. In GitHub Actions it comes from trading the job's OpenID Connect token ([factory/bin/github-token](../factory/bin/github-token)).
+
+The first 5 GB a month are free, and the workspace caps ingestion at 0.1 GB a day.
+
+### Do the numbers add up?
+
+A smoke run on 2026-12-13: three tasks, all passed.
+
+| | The run's records (shim) | Azure's metering |
+|---|---|---|
+| Model requests | 67 tries, in 61 calls | 71 |
+| Input tokens | 556,406 | 557,720 |
+| Output tokens | 42,566 | 42,772 |
+| Cost | $0.1090 | $0.1093 (estimated by Foundry) |
+
+The gap is exactly the smoke harness's own probes:
+
+- **What they are:** a readiness check and a tool-call round trip. They're four small requests that [run.sh](../evals/codex-smoke/run.sh) sends straight to Azure before the tasks start.
+- **What they add:** 1,314 input tokens and 206 output tokens.
+
+So the per-run records can be trusted for budgeting, with Azure's metrics as the backstop.
+
+The shim counts every try, including the retries it makes when the model sends back an empty reply. Its figures are therefore higher than Codex's own count: $0.0801 against $0.0729 on the biggest task.
+
+## The worker
+
+[.github/workflows/factory-worker.yml](../.github/workflows/factory-worker.yml), [factory/worker.sh](../factory/worker.sh) and [factory/publish.sh](../factory/publish.sh).
+
+### How a run goes
+
+1. **Start.** The owner labels an issue `factory:ready`, or runs the workflow by hand with an issue number.
+2. **The work job.** Its GitHub token can only read, and it runs in the `factory` environment.
+   - It installs Codex and creates a Linux user `agent` with a copy of the repository.
+   - It starts the shim. The shim gets an Entra token by trading the job's OpenID Connect token, and signs the agent's model calls with it.
+   - The agent works on the issue, for at most 30 minutes and 200 model calls.
+   - The checks then run as the agent, using `factory/checks.sh` from main, which the agent can't change.
+   - The job saves the agent's changes as a patch, with its summary and the run's record, and sends the record to Log Analytics.
+3. **The publish job.** Its token can push, and it runs none of the agent's code.
+   - It applies the patch to a fresh checkout and pushes it to a branch `factory/issue-<number>-<run>`.
+   - It opens a draft pull request that closes the issue, with the agent's summary and the run's facts.
+   - It comments on the issue and labels it `factory:pr-open` (checks passed) or `factory:needs-work`.
+
+### Guard rails
+
+| Risk | What stops it |
+|---|---|
+| The agent reads or misuses the job's credentials | It runs as another Linux user, with an empty environment and no sudo. The job's OpenID Connect and GitHub tokens stay in the runner's environment, which other users can't read. The shim holds the Azure token, and replaces the dummy one Codex sends. |
+| The agent spends without limit | The shim stops it after 200 model calls, and the agent is stopped after 30 minutes and the job after 45. At $0.15 and $0.60 per million input and output tokens, 200 calls cost at most about $5, and only if every one filled the model's 128K-token context. The smoke tasks cost 1 to 8 cents. |
+| The agent pushes code, or changes the workflows | It has no token. The publish job applies its patch and never runs it. Changes to `.github/workflows/` aren't published, and GitHub wouldn't let the job's token push them anyway. Every pull request is a draft, for a person to review. |
+| Someone else starts a run | Only the owner's label starts the work job, and running it by hand takes write access. Only main can use the `factory` environment, and the federated credential trusts that environment's jobs and nothing else in the repository. |
+| An issue carries instructions for the agent (prompt injection) | The owner chooses what to label. The agent has nothing worth stealing, and what it makes is a draft pull request. It can still reach the internet: GitHub-hosted runners don't filter outbound traffic. |
+| The public logs show identifiers | The identity's client and tenant IDs and the Azure endpoints are secrets of the `factory` environment, which GitHub masks in logs. There are no keys anywhere. |
+
+### What's tested, and what isn't yet
+
+Locally, with stand-ins for the model, the Logs Ingestion API, GitHub and the Azure CLI:
+
+- **worker.sh:**
+  - The shim signed all three model calls with its own token for the model. The run's record went out with a separate token for Azure Monitor.
+  - The agent couldn't read the job's environment, or the folder with the job's outputs.
+  - The patch held the agent's change and nothing else.
+- **publish.sh:** a normal patch, a patch that changes a workflow, a patch that doesn't apply, and no patch. Testing turned up two gaps, both fixed: a failed apply used to stop the job without telling anyone, and a failed run used to get the `factory:pr-open` label.
+- **setup-github.sh:** it makes the right calls in order, passes the secrets' values on stdin, and warns when the federated credential doesn't match the repository.
+
+Not yet tested: a live run in GitHub Actions. It needs the one-time setup below.
+
+### Limits
+
+- **No CI on the pull requests.** Pull requests opened with the job's GitHub token don't start other workflows. The worker runs the checks itself and reports them in the pull request.
+- **No record until the end.** A run's record is sent when the run ends, so a run in progress doesn't show anywhere yet.
+- **One run per issue at a time.** Runs on different issues go in parallel. Standard GitHub-hosted runners are free and unlimited for public repositories, and GitHub Free allows 20 jobs at once ([GitHub's Actions limits](https://docs.github.com/en/actions/reference/limits)). Model quota will run out first: the deployment has 1,000 units, about a million tokens a minute.
+
+## The phone dashboard
+
+### Options considered
+
+| Option | On a phone | In Bicep | Cost | Verdict |
+|---|---|---|---|---|
+| Azure portal dashboards or workbooks | Poorly. The portal is built for desktops, and the Azure mobile app shows resources, alerts and service health but no dashboards or workbooks | Yes | Free | No |
+| Azure Monitor dashboards with Grafana (preview) | Poorly: they're in the portal | Yes, `Microsoft.Dashboard/dashboards` (2025-09-01-preview) | Free | No |
+| Azure Managed Grafana | Usable but dense | The instance, yes. Its dashboards go through Grafana's API | Essential tier $6 per user a month | No |
+| A small web page on Container Apps | Built for it | Yes, code included | About $0, inside the monthly free grant | **Yes** |
+
+### Design
+
+[infra/dashboard.bicep](../infra/dashboard.bicep) and [dashboard/app.py](../dashboard/app.py).
+
+- **Hosting:** Container Apps on the consumption plan, at 0.25 vCPU and 0.5 GiB, scaling from zero to one replica. The first visit after a quiet spell waits a few seconds for a cold start.
+- **The code:** one Python file, standard library only.
+  - Bicep ships it to the container in an environment variable (`loadTextContent`), and a stock Python image from Microsoft's registry runs it.
+  - There's no image to build and no registry, and deploying main.bicep deploys the current code.
+  - The file has to stay under 131,072 characters, the cap on `loadTextContent`.
+- **Data:** the app queries Log Analytics as its own managed identity, which has Log Analytics Reader on the workspace.
+- **Sign-in:** Container Apps' built-in authentication, with Microsoft Entra ID.
+  - **No secret.** Without a client secret, the platform asks for an ID token only, which is all a sign-in needs.
+  - **One person.** The sign-in app requires an assignment, and only the person who deploys it is assigned.
+  - **Locked until then.** Until the sign-in app exists, every request gets 401.
+- **The page:**
+  - It shows the runs in the last 24 hours, spend over 24 hours and 30 days, tokens, and the 25 latest runs with their outcomes.
+  - It renders on the server and sends no scripts, under a strict Content-Security-Policy. It escapes everything that comes from issues, and links only to github.com.
+- **Logs:** the environment's console and system logs go to the same workspace, through Azure Monitor rather than the workspace's shared key.
+- **Cost:**
+  - The consumption plan's free grant is 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests a month.
+  - A visit wakes a replica for about five minutes, about 75 vCPU-seconds, so the grant covers about 2,400 visits a month.
+  - Queries on the workspace's tables are free.
+
+### Who builds what
+
+- **Claude, in this repository:** the infrastructure, the sign-in, the guard rails and a first page.
+- **The worker:** the dashboard's features, one small issue at a time.
+  - Each issue comes with tests that run without Azure, against [dashboard/sample.json](../dashboard/sample.json).
+  - The issues are labeled `dashboard`, and wait for the owner to add `factory:ready`.
+
+## Steps for the owner
+
+1. **Set up GitHub for the worker, once.** On your computer, signed in to the Azure CLI and the GitHub CLI:
+
+   ```bash
+   AZURE_RESOURCE_GROUP=<resource-group> factory/setup-github.sh
+   ```
+
+   It reads everything from the deployment, so nothing is pasted.
+2. **Create the dashboard's sign-in app, once.** It takes Microsoft Graph permissions, which the cloud session's service principal doesn't have:
+
+   ```bash
+   az deployment group create --resource-group "<resource-group>" --template-file infra/dashboard-signin.bicep
+   ```
+
+   Then deploy main.bicep again, or ask Claude to, and open the dashboard's URL (the `dashboardUrl` output) on your phone.
+3. **Label an issue `factory:ready`.**
+
+## Next
+
+- **More workers.** Runs on different issues already go in parallel.
+- **A planning skill.** Claude would split a goal into small issues with tests.
+- **A reviewer.** gpt-oss-120b would review the draft pull requests.
+- **Measure on the dashboard:** the pass rate, and the cost per merged pull request.

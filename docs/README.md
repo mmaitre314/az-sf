@@ -8,6 +8,7 @@ Research notes for the factory, numbered in reading order, and the source materi
 | [02-azure-ai-options.md](02-azure-ai-options.md) | Which Azure AI services are worth using (GPT models in Foundry, Codex on Azure, Prompt Shields) and which to skip (SRE Agent) |
 | [03-gpt-oss-120b.md](03-gpt-oss-120b.md) | What the subscription can actually use (quotas and prices), and whether gpt-oss-120b is good enough to be the factory's worker model |
 | [04-codex-on-azure.md](04-codex-on-azure.md) | Codex CLI with gpt-oss-120b on Azure, signed in with Entra ID only: the setup, why Azure loses the model's tool calls, a shim that works around it, and results on three small tasks |
+| [05-worker-pool-and-dashboard.md](05-worker-pool-and-dashboard.md) | The factory's worker in GitHub Actions, its telemetry in Log Analytics (checked against Azure's metering), its guard rails, and a phone dashboard on Container Apps behind Entra sign-in |
 | [transcript_steve.txt](transcript_steve.txt) | YouTube's auto-generated transcript of the AWS talk [*See how agent swarms built AI-native sheets and slides in AWS Quick*](https://youtu.be/ZvleA7rUqzs), by Steve and Pedrum |
 
 ## About the transcript

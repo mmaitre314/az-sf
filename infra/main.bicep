@@ -1,5 +1,5 @@
-// A Foundry resource with one project and a pay-as-you-go gpt-oss-120b deployment, and a Log Analytics workspace
-// where the factory records its runs and token use (telemetry.bicep).
+// A Foundry resource with one project and a pay-as-you-go gpt-oss-120b deployment, a Log Analytics workspace where the
+// factory records its runs and token use (telemetry.bicep), and a phone-first dashboard of them (dashboard.bicep).
 // No API keys: callers sign in with Microsoft Entra ID, and policies deny AI Services, AI Search, storage accounts,
 // Log Analytics workspaces or Application Insights in this resource group that turn keys back on.
 // Deploy at resource-group scope: see AGENTS.md for the commands.
@@ -26,6 +26,10 @@ param githubRepository string = 'mmaitre314/az-sf'
 param githubEnvironment string = 'factory'
 
 var accountName = '${namePrefix}-${uniqueString(resourceGroup().id)}'
+
+// dashboard-signin.bicep, which you deploy yourself because it needs Microsoft Graph permissions, records the client ID
+// of the dashboard's sign-in app in this tag on the resource group. Until then nobody can sign in to the dashboard.
+var dashboardClientId = resourceGroup().?tags[?'factory-dashboard-client-id'] ?? ''
 
 // Built-in role "Cognitive Services OpenAI User": call deployed models, with no access to keys.
 var modelUserRoleId = '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
@@ -190,6 +194,16 @@ module telemetry 'telemetry.bicep' = {
   }
 }
 
+module dashboard 'dashboard.bicep' = {
+  name: 'dashboard'
+  params: {
+    location: location
+    namePrefix: namePrefix
+    workspaceName: telemetry.outputs.workspaceName
+    signInClientId: dashboardClientId
+  }
+}
+
 output accountName string = foundry.name
 output deploymentName string = gptOss.name
 output openAiBaseUrl string = 'https://${accountName}.openai.azure.com/openai/v1'
@@ -199,3 +213,6 @@ output deployerCanUseModels bool = deployerIsPerson
 output workspaceName string = telemetry.outputs.workspaceName
 output runsIngestionEndpoint string = telemetry.outputs.ingestionEndpoint
 output runsRuleId string = telemetry.outputs.ruleImmutableId
+output dashboardName string = dashboard.outputs.name
+output dashboardUrl string = dashboard.outputs.url
+output dashboardSignInReady bool = dashboard.outputs.signInReady
