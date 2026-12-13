@@ -13,14 +13,17 @@
 # (downloaded from downloads.mitmproxy.org) between the client and the server in the container, and prints it with
 # the token masked.
 #
-# Expected: the upload works, or the server says what's missing.
-# Seen on 2026-12-13: "The content server has rejected the request with: InternalServerError", with "An unexpected
-# error has occurred". The token's audience is the Azure CLI's default, https://management.core.windows.net/. With
-# AUDIENCE=https://management.azure.com/ the server answers 401 instead: "Unable to authenticate access token."
+# The client runs twice, with DEFAULT_HOSTNAME set two ways. Expected: the upload works, or the server says what's
+# missing. Seen on 2026-12-13, with a token for the Azure CLI's default audience, https://management.core.windows.net/:
+#   - the first label of the site's generated hostname: 400, "No matching Static Web App was found or the api key was
+#     invalid.", though the site exists and names the identity;
+#   - the full hostname, as ARM reports it: 500, "An unexpected error has occurred...". So do the same with https://,
+#     the label with .azurestaticapps.net but no slice number, and no DEFAULT_HOSTNAME at all.
+# With AUDIENCE=https://management.azure.com/ the server answers 401 instead: "Unable to authenticate access token."
 # Giving the identity Contributor on the site, or passing the client branch and repository details, changes nothing.
-# CAPTURE=1 shows where the 500 comes from: the client's first call, POST /api/upload/validateapitoken, gets HTTP 200
-# with {"response": null, "statusCode": 500, "errorMessage": "An unexpected error has occurred..."} in its body, four
-# times. The response has no request ID: its deploymentCorrelationId query parameter is the client's DeploymentId.
+# CAPTURE=1 shows where the answers come from: the client's first call, POST /api/upload/validateapitoken, gets HTTP 200
+# with {"response": null, "statusCode": 400 or 500, "errorMessage": ...} in its body, four times. The response has no
+# request ID: its deploymentCorrelationId query parameter is the client's DeploymentId.
 #
 # The client exits unless DEPLOYMENT_TOKEN parses, even under this policy. It reads only the slice and the region from
 # it, to find the content server, and with AZURE_ACCESS_TOKEN set it sends that token alone, as
@@ -96,13 +99,17 @@ mkdir -p /repro/site && echo '<!doctype html><title>Repro</title><p>Hello.</p>' 
 slice=$(sed -nE 's/.*\.([0-9]+)\.azurestaticapps\.net$/\1/p' <<<"$SITE_HOSTNAME")
 zeros() { printf '0%.0s' $(seq "$1"); }
 version=$(grep -aoE '1\.0\.0\+[0-9a-f]{40}' /bin/staticsites/StaticSitesClient.dll | head -n 1)
-echo "client ${version:-of unknown version}, token audience $AUDIENCE, $(date -u +%FT%TZ)"
-DEPLOYMENT_ACTION=upload DEPLOYMENT_PROVIDER=SwaCli VERBOSE=true \
-  REPOSITORY_BASE=/repro APP_LOCATION=site SKIP_APP_BUILD=true \
-  AZURE_ACCESS_TOKEN="{\"accessToken\": \"$token\", \"tenant\": \"$TENANT_ID\"}" DEFAULT_HOSTNAME="${SITE_HOSTNAME%%.*}" \
-  DEPLOYMENT_TOKEN="$(zeros 64)$slice-$(zeros 8)-0000-0000-0000-$(zeros 15)" \
-  PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT="$CONTENT_ENDPOINT" \
-  /bin/staticsites/StaticSitesClient 2>&1 | sed -E 's/eyJ[A-Za-z0-9._-]+/<token>/g'
+client() { # DEFAULT_HOSTNAME
+  echo "== client ${version:-of unknown version}, token audience $AUDIENCE, DEFAULT_HOSTNAME $1, $(date -u +%FT%TZ)"
+  DEPLOYMENT_ACTION=upload DEPLOYMENT_PROVIDER=SwaCli VERBOSE=true \
+    REPOSITORY_BASE=/repro APP_LOCATION=site SKIP_APP_BUILD=true \
+    AZURE_ACCESS_TOKEN="{\"accessToken\": \"$token\", \"tenant\": \"$TENANT_ID\"}" DEFAULT_HOSTNAME="$1" \
+    DEPLOYMENT_TOKEN="$(zeros 64)$slice-$(zeros 8)-0000-0000-0000-$(zeros 15)" \
+    PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT="$CONTENT_ENDPOINT" \
+    /bin/staticsites/StaticSitesClient 2>&1 | sed -E 's/eyJ[A-Za-z0-9._-]+/<token>/g'
+}
+client "${SITE_HOSTNAME%%.*}" # the first label of the generated hostname
+client "$SITE_HOSTNAME"       # the full hostname
 if [ "$CAPTURE" = 1 ]; then
   sleep 2 && kill "$mitm"
   echo "== the client's HTTPS exchange, recorded by mitmproxy"

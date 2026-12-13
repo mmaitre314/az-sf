@@ -11,7 +11,7 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
   - Two deployment authorization policies have the client send another credential instead of the site's deployment token, which is a key: "GitHub", which takes GitHub's own OpenID Connect token, and the undocumented "AzureAccessToken", which takes a Microsoft Entra token for one named identity.
   - The client still won't start without a deployment token, but it only reads where to upload from it. A stand-in with the token's shape and no secret gets it to the server, which then judges the other credential alone.
   - **GitHub policy:** the server finds the site from the workflow file's name, which has to be `azure-static-web-apps-<the site's generated name>.yml`. That would publish the site's address, so it wasn't done.
-  - **AzureAccessToken policy:** the server's token check fails with a 500 for a managed identity's token, with or without the Contributor role on the site. A token for another audience gets a 401 instead, so the server does read it.
+  - **AzureAccessToken policy:** the server's token check fails for a managed identity's token, with or without the Contributor role on the site. Given the first label of the site's hostname, it finds no matching site; given anything else, it fails with a 500. A token for another audience gets a 401, so the server does read the token.
 - **Federated identity: yes, in two forms, one of them Entra.**
   - Under the GitHub policy, Static Web Apps trusts GitHub's ID token itself.
   - Under the AzureAccessToken policy, it takes an Entra token for one named identity. GitHub can get one for a managed identity through a federated credential, as the factory's worker does. That route ends in a server error so far.
@@ -75,7 +75,7 @@ Chromium ran the page from a local server that sends the config file's headers a
 | ARM's zipdeploy (`POST .../staticSites/{name}/zipdeploy`) | Microsoft Entra | **405 Method Not Allowed.** Same answer on seven API versions from 2021-02-01 to 2026-03-01-preview, on `builds/default/zipdeploy`, and with PUT. Other actions on the same site, such as listing users, work |
 | The GitHub Action, the Azure Pipelines task, the Static Web Apps CLI or `az staticwebapp`, with the deployment token | The deployment token | The default. Ruled out here: it's a key. The CLI and `az` read it with ARM's `listSecrets`, which [AGENTS.md](../AGENTS.md) rules out too |
 | The GitHub policy | GitHub's OpenID Connect token | The server looks for the site by the workflow file's name. Not finished, because the name would publish the site's address ([details](#the-github-policy)) |
-| The AzureAccessToken policy | A Microsoft Entra token for one named identity | Undocumented. The server's token check answers 500 for a managed identity's token, with or without a role on the site ([details](#the-azureaccesstoken-policy)) |
+| The AzureAccessToken policy | A Microsoft Entra token for one named identity | Undocumented. The server's token check finds no matching site, or answers 500, for a managed identity's token, with or without a role on the site ([details](#the-azureaccesstoken-policy)) |
 
 ### What the deployment client needs
 
@@ -120,7 +120,7 @@ Every route above goes through Microsoft's deployment client. The GitHub Action 
   - About 40 other names were rejected, among them `FederatedIdentity`, `ManagedIdentity` and `None`.
 - **Settings for one identity.** API version 2026-03-01-preview has `federatedIdentityTenantId`, `federatedIdentityClientId` and `federatedIdentitySubscriptionId`. It also has `deploymentStorageAccountResourceId` and `deploymentStorageAccountReferenceIdentity`.
 - **A new site can start with it.** Azure won't change factory-swa-poc's policy without a GitHub token. It did create factory-swa-mi with `AzureAccessToken` and the three settings in one PUT, with no GitHub token. The settings name the deployer managed identity in [infra/swa-poc.bicep](../infra/swa-poc.bicep), which trusts this repository's runs on main.
-- **The server judges the token's audience.** Tried as that identity from a container in Azure, with tokens from the container's identity endpoint, the stand-in, the site's address and its content server:
+- **The server judges the token's audience.** Tried as that identity from a container in Azure, with tokens from the container's identity endpoint, the stand-in, the site's full hostname and its content server:
 
   | Token audience | Content server's answer |
   |---|---|
@@ -132,7 +132,10 @@ Every route above goes through Microsoft's deployment client. The GitHub Action 
   - The client's first call is `POST /api/upload/validateapitoken?apiVersion=v1&deploymentCorrelationId=<the client's DeploymentId>`, with the token in the `Authorization` header. Its JSON body carries `TenantId`, `DefaultHostname` and `Slice`, and the repository, branch and pull request fields, empty here.
   - The server answers `200 OK` with `{"response": null, "statusCode": 500, "errorMessage": "An unexpected error has occurred. …", "isSuccessStatusCode": false}`. Its headers are `Content-Type`, `Date`, `Server: Kestrel` and `Transfer-Encoding` only, so the `deploymentCorrelationId` is the only ID to give Microsoft.
   - The client tries four times in 20 seconds, then reports `errCode=upload-validateapitoken` to the server's telemetry.
-- **A repro for Microsoft.** [poc/swa/repro-azure-access-token-500.sh](../poc/swa/repro-azure-access-token-500.sh) needs only the Azure CLI. It makes a new identity and a site that trusts it, runs the client as the identity in a container instance, prints the answer and deletes what it made. `CAPTURE=1` records the exchange as above. It reproduced the error on a new site.
+- **The hostname's form changes the answer.** With `DEFAULT_HOSTNAME` set to the first label of the site's generated hostname, the `<adjective>-<noun>-<hex>` part, the server answers 400 instead: "No matching Static Web App was found or the api key was invalid." The site exists and names the identity. Every other form gets the 500: the full hostname, the same with `https://`, the label with `.azurestaticapps.net` but no slice number, and no `DEFAULT_HOSTNAME` at all.
+  - So the server seems to look sites up by the label, as the GitHub policy does with the workflow's name, and to fail on anything else.
+  - Why it then finds no site is unknown. It was tried on factory-swa-mi and on a new site.
+- **A repro for Microsoft.** [poc/swa/repro-azure-access-token-500.sh](../poc/swa/repro-azure-access-token-500.sh) needs only the Azure CLI. It makes a new identity and a site that trusts it, runs the client as the identity in a container instance, once with the hostname's first label and once with the full hostname, prints the answers and deletes what it made. `CAPTURE=1` records the exchange as above. Both answers came back on new sites.
 - **No documentation yet.** None of this is in Microsoft's docs, in its SDKs (which target 2025-05-01), in the inputs of the deploy action or the Azure Pipelines task, or in the Static Web Apps CLI 2.1.0. The docs still describe two policies: the deployment token and GitHub.
 
 ## What Static Web Apps can and can't do
@@ -185,7 +188,7 @@ To finish the proof of concept, take the GitHub policy's route, on factory-swa-p
 
 4. **Open the site on your phone.** Its address is in the site's overview in the Azure portal.
 
-The AzureAccessToken policy is a dead end for now: it answered 500 with and without a role, and the error gives nothing to go on. To report it, run [the repro](../poc/swa/repro-azure-access-token-500.sh) with `CAPTURE=1` and give Microsoft its output. factory-swa-mi can wait, at no cost, until Microsoft documents the policy.
+The AzureAccessToken policy is a dead end for now: with and without a role, its server found no matching site or failed with a 500, and neither answer says why. To report it, run [the repro](../poc/swa/repro-azure-access-token-500.sh) with `CAPTURE=1` and give Microsoft its output. factory-swa-mi can wait, at no cost, until Microsoft documents the policy.
 
 To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-swa-mi` static sites and the `factory-swa-poc-deployer` managed identity. On the Free plan they cost nothing while they wait.
 
