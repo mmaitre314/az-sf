@@ -11,10 +11,10 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
   - Two deployment authorization policies have the client send another credential instead of the site's deployment token, which is a key: "GitHub", which takes GitHub's own OpenID Connect token, and the undocumented "AzureAccessToken", which takes a Microsoft Entra token for one named identity.
   - The client still won't start without a deployment token, but it only reads where to upload from it. A stand-in with the token's shape and no secret gets it to the server, which then judges the other credential alone.
   - **GitHub policy:** the server finds the site from the workflow file's name, which has to be `azure-static-web-apps-<the site's generated name>.yml`. That would publish the site's address, so it wasn't done.
-  - **AzureAccessToken policy:** the server's token check fails for a managed identity's token, with or without the Contributor role on the site. Given the first label of the site's hostname, it finds no matching site; given anything else, it fails with a 500. A token for another audience gets a 401, so the server does read the token.
+  - **AzureAccessToken policy:** the server's token check fails for a managed identity's token. Given the first label of the site's hostname, it finds no matching site; given anything else, it fails with a 500. A token for another audience gets a 401, so the server does read the token. The label was only tried while the identity had no role on the site. Azure has a permission for this deploy, `Microsoft.Web/staticSites/publish/action`, so the label with a role that includes it is the next test.
 - **Federated identity: yes, in two forms, one of them Entra.**
   - Under the GitHub policy, Static Web Apps trusts GitHub's ID token itself.
-  - Under the AzureAccessToken policy, it takes an Entra token for one named identity. GitHub can get one for a managed identity through a federated credential, as the factory's worker does. That route ends in a server error so far.
+  - Under the AzureAccessToken policy, it takes an Entra token for one named identity. GitHub can get one for a managed identity through a federated credential, as the factory's worker does. That route hasn't worked yet.
   - Under the default policy, an Azure token from `azure/login` can manage the site but not upload to it.
 - **MSAL in the page fills gaps that the site's built-in sign-in leaves on the Free plan.**
   - The built-in Entra sign-in lets in anyone with a Microsoft account. You can keep pages to people you invite to a role, but limiting the sign-in itself to your tenant needs the Standard plan, at $9 a month.
@@ -75,7 +75,7 @@ Chromium ran the page from a local server that sends the config file's headers a
 | ARM's zipdeploy (`POST .../staticSites/{name}/zipdeploy`) | Microsoft Entra | **405 Method Not Allowed.** Same answer on seven API versions from 2021-02-01 to 2026-03-01-preview, on `builds/default/zipdeploy`, and with PUT. Other actions on the same site, such as listing users, work |
 | The GitHub Action, the Azure Pipelines task, the Static Web Apps CLI or `az staticwebapp`, with the deployment token | The deployment token | The default. Ruled out here: it's a key. The CLI and `az` read it with ARM's `listSecrets`, which [AGENTS.md](../AGENTS.md) rules out too |
 | The GitHub policy | GitHub's OpenID Connect token | The server looks for the site by the workflow file's name. Not finished, because the name would publish the site's address ([details](#the-github-policy)) |
-| The AzureAccessToken policy | A Microsoft Entra token for one named identity | Undocumented. The server's token check finds no matching site, or answers 500, for a managed identity's token, with or without a role on the site ([details](#the-azureaccesstoken-policy)) |
+| The AzureAccessToken policy | A Microsoft Entra token for one named identity | Undocumented. The server's token check finds no matching site, or answers 500, for a managed identity's token. Not yet tried with the hostname's label and a role that grants publish access ([details](#the-azureaccesstoken-policy)) |
 
 ### What the deployment client needs
 
@@ -127,7 +127,7 @@ Every route above goes through Microsoft's deployment client. The GitHub Action 
   | `https://management.azure.com/` | 401: "Unable to authenticate access token." |
   | `https://management.core.windows.net/`, the Azure CLI's default | 500: "An unexpected error has occurred. Please ensure your deployment token is properly set and try again later." |
 
-  Adding the branch and repository, or setting the client's `ENABLE_PREVIEW_FEATURES`, changed nothing. Neither did giving the identity Contributor on the site: once it could read the site through ARM, the server gave the same answers. The role was removed after the test. The 500 says nothing about its cause.
+  Adding the branch and repository, or setting the client's `ENABLE_PREVIEW_FEATURES`, changed nothing. Neither did giving the identity Contributor on the site: once it could read the site through ARM, the server gave the same answers, still with the full hostname. The role was removed after the test. The 500 says nothing about its cause.
 - **The 500 is in the body of an HTTP 200.** Recorded with mitmproxy between the client and the server:
   - The client's first call is `POST /api/upload/validateapitoken?apiVersion=v1&deploymentCorrelationId=<the client's DeploymentId>`, with the token in the `Authorization` header. Its JSON body carries `TenantId`, `DefaultHostname` and `Slice`, and the repository, branch and pull request fields, empty here.
   - The server answers `200 OK` with `{"response": null, "statusCode": 500, "errorMessage": "An unexpected error has occurred. …", "isSuccessStatusCode": false}`. Its headers are `Content-Type`, `Date`, `Server: Kestrel` and `Transfer-Encoding` only, so the `deploymentCorrelationId` is the only ID to give Microsoft.
@@ -135,6 +135,11 @@ Every route above goes through Microsoft's deployment client. The GitHub Action 
 - **The hostname's form changes the answer.** With `DEFAULT_HOSTNAME` set to the first label of the site's generated hostname, the `<adjective>-<noun>-<hex>` part, the server answers 400 instead: "No matching Static Web App was found or the api key was invalid." The site exists and names the identity. Every other form gets the 500: the full hostname, the same with `https://`, the label with `.azurestaticapps.net` but no slice number, and no `DEFAULT_HOSTNAME` at all.
   - So the server seems to look sites up by the label, as the GitHub policy does with the workflow's name, and to fail on anything else.
   - Why it then finds no site is unknown. It was tried on factory-swa-mi and on a new site.
+- **The identity had no access to the site when it sent the label.** Checked on factory-swa-mi with the token the identity deploys with:
+  - The token is the identity's. Its `oid` claim is the identity's principal ID, not its client ID, which is in `appid`. ARM's refusals name the same object ID.
+  - The identity has no role on the site: none at, above or below it, none through a group, and no deny assignment. ARM refuses it both reading the site and listing its own permissions there.
+  - Azure has a permission for this deploy: `Microsoft.Web/staticSites/publish/action`, "Check publish access to static web app", a control-plane action. Of the 1,000 built-in roles, only Owner and Contributor include it, through `*`.
+  - The Contributor test above sent the full hostname, which fails with a 500 either way. So the label hasn't been tried with publish access, and "No matching Static Web App was found" may be how the server answers an identity without it.
 - **A repro for Microsoft.** [poc/swa/repro-azure-access-token-500.sh](../poc/swa/repro-azure-access-token-500.sh) needs only the Azure CLI. It makes a new identity and a site that trusts it, runs the client as the identity in a container instance, once with the hostname's first label and once with the full hostname, prints the answers and deletes what it made. `CAPTURE=1` records the exchange as above. Both answers came back on new sites.
 - **No documentation yet.** None of this is in Microsoft's docs, in its SDKs (which target 2025-05-01), in the inputs of the deploy action or the Azure Pipelines task, or in the Static Web Apps CLI 2.1.0. The docs still describe two policies: the deployment token and GitHub.
 
@@ -188,7 +193,7 @@ To finish the proof of concept, take the GitHub policy's route, on factory-swa-p
 
 4. **Open the site on your phone.** Its address is in the site's overview in the Azure portal.
 
-The AzureAccessToken policy is a dead end for now: with and without a role, its server found no matching site or failed with a 500, and neither answer says why. To report it, run [the repro](../poc/swa/repro-azure-access-token-500.sh) with `CAPTURE=1` and give Microsoft its output. factory-swa-mi can wait, at no cost, until Microsoft documents the policy.
+The AzureAccessToken policy has one test left: the hostname's label, with a role on factory-swa-mi that includes `Microsoft.Web/staticSites/publish/action`, such as Contributor. Without a role, its server found no matching site for the label and failed with a 500 for anything else. If that test fails too, report it: run [the repro](../poc/swa/repro-azure-access-token-500.sh) with `CAPTURE=1` and give Microsoft its output. factory-swa-mi can wait, at no cost, until Microsoft documents the policy.
 
 To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-swa-mi` static sites and the `factory-swa-poc-deployer` managed identity. On the Free plan they cost nothing while they wait.
 
@@ -205,5 +210,5 @@ Nothing is deployed to either site yet, so none of these has been tried for real
 On the deploy side:
 
 - whether the GitHub policy takes the upload from a workflow with the name it expects, given that Azure refused the request that switched it;
-- what the AzureAccessToken policy needs to get past its 500. A token that GitHub exchanges for the managed identity's wasn't tried, since the identity's own token already fails;
+- whether the AzureAccessToken policy takes the upload from an identity with publish access on the site, given the hostname's label. A token that GitHub exchanges for the managed identity's wasn't tried, since the identity's own token already fails;
 - whether either policy stops the site from taking its deployment token. Trying that would mean reading the token, which [AGENTS.md](../AGENTS.md) rules out.

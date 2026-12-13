@@ -20,7 +20,9 @@
 #   - the full hostname, as ARM reports it: 500, "An unexpected error has occurred...". So do the same with https://,
 #     the label with .azurestaticapps.net but no slice number, and no DEFAULT_HOSTNAME at all.
 # With AUDIENCE=https://management.azure.com/ the server answers 401 instead: "Unable to authenticate access token."
-# Giving the identity Contributor on the site, or passing the client branch and repository details, changes nothing.
+# Passing the client branch and repository details changes nothing. The identity gets no role on the site here. Giving
+# it Contributor, which includes Microsoft.Web/staticSites/publish/action, was tried only with the full hostname, and
+# got the same 500.
 # CAPTURE=1 shows where the answers come from: the client's first call, POST /api/upload/validateapitoken, gets HTTP 200
 # with {"response": null, "statusCode": 400 or 500, "errorMessage": ...} in its body, four times. The response has no
 # request ID: its deploymentCorrelationId query parameter is the client's DeploymentId.
