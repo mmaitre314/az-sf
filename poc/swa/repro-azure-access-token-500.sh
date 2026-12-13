@@ -76,8 +76,10 @@ for i in $(seq 30); do # the identity endpoint can take a moment to know a new i
 done
 [ -n "$token" ] || { echo "no token from the identity endpoint"; exit 1; }
 if [ "$CAPTURE" = 1 ]; then # record the client's HTTPS exchange: .NET's HttpClient follows HTTPS_PROXY
-  curl -sSfL https://downloads.mitmproxy.org/11.0.2/mitmproxy-11.0.2-linux-x86_64.tar.gz | tar xz -C /tmp ||
-    { echo "couldn't download mitmproxy"; exit 1; }
+  for v in 12.3.1 11.0.2; do
+    curl -sSfL "https://downloads.mitmproxy.org/$v/mitmproxy-$v-linux-x86_64.tar.gz" | tar xz -C /tmp && break
+  done
+  [ -x /tmp/mitmdump ] || { echo "couldn't download mitmproxy"; exit 1; }
   /tmp/mitmdump --listen-host 127.0.0.1 --listen-port 8080 --set flow_detail=4 >/tmp/flows.txt 2>&1 &
   mitm=$!
   for i in $(seq 60); do [ -s ~/.mitmproxy/mitmproxy-ca-cert.pem ] && break; sleep 1; done
