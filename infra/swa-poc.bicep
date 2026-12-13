@@ -23,6 +23,9 @@ param githubRepository string = 'mmaitre314/az-sf'
 @description('Name of the second site, which tries the AzureAccessToken deployment policy.')
 param identitySiteName string = 'factory-swa-mi'
 
+// Built-in role "Contributor": manage everything in its scope except access.
+var contributorRoleId = 'b24988ac-6180-42a0-ab88-20f7382dd24c'
+
 resource site 'Microsoft.Web/staticSites@2025-03-01' = {
   name: name
   location: location
@@ -50,8 +53,7 @@ resource site 'Microsoft.Web/staticSites@2025-03-01' = {
 }
 
 // The identity that deploys the second site's files under the AzureAccessToken policy. GitHub Actions runs on main
-// sign in as it with their OpenID Connect token, so no secret is involved. It has no Azure roles: to deploy, it needs one
-// on the site that includes Microsoft.Web/staticSites/publish/action, such as Contributor (docs/06).
+// sign in as it with their OpenID Connect token, so no secret is involved. Its only role is on that site, below.
 resource deployer 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
   name: '${name}-deployer'
   location: resourceGroup().location
@@ -87,6 +89,19 @@ resource identitySite 'Microsoft.Web/staticSites@2026-03-01-preview' = {
     federatedIdentityTenantId: tenant().tenantId
     federatedIdentityClientId: deployer.properties.clientId
     federatedIdentitySubscriptionId: subscription().subscriptionId
+  }
+}
+
+// The policy lets the identity upload only with Microsoft.Web/staticSites/publish/action on the site, and no built-in
+// role narrower than Contributor includes it. Without it, the server answers "No matching Static Web App was found".
+// Contributor also lets the identity read and reset the site's deployment token, but on this site only.
+resource deployerPublishes 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: identitySite
+  name: guid(identitySite.id, deployer.id, contributorRoleId)
+  properties: {
+    principalId: deployer.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', contributorRoleId)
   }
 }
 

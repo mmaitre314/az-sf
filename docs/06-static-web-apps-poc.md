@@ -25,13 +25,13 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
   - Two sites exist on the Free plan: factory-swa-poc, under the GitHub policy, with no files, and factory-swa-mi, under the AzureAccessToken policy, with a one-line test page.
   - The page passed its checks in a local browser, with Azure mocked. It isn't deployed yet.
   - The deploy workflow, under the GitHub policy, reaches the server and stops at the workflow's name.
-  - The deployer identity has no role again: it had Contributor on factory-swa-mi for the test only. See [Deploying without a key](#deploying-without-a-key).
+  - The deployer identity has Contributor on factory-swa-mi, from the template, and a deploy with that role works. See [Deploying without a key](#deploying-without-a-key).
 
 ## What was built
 
 | File | What it is |
 |---|---|
-| [infra/swa-poc.bicep](../infra/swa-poc.bicep) | Two Free sites in westus2: factory-swa-poc, linked to this repository, and factory-swa-mi, for the AzureAccessToken policy. Also the managed identity that factory-swa-mi trusts, which trusts this repository's runs on main in turn and has no Azure roles |
+| [infra/swa-poc.bicep](../infra/swa-poc.bicep) | Two Free sites in westus2: factory-swa-poc, linked to this repository, and factory-swa-mi, for the AzureAccessToken policy. Also the managed identity that factory-swa-mi trusts, which trusts this repository's runs on main in turn, and its one role: Contributor on factory-swa-mi |
 | [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | The page's app registration, which only you may use, and the site settings that tell the page which tenant, app and workspace to use. You deploy it, because creating an app registration takes Microsoft Graph permissions |
 | [poc/swa/site/](../poc/swa/site/) | The dashboard as a static page ([app.js](../poc/swa/site/app.js)), two pages that show the site's own sign-in and roles, and [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json): routes, roles and a strict Content Security Policy |
 | [poc/swa/api/](../poc/swa/api/) | Three managed functions: the page's settings, who the site says you are, and what the functions run on |
@@ -145,7 +145,8 @@ Every route above goes through Microsoft's deployment client. The GitHub Action 
   - With the same token, the label and the stand-in, the client uploaded a one-file page: "Status: Succeeded" after 15 seconds, then "Deployment Complete". ARM shows the site's build as Ready and its `provider` as `SwaCli`, and the site serves the page.
   - The full hostname, sent right after with the role still in place, got the 500 again.
   - So "No matching Static Web App was found or the api key was invalid" means the token lacks publish access on the site, and the 500 that `DefaultHostname` isn't the bare label. Neither message says so.
-  - The role was removed after the test. Contributor is the only role tried; a custom role with just `publish/action` may be enough.
+  - [infra/swa-poc.bicep](../infra/swa-poc.bicep) now gives the identity Contributor on factory-swa-mi, and the same deploy works with that role too.
+  - Contributor also lets the identity read and reset the site's deployment token, so any workflow run on main could. It's the only role tried; a custom role with just `publish/action` may be enough, without that.
 - **A repro for Microsoft.** [poc/swa/repro-azure-access-token-500.sh](../poc/swa/repro-azure-access-token-500.sh) shows both misleading answers. It needs only the Azure CLI. It makes a new identity and a site that trusts it, gives the identity no role, runs the client as the identity in a container instance, once with the hostname's first label and once with the full hostname, prints the answers and deletes what it made. `CAPTURE=1` records the exchange as above. Both answers came back on new sites.
 - **No documentation yet.** None of this is in Microsoft's docs, in its SDKs (which target 2025-05-01), in the inputs of the deploy action or the Azure Pipelines task, or in the Static Web Apps CLI 2.1.0. The docs still describe two policies: the deployment token and GitHub.
 
@@ -187,7 +188,7 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 
 ## Steps for the owner
 
-To finish the proof of concept, the AzureAccessToken route is now the better one, because it doesn't publish the site's address. It needs two pieces that aren't built yet: a role for the deployer identity on factory-swa-mi in [infra/swa-poc.bicep](../infra/swa-poc.bicep), and a workflow that signs in as the identity and runs the client with the stand-in and the hostname's label.
+To finish the proof of concept, the AzureAccessToken route is now the better one, because it doesn't publish the site's address. [infra/swa-poc.bicep](../infra/swa-poc.bicep) gives the deployer identity its role. What's left is a workflow that signs in as the identity and runs the client with the stand-in and the hostname's label.
 
 The GitHub policy's route, on factory-swa-poc, needs only these steps, but it publishes the site's address:
 
