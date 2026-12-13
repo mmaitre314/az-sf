@@ -1,0 +1,50 @@
+# Deploys the Static Web Apps proof of concept (poc/swa) with GitHub's own ID token instead of the site's deployment
+# token, which is a key. Static Web Apps accepts the ID token only once the site's deployment authorization policy is
+# GitHub: until then this fails. See docs/06-static-web-apps-poc.md.
+name: swa poc
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - poc/swa/**
+      - .github/workflows/swa-poc.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: swa-poc
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # An OpenID Connect token from GitHub for this run, with GitHub's default audience. It lasts minutes and says
+      # only which repository, branch and workflow the run is for; Static Web Apps compares that with the site's link.
+      - name: Get GitHub's ID token
+        id: oidc
+        run: |
+          token=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)
+          echo "::add-mask::$token"
+          echo "token=$token" >>"$GITHUB_OUTPUT"
+
+      # No azure_static_web_apps_api_token: the action declares it required, but GitHub doesn't enforce that.
+      # Pinned to the head of the action's v1 branch, which declares github_id_token; the v1 tag, from 2021, doesn't.
+      # The action builds from a Dockerfile that pulls Microsoft's deployment client, which no pin covers.
+      - uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1 branch, Sep 2024
+        with:
+          action: upload
+          app_location: poc/swa/site
+          api_location: poc/swa/api
+          output_location: ''
+          skip_app_build: true
+          skip_api_build: true
+          github_id_token: ${{ steps.oidc.outputs.token }}

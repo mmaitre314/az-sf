@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Factory</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/vendor/msal-browser.min.js" defer></script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Factory</h1>
+    <p class="label">Runs and spend, read by your browser from Log Analytics</p>
+  </header>
+  <section id="message" class="card">
+    <p class="label">Loading&hellip;</p>
+  </section>
+  <div id="dashboard" hidden>
+    <section class="card hero">
+      <div class="label">Runs, last 24 hours</div>
+      <div class="value" id="runs24h"></div>
+      <div class="label" id="passed24h"></div>
+    </section>
+    <div class="tiles">
+      <div class="card tile"><div class="label">Spend, 24 h</div><div class="value" id="cost24h"></div></div>
+      <div class="card tile"><div class="label">Spend, 30 d</div><div class="value" id="cost30d"></div></div>
+      <div class="card tile"><div class="label">Tokens, 24 h</div><div class="value" id="tokens24h"></div></div>
+    </div>
+    <section class="card">
+      <h2>Recent runs</h2>
+      <ul class="runs" id="runs"></ul>
+    </section>
+  </div>
+  <details class="card" id="signin">
+    <summary>How you were signed in</summary>
+    <dl id="signin-facts"></dl>
+    <p><button type="button" id="forget" hidden>Forget my tokens in this browser</button></p>
+  </details>
+  <p class="label footer">
+    Proof of concept on Azure Static Web Apps:
+    <a href="/me.html">its own sign-in</a> &middot; <a href="/api/platform">its functions</a>
+  </p>
+</main>
+</body>
+</html>
