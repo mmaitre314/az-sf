@@ -23,9 +23,6 @@ param githubRepository string = 'mmaitre314/az-sf'
 @description('Name of the second site, which tries the AzureAccessToken deployment policy.')
 param identitySiteName string = 'factory-swa-mi'
 
-// Built-in role "Contributor": manage everything in its scope except access.
-var contributorRoleId = 'b24988ac-6180-42a0-ab88-20f7382dd24c'
-
 resource site 'Microsoft.Web/staticSites@2025-03-01' = {
   name: name
   location: location
@@ -53,7 +50,8 @@ resource site 'Microsoft.Web/staticSites@2025-03-01' = {
 }
 
 // The identity that deploys the second site's files under the AzureAccessToken policy. GitHub Actions runs on main
-// sign in as it with their OpenID Connect token, so no secret is involved. Its only role is on that site, below.
+// sign in as it with their OpenID Connect token, so no secret is involved. Its only role is on that site: see
+// deployerPublishes below.
 resource deployer 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
   name: '${name}-deployer'
   location: resourceGroup().location
@@ -92,17 +90,43 @@ resource identitySite 'Microsoft.Web/staticSites@2026-03-01-preview' = {
   }
 }
 
-// The policy lets the identity upload only with Microsoft.Web/staticSites/publish/action on the site, and no built-in
-// role narrower than Contributor includes it. Without it, the server answers "No matching Static Web App was found".
-// Contributor also lets the identity read and reset the site's deployment token, but on this site only.
+// The policy lets the identity upload only with Microsoft.Web/staticSites/publish/action on the site. Without it, the
+// server answers "No matching Static Web App was found". No built-in role narrower than Contributor has it, and
+// Contributor would also let the identity read and reset the deployment token, change the site or delete it. So this
+// role has only that action, plus reading the site, for its address. It can be assigned in this resource group only,
+// which is why its owner can create it without rights on the subscription. Role names are unique across the tenant.
+resource publisher 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(resourceGroup().id, 'static-web-apps-publisher')
+  properties: {
+    roleName: 'Static Web Apps publisher (${resourceGroup().name})'
+    description: 'Upload files to a static web app under its AzureAccessToken deployment policy, and read the site.'
+    type: 'CustomRole'
+    permissions: [
+      {
+        actions: [
+          'Microsoft.Web/staticSites/publish/action'
+          'Microsoft.Web/staticSites/read'
+        ]
+        notActions: []
+      }
+    ]
+    assignableScopes: [
+      resourceGroup().id
+    ]
+  }
+}
+
 resource deployerPublishes 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: identitySite
-  name: guid(identitySite.id, deployer.id, contributorRoleId)
+  name: guid(identitySite.id, deployer.id, publisher.name)
   properties: {
     principalId: deployer.properties.principalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', contributorRoleId)
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', publisher.name)
   }
+  dependsOn: [
+    publisher
+  ]
 }
 
 output name string = site.name

@@ -11,7 +11,7 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
   - Two deployment authorization policies have the client send another credential instead of the site's deployment token, which is a key: "GitHub", which takes GitHub's own OpenID Connect token, and the undocumented "AzureAccessToken", which takes a Microsoft Entra token for one named identity.
   - The client still won't start without a deployment token, but it only reads where to upload from it. A stand-in with the token's shape and no secret gets it to the server, which then judges the other credential alone.
   - **GitHub policy:** the server finds the site from the workflow file's name, which has to be `azure-static-web-apps-<the site's generated name>.yml`. That would publish the site's address, so it wasn't done.
-  - **AzureAccessToken policy: works.** It needs three things that nothing documents: a role on the site that includes `Microsoft.Web/staticSites/publish/action`, such as Contributor; the first label of the site's hostname as `DEFAULT_HOSTNAME`; and a token for `https://management.core.windows.net/`. Without the role, the server says it found no matching site. With the full hostname, it fails with a 500, role or not. A token for `https://management.azure.com/` gets a 401.
+  - **AzureAccessToken policy: works.** It needs three things that nothing documents: a role on the site with `Microsoft.Web/staticSites/publish/action`, which a custom role can give on its own; the first label of the site's hostname as `DEFAULT_HOSTNAME`; and a token for `https://management.core.windows.net/`. Without the role, the server says it found no matching site. With the full hostname, it fails with a 500, role or not. A token for `https://management.azure.com/` gets a 401.
 - **Federated identity: yes, in two forms, one of them Entra.**
   - Under the GitHub policy, Static Web Apps trusts GitHub's ID token itself.
   - Under the AzureAccessToken policy, it takes an Entra token for one named identity. GitHub can get one for a managed identity through a federated credential, as the factory's worker does. The identity's own token works, from a container in Azure. A token that GitHub gets for it hasn't been tried.
@@ -25,13 +25,13 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
   - Two sites exist on the Free plan: factory-swa-poc, under the GitHub policy, with no files, and factory-swa-mi, under the AzureAccessToken policy, with a one-line test page.
   - The page passed its checks in a local browser, with Azure mocked. It isn't deployed yet.
   - The deploy workflow, under the GitHub policy, reaches the server and stops at the workflow's name.
-  - The deployer identity has Contributor on factory-swa-mi, from the template, and a deploy with that role works. See [Deploying without a key](#deploying-without-a-key).
+  - The deployer identity has one role, from the template: a custom role on factory-swa-mi that can only upload to the site and read it. A deploy with it works. See [Deploying without a key](#deploying-without-a-key).
 
 ## What was built
 
 | File | What it is |
 |---|---|
-| [infra/swa-poc.bicep](../infra/swa-poc.bicep) | Two Free sites in westus2: factory-swa-poc, linked to this repository, and factory-swa-mi, for the AzureAccessToken policy. Also the managed identity that factory-swa-mi trusts, which trusts this repository's runs on main in turn, and its one role: Contributor on factory-swa-mi |
+| [infra/swa-poc.bicep](../infra/swa-poc.bicep) | Two Free sites in westus2: factory-swa-poc, linked to this repository, and factory-swa-mi, for the AzureAccessToken policy. Also the managed identity that factory-swa-mi trusts, which trusts this repository's runs on main in turn, and its one role: a custom role, on factory-swa-mi, that can only upload to the site and read it |
 | [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | The page's app registration, which only you may use, and the site settings that tell the page which tenant, app and workspace to use. You deploy it, because creating an app registration takes Microsoft Graph permissions |
 | [poc/swa/site/](../poc/swa/site/) | The dashboard as a static page ([app.js](../poc/swa/site/app.js)), two pages that show the site's own sign-in and roles, and [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json): routes, roles and a strict Content Security Policy |
 | [poc/swa/api/](../poc/swa/api/) | Three managed functions: the page's settings, who the site says you are, and what the functions run on |
@@ -145,8 +145,12 @@ Every route above goes through Microsoft's deployment client. The GitHub Action 
   - With the same token, the label and the stand-in, the client uploaded a one-file page: "Status: Succeeded" after 15 seconds, then "Deployment Complete". ARM shows the site's build as Ready and its `provider` as `SwaCli`, and the site serves the page.
   - The full hostname, sent right after with the role still in place, got the 500 again.
   - So "No matching Static Web App was found or the api key was invalid" means the token lacks publish access on the site, and the 500 that `DefaultHostname` isn't the bare label. Neither message says so.
-  - [infra/swa-poc.bicep](../infra/swa-poc.bicep) now gives the identity Contributor on factory-swa-mi, and the same deploy works with that role too.
-  - Contributor also lets the identity read and reset the site's deployment token, so any workflow run on main could. It's the only role tried; a custom role with just `publish/action` may be enough, without that.
+- **A custom role is enough.** [infra/swa-poc.bicep](../infra/swa-poc.bicep) defines one with two actions, `Microsoft.Web/staticSites/publish/action` and `Microsoft.Web/staticSites/read`, and gives it to the identity on factory-swa-mi, in place of Contributor:
+  - Once ARM no longer applied Contributor, the identity's own token showed exactly those two actions on the site, and the same deploy worked.
+  - Unlike Contributor, the role doesn't let the identity read or reset the site's deployment token, change the site or delete it. Any workflow run on main can sign in as the identity, so that matters.
+  - `read` lets a workflow look up the site's address at run time instead of keeping it in the repository. Whether the upload needs it wasn't tried.
+  - The role can be assigned in this resource group only. That's why the group's owner could create it, with no rights on the subscription: creating a custom role takes `Microsoft.Authorization/roleDefinitions/write` on every scope it can be assigned at.
+  - It's a tenant-wide object all the same. Its name, `Static Web Apps publisher (<resource group>)`, has to be unique in the tenant, a tenant holds at most 5,000 custom roles, and deleting the site leaves it behind.
 - **A repro for Microsoft.** [poc/swa/repro-azure-access-token-500.sh](../poc/swa/repro-azure-access-token-500.sh) shows both misleading answers. It needs only the Azure CLI. It makes a new identity and a site that trusts it, gives the identity no role, runs the client as the identity in a container instance, once with the hostname's first label and once with the full hostname, prints the answers and deletes what it made. `CAPTURE=1` records the exchange as above. Both answers came back on new sites.
 - **No documentation yet.** None of this is in Microsoft's docs, in its SDKs (which target 2025-05-01), in the inputs of the deploy action or the Azure Pipelines task, or in the Static Web Apps CLI 2.1.0. The docs still describe two policies: the deployment token and GitHub.
 
@@ -204,7 +208,7 @@ The GitHub policy's route, on factory-swa-poc, needs only these steps, but it pu
 
 To report the AzureAccessToken policy's misleading errors, run [the repro](../poc/swa/repro-azure-access-token-500.sh) with `CAPTURE=1` and give Microsoft its output.
 
-To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-swa-mi` static sites and the `factory-swa-poc-deployer` managed identity. On the Free plan they cost nothing while they wait.
+To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-swa-mi` static sites, the `factory-swa-poc-deployer` managed identity, and then the custom role `Static Web Apps publisher (<resource group>)`, under the resource group's *Access control (IAM)* > *Roles*. On the Free plan they cost nothing while they wait.
 
 ## What isn't verified
 
@@ -220,5 +224,4 @@ On the deploy side:
 
 - whether the GitHub policy takes the upload from a workflow with the name it expects, given that Azure refused the request that switched it;
 - whether the AzureAccessToken policy takes a token that GitHub gets for the managed identity through its federated credential. It's the same identity, so it should, but only the identity's own token was tried;
-- whether a role with only `Microsoft.Web/staticSites/publish/action` is enough. Only Contributor was tried;
 - whether either policy stops the site from taking its deployment token. Trying that would mean reading the token, which [AGENTS.md](../AGENTS.md) rules out.

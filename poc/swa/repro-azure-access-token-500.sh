@@ -17,8 +17,9 @@
 # default audience, https://management.core.windows.net/:
 #   - the first label of the site's generated hostname: 400, "No matching Static Web App was found or the api key was
 #     invalid.", though the site exists and names the identity. The cause is that the identity has no role on the site
-#     here: with a role that includes Microsoft.Web/staticSites/publish/action, such as Contributor, the same request
-#     uploads the file. The answer should say that the permission is missing;
+#     here: with a role that includes Microsoft.Web/staticSites/publish/action, even a custom one with only that and
+#     Microsoft.Web/staticSites/read, the same request uploads the file. The answer should say that the permission is
+#     missing;
 #   - the full hostname, as ARM reports it: 500, "An unexpected error has occurred...", with or without the role. So do
 #     https://, the label with .azurestaticapps.net but no slice number, and no DEFAULT_HOSTNAME at all. The answer
 #     should say which form the server wants.
