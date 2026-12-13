@@ -56,7 +56,7 @@ jobs:
             -e GITHUB_ACTIONS -e GITHUB_EVENT_NAME -e GITHUB_REPOSITORY -e GITHUB_REF -e GITHUB_REF_NAME -e GITHUB_SHA \
             -e GITHUB_SERVER_URL -e GITHUB_RUN_ID -e GITHUB_WORKSPACE=/github/workspace \
             -e GITHUB_EVENT_PATH=/github/workflow/event.json \
-            -e INPUT_ACTION=upload -e INPUT_APP_LOCATION=poc/swa/site -e INPUT_API_LOCATION=poc/swa/api \
+            -e DEPLOYMENT_ACTION=upload -e INPUT_APP_LOCATION=poc/swa/site -e INPUT_API_LOCATION=poc/swa/api \
             -e INPUT_OUTPUT_LOCATION= -e INPUT_SKIP_APP_BUILD=true -e INPUT_SKIP_API_BUILD=true \
             -e INPUT_PRODUCTION_BRANCH=main -e INPUT_VERBOSE=true \
             -e INPUT_AZURE_STATIC_WEB_APPS_API_TOKEN -e INPUT_GITHUB_ID_TOKEN \
