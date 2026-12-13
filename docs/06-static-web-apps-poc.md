@@ -9,10 +9,11 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
 - **The page works, but there's no way yet to deploy it without a key.**
   - Static Web Apps takes files only from its own deployment client. That client signs in with the site's deployment token, which is a key that lasts until someone resets it.
   - ARM's upload call, which would have taken an Entra token, answers 405.
-  - The one keyless route is GitHub's own OpenID Connect token: the site's "GitHub" deployment authorization policy. Azure turns that policy on only when it's given a GitHub token for the repository.
+  - The one documented keyless route is GitHub's own OpenID Connect token: the site's "GitHub" deployment authorization policy. Azure turns that policy on only when it's given a GitHub token for the repository.
 - **Federated identity: yes, but it's GitHub's, not Entra's.**
   - An Entra federated credential (`azure/login`) gets GitHub an ARM token. That token can manage the site, but it can't upload files.
   - Static Web Apps has its own trust in GitHub's ID tokens instead, through the policy above.
+  - The preview API also accepts an undocumented third policy, `AzureAccessToken`, with settings for one Entra identity. It may become the Entra route, but nothing documents how to deploy with it ([details](#an-undocumented-third-policy)).
 - **MSAL in the page fills gaps that the site's built-in sign-in leaves on the Free plan.**
   - The built-in Entra sign-in lets in anyone with a Microsoft account. You can keep pages to people you invite to a role, but limiting the sign-in itself to your tenant needs the Standard plan, at $9 a month.
   - The built-in sign-in also gives the page no token for Azure.
@@ -86,7 +87,19 @@ What the GitHub policy takes:
   - whether redeploying [infra/swa-poc.bicep](../infra/swa-poc.bicep), whose API version doesn't know the policy, keeps it.
 - **The action declares the deployment token as required.** Microsoft's own example of the GitHub policy still passes the token alongside `github_id_token`. GitHub doesn't enforce required inputs, so the workflow leaves it out.
 
-An Entra federated credential, the kind the factory's worker uses, doesn't help here. It gets GitHub an ARM token, and ARM can't upload the files.
+An Entra federated credential, the kind the factory's worker uses, doesn't help with the published tools. It gets GitHub an ARM token, and ARM can't upload the files.
+
+### An undocumented third policy
+
+API version 2026-03-01-preview hints at an Entra route:
+
+- **A third policy value.** Besides `DeploymentToken` and `GitHub`, the policy accepts `AzureAccessToken`. That was found with PATCH requests paired with a field that can't parse, so each request failed and nothing changed. The answers differ:
+  - for an invalid policy value, the API reports "properties.deploymentAuthPolicy: The input was not valid" as well as the other field's error;
+  - for a valid one, it reports only the other field's error.
+
+  About 40 other names were rejected, among them `FederatedIdentity`, `ManagedIdentity` and `None`.
+- **Settings for an identity.** The site's settings in that version include `federatedIdentityTenantId`, `federatedIdentityClientId` and `federatedIdentitySubscriptionId`, all empty. They suggest the site would accept deployments from one Entra identity, such as a managed identity that trusts GitHub. The same version also has `deploymentStorageAccountResourceId` and `deploymentStorageAccountReferenceIdentity`.
+- **No documentation yet.** None of these is in the parts of the published API spec that were read, in Microsoft's SDKs (which target 2025-05-01), in the docs, or in the inputs of the deploy action or the Azure Pipelines task. How a client would present an Azure access token is unknown, and the policy hasn't been tried.
 
 ## What Static Web Apps can and can't do
 
@@ -105,6 +118,7 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 | Password protection, private endpoints, SLA | No | Standard |
 | Where the resource lives | 5 regions | centralus, eastus2, westus2, westeurope and eastasia. The files are served from everywhere |
 | Deploying | GitHub Actions, Azure Pipelines, the CLI | All use the deployment token. Only GitHub Actions can use GitHub's ID token instead, under the GitHub policy. There's no ARM upload |
+| Turning the deployment token off | No switch | There's no setting for it, and no Azure Policy alias for the deployment policy. Resetting the token (`resetapikey`) kills every copy of it. Switching the policy away from `DeploymentToken` presumably stops the site from taking the token, but that's untested |
 | Price | $0 | Standard is $9.00 a month per site (westus2, from the Azure retail prices API) |
 
 ## Compared with the dashboard on Container Apps
