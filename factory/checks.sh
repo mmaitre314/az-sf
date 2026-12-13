@@ -1,0 +1,20 @@
+#!/bin/bash
+# The checks every change must pass: the Python tests and a build of every Bicep file. The worker runs them after the
+# agent finishes, and agents run them before they do. Prints one line per check and exits with 1 if any failed.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+failed=0
+check() { # NAME COMMAND...: runs one check
+  local name=$1 out
+  shift
+  if out=$("$@" 2>&1); then
+    echo "ok   $name"
+  else
+    echo "FAIL $name"
+    tail -25 <<<"$out" | sed 's/^/     /'
+    failed=1
+  fi
+}
+check "python tests" python3 -m pytest -q -p no:cacheprovider
+for f in infra/*.bicep; do check "bicep build $f" bicep build "$f" --stdout; done
+for f in infra/*.bicepparam; do check "bicep build-params $f" bicep build-params "$f" --stdout; done
+exit $failed

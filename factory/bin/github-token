@@ -1,0 +1,21 @@
+#!/bin/sh
+# Prints a Microsoft Entra access token for the resource given as the first argument, in a GitHub Actions job: it asks
+# GitHub for the job's OpenID Connect token and trades it for an Entra token as the identity whose federated
+# credential trusts the job. No secret is involved. The job needs "id-token: write", and AZURE_CLIENT_ID and
+# AZURE_TENANT_ID set to the identity's client ID and tenant ID.
+set -eu
+: "${1:?resource, such as https://cognitiveservices.azure.com}" "${AZURE_CLIENT_ID:?}" "${AZURE_TENANT_ID:?}"
+: "${ACTIONS_ID_TOKEN_REQUEST_URL:?the job needs the id-token: write permission}" "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?}"
+assertion=$(curl -sS --fail --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+  "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | jq -r '.value // empty')
+[ -n "$assertion" ] || { echo "github-token: no OpenID Connect token from GitHub" >&2; exit 1; }
+response=$(curl -sS --retry 3 "https://login.microsoftonline.com/$AZURE_TENANT_ID/oauth2/v2.0/token" \
+  -d grant_type=client_credentials -d "client_id=$AZURE_CLIENT_ID" -d "scope=$1/.default" \
+  -d client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer \
+  --data-urlencode "client_assertion=$assertion")
+token=$(printf '%s' "$response" | jq -r '.access_token // empty')
+if [ -z "$token" ]; then
+  printf '%s' "$response" | jq -c '{error, description: (.error_description // "" | split("\r\n")[0] | .[0:300])}' >&2
+  exit 1
+fi
+printf '%s\n' "$token"

@@ -6,6 +6,8 @@ This is an experimentation repo, not production code:
 
 - Commit directly to `main` and push. Don't open pull requests unless asked.
 - Keep commits small, with messages that say why.
+- Run `factory/checks.sh` before you commit: the Python tests and a build of every Bicep file.
+- The factory's worker, which takes issues labeled `factory:ready` (see [docs/05](docs/05-worker-pool-and-dashboard.md)), is the exception: it never commits or pushes. It leaves its changes in the working tree, and the factory turns them into a draft pull request.
 
 ## Keep private identifiers out of the repo
 

@@ -1,0 +1,77 @@
+# The factory's worker. When the repository's owner labels an issue factory:ready, a coding agent (Codex with
+# gpt-oss-120b on Azure) works on it, and its change comes back as a draft pull request. See docs/05.
+#
+# No keys: the work job signs in to Azure with the job's OpenID Connect token, which the federated credential on the
+# agents' managed identity trusts (infra/main.bicep). The factory environment holds the identity's client and tenant
+# IDs and the Azure endpoints, as secrets so that the public logs mask them. The agent can't reach the job's tokens,
+# and the job that can push runs none of the agent's code: see factory/worker.sh and factory/publish.sh.
+name: factory worker
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Number of the issue to work on
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: factory-issue-${{ github.event.issue.number || inputs.issue }}
+  cancel-in-progress: false
+
+env:
+  ISSUE: ${{ github.event.issue.number || inputs.issue }}
+
+jobs:
+  work:
+    if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'factory:ready' && github.event.sender.login == github.repository_owner)
+    runs-on: ubuntu-latest
+    environment: factory
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Work on the issue
+        run: factory/worker.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          FACTORY_OPENAI_BASE_URL: ${{ secrets.FACTORY_OPENAI_BASE_URL }}
+          FACTORY_INGEST_ENDPOINT: ${{ secrets.FACTORY_INGEST_ENDPOINT }}
+          FACTORY_RULE_ID: ${{ secrets.FACTORY_RULE_ID }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: factory-run
+          path: ${{ runner.temp }}/factory
+          retention-days: 14
+
+  publish:
+    needs: work
+    if: always() && (needs.work.result == 'success' || needs.work.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: factory-run
+          path: ${{ runner.temp }}/factory-run
+      - name: Open a draft pull request
+        run: factory/publish.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN: ${{ runner.temp }}/factory-run

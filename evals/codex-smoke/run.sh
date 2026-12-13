@@ -35,7 +35,7 @@ if [ -n "${SHIM:-}" ]; then
   python3 factory/gpt_oss_shim.py 8090 "$([ -n "${DEBUG:-}" ] && echo http://127.0.0.1:8080 || echo "${OPENAI_BASE_URL%%/openai/*}")" "${SHIM_ATTEMPTS:-6}" $W/out/shim.log ${DEBUG:+debug} & sleep 1
   CODEX_BASE_URL=http://127.0.0.1:8090/openai/v1
 fi
-sed -e "s#__OPENAI_BASE_URL__#$CODEX_BASE_URL#" -e "s#__WORK__#$W#" factory/codex-config.toml > ~/.codex/config.toml
+sed -e "s#__OPENAI_BASE_URL__#$CODEX_BASE_URL#" -e "s#__TOKEN_COMMAND__#$W/factory/bin/entra-token#" factory/codex-config.toml > ~/.codex/config.toml
 
 log "== managed identity token"
 python3 - "$(entra-token)" <<'PY'

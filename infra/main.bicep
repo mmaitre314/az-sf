@@ -19,6 +19,12 @@ param gptOssVersion string = '1'
 @description('Quota to give the deployment, in units of 1,000 tokens and 1 request per minute. The subscription\'s gpt-oss-120b pool is 5,000 units.')
 param gptOssCapacity int = 1000
 
+@description('GitHub repository whose factory worker may sign in as the agents\' identity, as owner/name.')
+param githubRepository string = 'mmaitre314/az-sf'
+
+@description('GitHub environment of the worker\'s jobs. Only jobs in that environment can sign in as the agents\' identity.')
+param githubEnvironment string = 'factory'
+
 var accountName = '${namePrefix}-${uniqueString(resourceGroup().id)}'
 
 // Built-in role "Cognitive Services OpenAI User": call deployed models, with no access to keys.
@@ -133,10 +139,25 @@ resource gptOss 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = 
   ]
 }
 
-// Identity for coding agents that run in Azure, such as container jobs. It can call the models and nothing else.
+// Identity for coding agents, in Azure containers or in the worker's GitHub Actions jobs. It can call the models and
+// record runs (telemetry.bicep), and nothing else.
 resource agents 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
   name: '${namePrefix}-agents'
   location: location
+}
+
+// Lets the worker's GitHub Actions jobs sign in as the agents' identity with the job's OpenID Connect token, so the
+// workflow holds no secret. GitHub puts the environment in the token's subject only for jobs that run in it.
+resource agentsFromGitHub 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2024-11-30' = {
+  parent: agents
+  name: 'github-${githubEnvironment}'
+  properties: {
+    issuer: 'https://token.actions.githubusercontent.com'
+    subject: 'repo:${githubRepository}:environment:${githubEnvironment}'
+    audiences: [
+      'api://AzureADTokenExchange'
+    ]
+  }
 }
 
 resource agentsUseModels 'Microsoft.Authorization/roleAssignments@2022-04-01' = {

@@ -42,8 +42,8 @@ def calls_from_log(path, run_id, model):
             if not line.strip():
                 continue
             entry = json.loads(line)
-            if not entry.get("path", "").endswith("/responses"):
-                continue
+            if not entry.get("path", "").endswith("/responses") or entry.get("refused"):
+                continue  # not a model call, or one the shim refused because the run's budget was used up
             tries, usage = entry.get("tries") or [], entry.get("usage") or {}
             calls.append({
                 "TimeGenerated": iso(entry["time"]), "RunId": run_id, "Model": entry.get("model") or model,

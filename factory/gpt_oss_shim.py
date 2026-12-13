@@ -14,12 +14,31 @@
 # its path, the model, the outcome of each try, the tool calls rewritten or recovered, the time taken and the tokens
 # used by every try, never headers. factory/telemetry.py sends it to Log Analytics. With "debug", the log also holds
 # the end of the reasoning text of each empty reply.
-import http.client, http.server, json, shlex, ssl, sys, threading, time, urllib.parse, uuid
+#
+# Two settings, for the worker that runs agents in GitHub Actions:
+# - SHIM_TOKEN_COMMAND: a command that prints a Microsoft Entra token. The shim then signs the requests it sends to
+#   Azure itself, replacing whatever Authorization header the agent sent, so the agent never holds a token.
+# - SHIM_MAX_CALLS: the most model calls the shim lets through. Past that it answers with an error, which ends the run.
+import http.client, http.server, json, os, shlex, ssl, subprocess, sys, threading, time, urllib.parse, uuid
 
 port, upstream, attempts, log_path = int(sys.argv[1]), urllib.parse.urlparse(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 debug = len(sys.argv) > 5 and sys.argv[5] == "debug"  # also log the end of the reasoning in empty replies
 lock = threading.Lock()
 HOP = {"host", "content-length", "accept-encoding", "connection", "transfer-encoding"}
+token_command = os.environ.get("SHIM_TOKEN_COMMAND")
+max_calls = int(os.environ.get("SHIM_MAX_CALLS") or 0)
+state = {"token": None, "token_time": 0.0, "calls": 0}
+
+
+def bearer():
+    """A token from SHIM_TOKEN_COMMAND, which runs again when the last token is 10 minutes old."""
+    with lock:
+        if not state["token"] or time.time() - state["token_time"] > 600:
+            out = subprocess.run(token_command, shell=True, capture_output=True, text=True, timeout=120)
+            if out.returncode or not out.stdout.strip():
+                raise RuntimeError(f"no token from SHIM_TOKEN_COMMAND (exit {out.returncode})")
+            state.update(token=out.stdout.strip(), token_time=time.time())
+        return state["token"]
 
 
 def schema(props):
@@ -291,6 +310,15 @@ class Shim(http.server.BaseHTTPRequestHandler):
             model = request.get("model")
             body = json.dumps(request).encode()
         headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
+        if responses and max_calls:
+            with lock:
+                state["calls"] += 1
+                over = state["calls"] > max_calls
+            if over:
+                return self.refuse(f"This run used up its budget of {max_calls} model calls.")
+        if token_command:
+            headers = {k: v for k, v in headers.items() if k.lower() != "authorization"}
+            headers["Authorization"] = f"Bearer {bearer()}"
         tries, calls, recoveries, tails = [], [], [], []
         tokens, start = dict.fromkeys(("input", "cached", "output", "reasoning"), 0), time.time()
         for _ in range(attempts if responses else 1):
@@ -321,6 +349,16 @@ class Shim(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+
+    def refuse(self, message):
+        body = json.dumps({"error": {"message": message, "type": "budget_exceeded", "code": "budget_exceeded"}}).encode()
+        with lock, open(log_path, "a") as f:
+            f.write(json.dumps({"time": round(time.time(), 1), "path": self.path.split("?")[0], "refused": message}) + "\n")
+        self.send_response(400)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     do_GET = do_POST = relay
 

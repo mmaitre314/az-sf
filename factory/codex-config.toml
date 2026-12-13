@@ -10,7 +10,7 @@ wire_api = "responses"
 
 # Codex runs this command for a bearer token, and again when a request gets a 401. No API key.
 [model_providers.azure.auth]
-command = "__WORK__/factory/bin/entra-token"
+command = "__TOKEN_COMMAND__"
 refresh_interval_ms = 1800000
 
 # Fewer tools for a smaller model: no hosted web search, goals or sub-agents.
