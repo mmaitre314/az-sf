@@ -7,7 +7,7 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
 ## Short answer
 
 - **One worker, in GitHub Actions.** When the repository's owner labels an issue `factory:ready`, Codex with gpt-oss-120b works on it, and its change comes back as a draft pull request. The agent holds no token and can't push. The job that pushes runs none of the agent's code.
-- **Every run and model call goes to Log Analytics, without keys.** On the smoke test, the shim's token counts matched Azure's own metering exactly, once the harness's probe requests were set aside.
+- **Every run and model call goes to Log Analytics, without keys.** On the smoke test, the shim's token counts were within 0.3% of Azure's own metering, and the gap is the harness's own probe requests.
 - **The dashboard is a small web page on Azure Container Apps,** behind Microsoft Entra sign-in. It scales to zero, so it costs nothing while nobody looks at it. Portal dashboards and workbooks are hard to use on a phone, and the Azure mobile app doesn't show them.
 - **Status:**
   - The telemetry is live and verified.
@@ -50,10 +50,10 @@ A smoke run on 2026-12-13: three tasks, all passed.
 | Output tokens | 42,566 | 42,772 |
 | Cost | $0.1090 | $0.1093 (estimated by Foundry) |
 
-The gap is exactly the smoke harness's own probes:
+Azure saw four more requests than the run's records, and they're the smoke harness's own probes:
 
 - **What they are:** a readiness check and a tool-call round trip. They're four small requests that [run.sh](../evals/codex-smoke/run.sh) sends straight to Azure before the tasks start.
-- **What they add:** 1,314 input tokens and 206 output tokens.
+- **What they add:** the token gap, 1,314 input and 206 output, is about what four small requests use. I didn't measure their tokens separately.
 
 So the per-run records can be trusted for budgeting, with Azure's metrics as the backstop.
 
