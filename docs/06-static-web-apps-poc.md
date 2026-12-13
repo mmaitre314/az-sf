@@ -6,33 +6,35 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
 
 ## Short answer
 
-- **The page works, but there's no way yet to deploy it without a key.**
-  - Static Web Apps takes files only from its own deployment client. That client signs in with the site's deployment token, which is a key that lasts until someone resets it.
-  - ARM's upload call, which would have taken an Entra token, answers 405.
-  - The one documented keyless route is GitHub's own OpenID Connect token: the site's "GitHub" deployment authorization policy. Azure turns that policy on only when it's given a GitHub token for the repository.
-- **Federated identity: yes, but it's GitHub's, not Entra's.**
-  - An Entra federated credential (`azure/login`) gets GitHub an ARM token. That token can manage the site, but it can't upload files.
-  - Static Web Apps has its own trust in GitHub's ID tokens instead, through the policy above.
-  - The preview API also accepts an undocumented third policy, `AzureAccessToken`, with settings for one Entra identity. It may become the Entra route, but nothing documents how to deploy with it ([details](#an-undocumented-third-policy)).
+- **The page works in a local browser. Deploying it without a key came within a step on two routes, and neither has worked yet.**
+  - Static Web Apps takes files only from its own deployment client. ARM's upload call, which would have taken an Entra token, answers 405.
+  - Two deployment authorization policies have the client send another credential instead of the site's deployment token, which is a key: "GitHub", which takes GitHub's own OpenID Connect token, and the undocumented "AzureAccessToken", which takes a Microsoft Entra token for one named identity.
+  - The client still won't start without a deployment token, but it only reads where to upload from it. A stand-in with the token's shape and no secret gets it to the server, which then judges the other credential alone.
+  - **GitHub policy:** the server finds the site from the workflow file's name, which has to be `azure-static-web-apps-<the site's generated name>.yml`. That would publish the site's address, so it wasn't done.
+  - **AzureAccessToken policy:** a managed identity's token got past the server's sign-in check, then the server failed with a 500. Whether a role on the site fixes that is untested.
+- **Federated identity: yes, in two forms, one of them Entra.**
+  - Under the GitHub policy, Static Web Apps trusts GitHub's ID token itself.
+  - Under the AzureAccessToken policy, it takes an Entra token for one named identity. GitHub can get one for a managed identity through a federated credential, as the factory's worker does. That route ends in a server error so far.
+  - Under the default policy, an Azure token from `azure/login` can manage the site but not upload to it.
 - **MSAL in the page fills gaps that the site's built-in sign-in leaves on the Free plan.**
   - The built-in Entra sign-in lets in anyone with a Microsoft account. You can keep pages to people you invite to a role, but limiting the sign-in itself to your tenant needs the Standard plan, at $9 a month.
   - The built-in sign-in also gives the page no token for Azure.
   - MSAL signs you in to your own app registration, which lets only you in. The page then reads Log Analytics straight from your browser, with a token that can only read data.
 - **Keep the dashboard on Container Apps.** It deploys through ARM with Entra, and it locks out everyone but you. What's worth keeping from this proof of concept is the pattern of reading logs from the browser with your own token. That pattern doesn't need Static Web Apps.
 - **Status:**
-  - The site exists, on the Free plan, with no files on it.
+  - Two sites exist on the Free plan, with no files on them: factory-swa-poc, under the GitHub policy, and factory-swa-mi, under the AzureAccessToken policy.
   - The page passed its checks in a local browser, with Azure mocked.
-  - The deploy workflow runs, and fails as expected until the policy is switched. See [Deploying without a key](#deploying-without-a-key).
+  - The deploy workflow reaches the server and stops at the workflow's name. See [Deploying without a key](#deploying-without-a-key).
 
 ## What was built
 
 | File | What it is |
 |---|---|
-| [infra/swa-poc.bicep](../infra/swa-poc.bicep) | A Free site in westus2, linked to this repository |
+| [infra/swa-poc.bicep](../infra/swa-poc.bicep) | Two Free sites in westus2: factory-swa-poc, linked to this repository, and factory-swa-mi, for the AzureAccessToken policy. Also the managed identity that factory-swa-mi trusts, which trusts this repository's runs on main in turn and has no Azure roles |
 | [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | The page's app registration, which only you may use, and the site settings that tell the page which tenant, app and workspace to use. You deploy it, because creating an app registration takes Microsoft Graph permissions |
 | [poc/swa/site/](../poc/swa/site/) | The dashboard as a static page ([app.js](../poc/swa/site/app.js)), two pages that show the site's own sign-in and roles, and [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json): routes, roles and a strict Content Security Policy |
 | [poc/swa/api/](../poc/swa/api/) | Three managed functions: the page's settings, who the site says you are, and what the functions run on |
-| [.github/workflows/swa-poc.yml](../.github/workflows/swa-poc.yml) | The deploy, with GitHub's ID token and no deployment token |
+| [.github/workflows/swa-poc.yml](../.github/workflows/swa-poc.yml) | The deploy to factory-swa-poc, with GitHub's ID token and a stand-in for the deployment token. You start it by hand |
 
 The page shows the same tiles and run list as [dashboard/app.py](../dashboard/app.py), from the same two queries.
 
@@ -71,35 +73,62 @@ Chromium ran the page from a local server that sends the config file's headers a
 | Route | Signs in with | Result |
 |---|---|---|
 | ARM's zipdeploy (`POST .../staticSites/{name}/zipdeploy`) | Microsoft Entra | **405 Method Not Allowed.** Same answer on seven API versions from 2021-02-01 to 2026-03-01-preview, on `builds/default/zipdeploy`, and with PUT. Other actions on the same site, such as listing users, work |
-| The Static Web Apps GitHub Action or Azure Pipelines task, with the deployment token | The deployment token | The default. Ruled out here: it's a key |
-| The Static Web Apps CLI, or `az staticwebapp` | Entra to ARM, then the deployment token | Underneath, it's the same deployment token, read with ARM's `listSecrets`, which [AGENTS.md](../AGENTS.md) rules out |
-| The GitHub Action with GitHub's ID token: the site's "GitHub" deployment authorization policy | GitHub's OpenID Connect token for the repository | The only keyless route, once the policy is GitHub. Switching it takes a GitHub token. The workflow's first run had the policy still at `DeploymentToken`. The client said "deployment_token was not provided", tried the upload anyway, and failed with "ApiToken is invalid". So the client doesn't insist on the token itself. Whether Azure accepts the ID token after the switch is untested |
+| The GitHub Action, the Azure Pipelines task, the Static Web Apps CLI or `az staticwebapp`, with the deployment token | The deployment token | The default. Ruled out here: it's a key. The CLI and `az` read it with ARM's `listSecrets`, which [AGENTS.md](../AGENTS.md) rules out too |
+| The GitHub policy | GitHub's OpenID Connect token | The server looks for the site by the workflow file's name. Not finished, because the name would publish the site's address ([details](#the-github-policy)) |
+| The AzureAccessToken policy | A Microsoft Entra token for one named identity | Undocumented. A managed identity's token passed sign-in, then the server answered 500 ([details](#the-azureaccesstoken-policy)) |
 
-What the GitHub policy takes:
+### What the deployment client needs
+
+Every route above goes through Microsoft's deployment client. The GitHub Action is a Dockerfile over `mcr.microsoft.com/appsvc/staticappsclient:stable`, a .NET 8 program. Its documented inputs don't cover the keyless routes, so what follows was read from the client itself: from its strings, in a workflow run, and from a decompiled copy, in a container in Azure. None of its code is in this repository.
+
+- **It won't run without a deployment token.**
+  - A deployment token reads `<64-character secret><slice>-<GUID><3-character region code>`. The client works out the content server's address from the region and slice.
+  - With no token, it stops with "ApiToken is invalid" before contacting Azure. That's why the workflow's first runs, which passed only GitHub's ID token, failed for both policies.
+- **It sends one credential.**
+  - The `Authorization` header is `token <deployment token>`, `bearer github-<GitHub's ID token>` or `bearer azureaccesstoken-<Entra token>`.
+  - With either of the last two, the server doesn't look at the deployment token, and the token never leaves the runner.
+- **So a stand-in will do.**
+  - 64 zeros, the site's slice, a zero GUID and a zero region pass the client's check.
+  - The content server then comes from `PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT`, which is meant for sites behind private endpoints. Its value is the site's `contentDistributionEndpoint` in ARM, a server shared by the region's sites, such as `content-wus2.infrastructure.6.azurestaticapps.net`. The slice is the number in that name.
+- **It reads inputs that the action doesn't declare.**
+  - It reads `AZURE_ACCESS_TOKEN`, `DEFAULT_HOSTNAME` and `PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT` from the environment, with or without the `INPUT_` prefix that GitHub gives an action's inputs.
+  - The Azure token goes in as the JSON that `az account get-access-token` prints, with `accessToken` and `tenant`.
+  - Run outside its action, the client takes the action's `action` input as `DEPLOYMENT_ACTION`.
+
+### The GitHub policy
 
 - **Linking the repository needs no token.** The site records the repository and branch from [infra/swa-poc.bicep](../infra/swa-poc.bicep).
-- **Switching the policy does need one.** ARM's 2026-03-01-preview API shows the policy as `deploymentAuthPolicy`, which reads `DeploymentToken`. The 2025-03-01 version that the template uses doesn't have it. ARM refuses `GitHub` without a `repositoryToken`: "DeploymentAuthPolicy is invalid. Cannot update policy without providing repository token."
-- **The portal wasn't tried.** It has the policy under *Settings* > *Configuration* > *Deployment configuration*, and presumably gets the token by having you sign in to GitHub.
-- **What's still unknown:**
-  - whether Azure keeps the GitHub token after the switch;
-  - whether revoking the token stops deployments;
-  - whether a fine-grained token limited to this repository is enough;
-  - whether redeploying [infra/swa-poc.bicep](../infra/swa-poc.bicep), whose API version doesn't know the policy, keeps it.
-- **The action declares the deployment token as required.** Microsoft's own example of the GitHub policy still passes the token alongside `github_id_token`. GitHub doesn't enforce required inputs, so the workflow leaves it out.
+- **Switching the policy needs a GitHub token with admin rights on the repository.**
+  - ARM's 2026-03-01-preview API shows the policy as `deploymentAuthPolicy`. The 2025-03-01 version that the template uses doesn't have it.
+  - Without a token, ARM answers: "DeploymentAuthPolicy is invalid. Cannot update policy without providing repository token."
+  - With a fine-grained token that had no permissions, it answers: "Provided token has invalid permissions and cannot be used to setup Github Action CI/CD. Admin rights are required for the repository."
+- **The policy switched anyway.**
+  - After that last 400, the site's policy read `GitHub`.
+  - Redeploying the template, whose API version doesn't know the policy, left it at `GitHub`. So most likely the failed request made the change: Azure seems to save the policy before it checks the token.
+  - Making a site trust a repository only lets that repository deploy to it, so this hands nobody else anything.
+- **The server finds the site from the workflow's name.**
+  - With GitHub's ID token and the stand-in, the server answered: "Could not determine the Static Web App from the GitHub OIDC workflow reference. Ensure the workflow file generated by Azure Static Web Apps has not been renamed. The expected workflow filename is 'azure-static-web-apps-<adjective>-<noun>-<hex>.yml'".
+  - The `<adjective>-<noun>-<hex>` part is the first label of the site's address. The ID token gives the server the workflow's path in its `workflow_ref` claim.
+  - A workflow with that name would publish the site's address in this public repository. The page's `/api/config` would then show anyone the tenant ID, which [AGENTS.md](../AGENTS.md) keeps out of the repository. So that's left to the owner: see [Steps for the owner](#steps-for-the-owner).
+- **The portal wasn't tried.** It has the policy under *Settings* > *Configuration* > *Deployment configuration*, and presumably gets the GitHub token by having you sign in to GitHub. Microsoft's example workflow for the policy still passes the deployment token alongside `github_id_token`: as above, the client needs one either way.
 
-An Entra federated credential, the kind the factory's worker uses, doesn't help with the published tools. It gets GitHub an ARM token, and ARM can't upload the files.
+### The AzureAccessToken policy
 
-### An undocumented third policy
+- **A third policy value.**
+  - Besides `DeploymentToken` and `GitHub`, the policy accepts `AzureAccessToken`.
+  - That was found with PATCH requests paired with a field that can't parse, so each request failed and nothing changed. For an invalid policy value, the API also reports "properties.deploymentAuthPolicy: The input was not valid". For a valid one, it reports only the other field's error.
+  - About 40 other names were rejected, among them `FederatedIdentity`, `ManagedIdentity` and `None`.
+- **Settings for one identity.** API version 2026-03-01-preview has `federatedIdentityTenantId`, `federatedIdentityClientId` and `federatedIdentitySubscriptionId`. It also has `deploymentStorageAccountResourceId` and `deploymentStorageAccountReferenceIdentity`.
+- **A new site can start with it.** Azure won't change factory-swa-poc's policy without a GitHub token. It did create factory-swa-mi with `AzureAccessToken` and the three settings in one PUT, with no GitHub token. The settings name the deployer managed identity in [infra/swa-poc.bicep](../infra/swa-poc.bicep), which trusts this repository's runs on main.
+- **The server judges the token's audience.** Tried as that identity from a container in Azure, with tokens from the container's identity endpoint, the stand-in, the site's address and its content server:
 
-API version 2026-03-01-preview hints at an Entra route:
+  | Token audience | Content server's answer |
+  |---|---|
+  | `https://management.azure.com/` | 401: "Unable to authenticate access token." |
+  | `https://management.core.windows.net/`, the Azure CLI's default | 500: "An unexpected error has occurred. Please ensure your deployment token is properly set and try again later." |
 
-- **A third policy value.** Besides `DeploymentToken` and `GitHub`, the policy accepts `AzureAccessToken`. That was found with PATCH requests paired with a field that can't parse, so each request failed and nothing changed. The answers differ:
-  - for an invalid policy value, the API reports "properties.deploymentAuthPolicy: The input was not valid" as well as the other field's error;
-  - for a valid one, it reports only the other field's error.
-
-  About 40 other names were rejected, among them `FederatedIdentity`, `ManagedIdentity` and `None`.
-- **Settings for an identity.** The site's settings in that version include `federatedIdentityTenantId`, `federatedIdentityClientId` and `federatedIdentitySubscriptionId`, all empty. They suggest the site would accept deployments from one Entra identity, such as a managed identity that trusts GitHub. The same version also has `deploymentStorageAccountResourceId` and `deploymentStorageAccountReferenceIdentity`.
-- **No documentation yet.** None of these is in the parts of the published API spec that were read, in Microsoft's SDKs (which target 2025-05-01), in the docs, or in the inputs of the deploy action or the Azure Pipelines task. How a client would present an Azure access token is unknown, and the policy hasn't been tried.
+  Adding the branch and repository, or setting the client's `ENABLE_PREVIEW_FEATURES`, changed nothing. The identity has no role on the site. Whether a role would get past the 500 is untested.
+- **No documentation yet.** None of this is in Microsoft's docs, in its SDKs (which target 2025-05-01), in the inputs of the deploy action or the Azure Pipelines task, or in the Static Web Apps CLI 2.1.0. The docs still describe two policies: the deployment token and GitHub.
 
 ## What Static Web Apps can and can't do
 
@@ -117,15 +146,15 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 | Your own backend (a Functions app, a container app, API Management) | No | Standard |
 | Password protection, private endpoints, SLA | No | Standard |
 | Where the resource lives | 5 regions | centralus, eastus2, westus2, westeurope and eastasia. The files are served from everywhere |
-| Deploying | GitHub Actions, Azure Pipelines, the CLI | All use the deployment token. Only GitHub Actions can use GitHub's ID token instead, under the GitHub policy. There's no ARM upload |
-| Turning the deployment token off | No switch | There's no setting for it, and no Azure Policy alias for the deployment policy. Resetting the token (`resetapikey`) kills every copy of it. Switching the policy away from `DeploymentToken` presumably stops the site from taking the token, but that's untested |
+| Deploying | GitHub Actions, Azure Pipelines, the CLI | All go through one client, which needs a deployment token, if only to find the server. Under the GitHub or AzureAccessToken policy it sends GitHub's ID token or an Entra token instead. There's no ARM upload |
+| Turning the deployment token off | No switch | There's no setting for it, and no Azure Policy alias for the deployment policy. Resetting the token (`resetapikey`) kills every copy of it. Opening *Manage deployment token* in the portal reads the token: the activity log records a `listSecrets` call. Under the GitHub or AzureAccessToken policy, the site presumably stops taking the token, but that's untested |
 | Price | $0 | Standard is $9.00 a month per site (westus2, from the Azure retail prices API) |
 
 ## Compared with the dashboard on Container Apps
 
 | | Container Apps (today) | Static Web Apps (this proof of concept) |
 |---|---|---|
-| Deploys with | Bicep, through ARM, with Entra | The Static Web Apps client: a deployment token, or GitHub's ID token once the policy is switched |
+| Deploys with | Bicep, through ARM, with Entra | The Static Web Apps client: a deployment token, or under the GitHub policy, GitHub's ID token from a workflow named after the site |
 | Sign-in | Easy Auth with your own app registration: only you | MSAL in the page with your own app registration: only you. The site's built-in sign-in would let in any Microsoft account |
 | Who reads Log Analytics | The app's managed identity, on the server | You, from your browser, with a read-only token |
 | First visit after a quiet spell | About 13 seconds of cold start, from the dashboard's logs | No wait for the files. The functions weren't measured |
@@ -134,30 +163,43 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 
 ## Recommendation
 
-- **Keep the dashboard on Container Apps.** Static Web Apps' strengths don't matter much for a dashboard with one viewer: a global network, preview environments and built-in sign-in for many people. Its deploys are built around a long-lived key.
+- **Keep the dashboard on Container Apps.** Static Web Apps' strengths don't matter much for a dashboard with one viewer: a global network, preview environments and built-in sign-in for many people. Its deploys are built around a long-lived key, and its keyless routes are undocumented in part, or tie the site's address to the repository.
 - **Keep the pattern, if anything.** Reading logs from the browser with your own read-only token means the dashboard needs no identity of its own. That pattern works on any host. GitHub Pages, for example, deploys with GitHub's ID token and needs nothing from Azure. That's untested here.
 
 ## Steps for the owner
 
-To finish the proof of concept:
+To finish the proof of concept, pick a route:
 
-1. **Decide whether to give Azure a GitHub token,** to switch the site's deployment authorization policy to GitHub. Without one, the site can't be deployed under this repository's rules.
-2. **Deploy the sign-in app:**
+- **The GitHub policy, on factory-swa-poc.** This publishes the site's address.
+  1. Rename [.github/workflows/swa-poc.yml](../.github/workflows/swa-poc.yml) to `azure-static-web-apps-<name>.yml`, where `<name>` is the first part of the site's address in its overview in the Azure portal.
+  2. Run it from the Actions tab.
+- **The AzureAccessToken policy, on factory-swa-mi.** Allow a role for factory-swa-poc-deployer on factory-swa-mi, Reader or Contributor, then rerun the test from a container in Azure, to see whether the 500 goes away. If it does, a GitHub workflow needs the identity's client ID and the tenant ID as secrets, as the worker does.
+
+Then:
+
+1. **Deploy the sign-in app** to the site that got the files. Pass `siteName=factory-swa-mi` for the second site:
 
    ```bash
    az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" --template-file infra/swa-poc-signin.bicep
    ```
 
-3. **Run the deploy workflow** from the Actions tab, then open the site on your phone. Its address is in the site's overview in the Azure portal.
+2. **Open the site on your phone.** Its address is in the site's overview in the Azure portal.
 
-To drop the proof of concept instead, delete the `factory-swa-poc` static site. On the Free plan it costs nothing while it waits.
+To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-swa-mi` static sites and the `factory-swa-poc-deployer` managed identity. On the Free plan they cost nothing while they wait.
 
 ## What isn't verified
 
-Nothing is deployed to the site yet, so none of these has been tried for real:
+Nothing is deployed to either site yet, so none of these has been tried for real:
 
 - the managed functions;
 - the built-in sign-in and roles;
 - the response headers as Azure serves them;
 - the round trip to Microsoft Entra;
 - a real query from a phone.
+
+On the deploy side:
+
+- whether the GitHub policy takes the upload from a workflow with the name it expects, given that Azure refused the request that switched it;
+- whether a role gets the AzureAccessToken policy past its 500;
+- whether a token that GitHub exchanges for the managed identity's acts like the one from the container's identity endpoint;
+- whether either policy stops the site from taking its deployment token. Trying that would mean reading the token, which [AGENTS.md](../AGENTS.md) rules out.
