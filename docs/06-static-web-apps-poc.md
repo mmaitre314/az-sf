@@ -11,7 +11,7 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
   - Two deployment authorization policies have the client send another credential instead of the site's deployment token, which is a key: "GitHub", which takes GitHub's own OpenID Connect token, and the undocumented "AzureAccessToken", which takes a Microsoft Entra token for one named identity.
   - The client still won't start without a deployment token, but it only reads where to upload from it. A stand-in with the token's shape and no secret gets it to the server, which then judges the other credential alone.
   - **GitHub policy:** the server finds the site from the workflow file's name, which has to be `azure-static-web-apps-<the site's generated name>.yml`. That would publish the site's address, so it wasn't done.
-  - **AzureAccessToken policy:** a managed identity's token got past the server's sign-in check, then the server failed with a 500. Whether a role on the site fixes that is untested.
+  - **AzureAccessToken policy:** a managed identity's token got past the server's sign-in check, then the server failed with a 500, with or without the Contributor role on the site.
 - **Federated identity: yes, in two forms, one of them Entra.**
   - Under the GitHub policy, Static Web Apps trusts GitHub's ID token itself.
   - Under the AzureAccessToken policy, it takes an Entra token for one named identity. GitHub can get one for a managed identity through a federated credential, as the factory's worker does. That route ends in a server error so far.
@@ -75,7 +75,7 @@ Chromium ran the page from a local server that sends the config file's headers a
 | ARM's zipdeploy (`POST .../staticSites/{name}/zipdeploy`) | Microsoft Entra | **405 Method Not Allowed.** Same answer on seven API versions from 2021-02-01 to 2026-03-01-preview, on `builds/default/zipdeploy`, and with PUT. Other actions on the same site, such as listing users, work |
 | The GitHub Action, the Azure Pipelines task, the Static Web Apps CLI or `az staticwebapp`, with the deployment token | The deployment token | The default. Ruled out here: it's a key. The CLI and `az` read it with ARM's `listSecrets`, which [AGENTS.md](../AGENTS.md) rules out too |
 | The GitHub policy | GitHub's OpenID Connect token | The server looks for the site by the workflow file's name. Not finished, because the name would publish the site's address ([details](#the-github-policy)) |
-| The AzureAccessToken policy | A Microsoft Entra token for one named identity | Undocumented. A managed identity's token passed sign-in, then the server answered 500 ([details](#the-azureaccesstoken-policy)) |
+| The AzureAccessToken policy | A Microsoft Entra token for one named identity | Undocumented. A managed identity's token passed sign-in, then the server answered 500, with or without a role on the site ([details](#the-azureaccesstoken-policy)) |
 
 ### What the deployment client needs
 
@@ -127,7 +127,7 @@ Every route above goes through Microsoft's deployment client. The GitHub Action 
   | `https://management.azure.com/` | 401: "Unable to authenticate access token." |
   | `https://management.core.windows.net/`, the Azure CLI's default | 500: "An unexpected error has occurred. Please ensure your deployment token is properly set and try again later." |
 
-  Adding the branch and repository, or setting the client's `ENABLE_PREVIEW_FEATURES`, changed nothing. The identity has no role on the site. Whether a role would get past the 500 is untested.
+  Adding the branch and repository, or setting the client's `ENABLE_PREVIEW_FEATURES`, changed nothing. Neither did giving the identity Contributor on the site: once it could read the site through ARM, the server gave the same answers. The role was removed after the test. The 500 says nothing about its cause.
 - **No documentation yet.** None of this is in Microsoft's docs, in its SDKs (which target 2025-05-01), in the inputs of the deploy action or the Azure Pipelines task, or in the Static Web Apps CLI 2.1.0. The docs still describe two policies: the deployment token and GitHub.
 
 ## What Static Web Apps can and can't do
@@ -168,22 +168,19 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 
 ## Steps for the owner
 
-To finish the proof of concept, pick a route:
+To finish the proof of concept, take the GitHub policy's route, on factory-swa-poc. It publishes the site's address:
 
-- **The GitHub policy, on factory-swa-poc.** This publishes the site's address.
-  1. Rename [.github/workflows/swa-poc.yml](../.github/workflows/swa-poc.yml) to `azure-static-web-apps-<name>.yml`, where `<name>` is the first part of the site's address in its overview in the Azure portal.
-  2. Run it from the Actions tab.
-- **The AzureAccessToken policy, on factory-swa-mi.** Allow a role for factory-swa-poc-deployer on factory-swa-mi, Reader or Contributor, then rerun the test from a container in Azure, to see whether the 500 goes away. If it does, a GitHub workflow needs the identity's client ID and the tenant ID as secrets, as the worker does.
-
-Then:
-
-1. **Deploy the sign-in app** to the site that got the files. Pass `siteName=factory-swa-mi` for the second site:
+1. **Rename the workflow.** Rename [.github/workflows/swa-poc.yml](../.github/workflows/swa-poc.yml) to `azure-static-web-apps-<name>.yml`, where `<name>` is the first part of the site's address, in its overview in the Azure portal.
+2. **Run it** from the Actions tab.
+3. **Deploy the sign-in app:**
 
    ```bash
    az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" --template-file infra/swa-poc-signin.bicep
    ```
 
-2. **Open the site on your phone.** Its address is in the site's overview in the Azure portal.
+4. **Open the site on your phone.** Its address is in the site's overview in the Azure portal.
+
+The AzureAccessToken policy is a dead end for now: it answered 500 with and without a role, and the error gives nothing to go on. factory-swa-mi can wait, at no cost, until Microsoft documents the policy.
 
 To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-swa-mi` static sites and the `factory-swa-poc-deployer` managed identity. On the Free plan they cost nothing while they wait.
 
@@ -200,6 +197,5 @@ Nothing is deployed to either site yet, so none of these has been tried for real
 On the deploy side:
 
 - whether the GitHub policy takes the upload from a workflow with the name it expects, given that Azure refused the request that switched it;
-- whether a role gets the AzureAccessToken policy past its 500;
-- whether a token that GitHub exchanges for the managed identity's acts like the one from the container's identity endpoint;
+- what the AzureAccessToken policy needs to get past its 500. A token that GitHub exchanges for the managed identity's wasn't tried, since the identity's own token already fails;
 - whether either policy stops the site from taking its deployment token. Trying that would mean reading the token, which [AGENTS.md](../AGENTS.md) rules out.
