@@ -6,7 +6,7 @@ This is an experimentation repo, not production code:
 
 - Commit directly to `main` and push. Don't open pull requests unless asked.
 - Keep commits small, with messages that say why.
-- Run `factory/checks.sh` before you commit: the Python tests and a build of every Bicep file.
+- Run `factory/checks.sh` before you commit: the Python tests, a browser test of the Static Web Apps page where Node and Playwright are installed, and a build of every Bicep file.
 - The dashboard, [dashboard/app.py](dashboard/app.py), stays one Python file that uses only the standard library: main.bicep ships it to its container in an environment variable. Test it against [dashboard/sample.json](dashboard/sample.json), which needs no Azure.
 - The factory's worker, which takes issues labeled `factory:ready` (see [docs/05](docs/05-worker-pool-and-dashboard.md)), is the exception: it never commits or pushes. It leaves its changes in the working tree, and the factory turns them into a draft pull request.
 

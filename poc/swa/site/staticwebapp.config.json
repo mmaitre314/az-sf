@@ -1,5 +1,6 @@
 {
   "routes": [
+    { "route": "/.auth/login/github*", "statusCode": 404 },
     { "route": "/me.html", "allowedRoles": ["authenticated"] },
     { "route": "/owner.html", "allowedRoles": ["owner"] }
   ],
