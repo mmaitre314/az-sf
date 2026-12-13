@@ -30,8 +30,8 @@ Settings go in a `run.env` file next to `run.sh`:
 
 ## How the pieces fit
 
-- [bin/entra-token](bin/entra-token) gets a token for `https://cognitiveservices.azure.com` from the container's managed identity. Codex runs it through the `auth` table in [codex-config.toml](codex-config.toml), so it never sees a key.
-- [shim/gpt_oss_shim.py](shim/gpt_oss_shim.py) sits between Codex and Azure and works around two ways Azure loses gpt-oss-120b's tool calls, each of which leaves an empty reply that makes Codex stop:
+- [factory/bin/entra-token](../../factory/bin/entra-token) gets a token for `https://cognitiveservices.azure.com` from the container's managed identity. Codex runs it through the `auth` table in [factory/codex-config.toml](../../factory/codex-config.toml), so it never sees a key.
+- [factory/gpt_oss_shim.py](../../factory/gpt_oss_shim.py) sits between Codex and Azure and works around two ways Azure loses gpt-oss-120b's tool calls, each of which leaves an empty reply that makes Codex stop:
   - In coding sessions the model calls tools it was trained with, `repo_browser.print_tree`, `open_file`, `search` and `container.exec`, which Codex doesn't offer, and Azure drops calls to tools that aren't in the request. The shim adds those tools to every request and rewrites calls to them as the equivalent `exec_command` shell commands.
   - Some calls come back as the end of the model's reasoning text, with the tool's name lost. The shim turns that trailing JSON back into a call, guessing the tool from the argument names: `cmd` means a command, `line_start` a file to open, `depth` a tree to print, and so on.
 

@@ -27,7 +27,8 @@ base_url=$(jq -r .properties.outputs.openAiBaseUrl.value <<<"$main")
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-tar czf "$tmp/bundle.tgz" --exclude=run-in-azure.sh --exclude=README.md .
+# The bundle holds this folder and ../../factory, which has the shim, the token helper and Codex's config.
+tar czf "$tmp/bundle.tgz" --exclude=run-in-azure.sh --exclude=README.md --exclude=__pycache__ . -C ../.. factory
 jq -n --argjson t "$(build ../../infra/agent-run.bicep 2>/dev/null)" --arg loc "$location" --arg name "$name" --arg base "$base_url" \
   --arg bundle "$(base64 <"$tmp/bundle.tgz" | tr -d '\n')" \
   '{properties: {mode: "Incremental", template: $t, parameters:

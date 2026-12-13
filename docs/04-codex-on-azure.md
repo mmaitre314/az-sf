@@ -35,7 +35,7 @@ enabled = false
 ```
 
 - Codex sends the token as `Authorization: Bearer`, with no `api-key` header, and runs the command again when a request gets a 401. Checked against a mock server.
-- In Azure, [bin/entra-token](../evals/codex-smoke/bin/entra-token) gets the token from the managed identity instead. The container's identity was let in on the first try.
+- In Azure, [factory/bin/entra-token](../factory/bin/entra-token) gets the token from the managed identity instead. The container's identity was let in on the first try.
 - Use the resource's endpoint, `https://<resource>.openai.azure.com/openai/v1`. The project endpoint, `.../api/projects/<project>/openai/v1`, answered `DeploymentNotFound`.
 - Callers need a data-plane role on the resource. [main.bicep](../infra/main.bicep) gives Cognitive Services OpenAI User, which can call models but can't list keys, to the agents' managed identity and to whoever deploys the template, if that's a person. Run the deployment yourself once to get the role: when Claude Code deploys from the cloud, the deployer is its service principal, which doesn't get it.
 - The settings under `[features]` and `web_search` keep the tool list short for a smaller model. `[analytics]` stops Codex sending usage data to OpenAI.
@@ -78,7 +78,7 @@ With calls flowing, the agent ran 10 or 11 commands per task, but restarted its 
 
 ### The shim
 
-[shim/gpt_oss_shim.py](../evals/codex-smoke/shim/gpt_oss_shim.py) is a small local proxy between Codex and Azure, for the first two problems. It does three things:
+[factory/gpt_oss_shim.py](../factory/gpt_oss_shim.py) is a small local proxy between Codex and Azure, for the first two problems. It does three things:
 
 1. It adds the trained tools to each request, `apply_patch` included, and rewrites calls to them as `exec_command` calls. Reads become `find`, `cat -n | sed` or `grep`. Edits become an `apply_patch` heredoc, which Codex spots and applies itself.
 2. When a reply has no call and no text, it turns a JSON object or a patch at the end of the reasoning back into a call. It guesses the tool from the argument names: `cmd` means a command, `line_start` a file to open, `depth` a tree to print, `input` a patch.

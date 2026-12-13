@@ -2,7 +2,7 @@
 # reasoning, calls a tool, and after the tool's output states the number. If the reasoning isn't passed back, the
 # number it states won't match the one in its first reasoning. Tries the reasoning items as returned (encrypted, as
 # Codex sends them), as plain reasoning text, as a summary only, and as returned plus the text.
-# Usage: python3 probes/memory.py OPENAI_BASE_URL TRIALS [VARIANTS]   (needs bin/entra-token on PATH)
+# Usage: python3 probes/memory.py OPENAI_BASE_URL TRIALS [VARIANTS]   (needs factory/bin/entra-token on PATH)
 import json, re, subprocess, sys, urllib.error, urllib.request
 base, trials = sys.argv[1], int(sys.argv[2])
 def token():
