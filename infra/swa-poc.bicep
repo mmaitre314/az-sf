@@ -4,9 +4,9 @@
 //
 // Getting the files there without a key is the hard part. ARM has no working upload call for Static Web Apps (its
 // zipdeploy action answers 405), so the files go up through the Static Web Apps GitHub Action
-// (.github/workflows/swa-poc.yml), with GitHub's own ID token instead of the site's deployment token. That only works
-// once the site's deployment authorization policy is GitHub, and Azure switches it only when given a GitHub token for
-// the repository. See docs/06-static-web-apps-poc.md.
+// (.github/workflows/swa-poc.yml), with a token in place of the site's deployment token, which is a key. Two
+// deployment authorization policies take one, and each gets its own site here: GitHub, which accepts GitHub's own ID
+// token, and AzureAccessToken, which names a Microsoft Entra identity. See docs/06-static-web-apps-poc.md.
 
 // Not resourceGroup().location: Static Web Apps offers only these regions, and serves the files from a global network
 // whichever you pick.
@@ -20,6 +20,9 @@ param name string = 'factory-swa-poc'
 @description('The GitHub repository whose workflow deploys the site, as owner/name.')
 param githubRepository string = 'mmaitre314/az-sf'
 
+@description('Name of the second site, which tries the AzureAccessToken deployment policy.')
+param identitySiteName string = 'factory-swa-mi'
+
 resource site 'Microsoft.Web/staticSites@2025-03-01' = {
   name: name
   location: location
@@ -29,7 +32,8 @@ resource site 'Microsoft.Web/staticSites@2025-03-01' = {
   }
   properties: {
     // The link names the repository whose ID tokens the GitHub deployment policy accepts. Azure records it without a
-    // GitHub token; it asks for one only to switch the policy.
+    // GitHub token. It asks for one, with admin rights on the repository, only to switch the policy, which this API
+    // version can't set.
     repositoryUrl: 'https://github.com/${githubRepository}'
     branch: 'main'
     provider: 'GitHub'
@@ -42,6 +46,46 @@ resource site 'Microsoft.Web/staticSites@2025-03-01' = {
     }
     stagingEnvironmentPolicy: 'Enabled'
     allowConfigFileUpdates: true
+  }
+}
+
+// The identity that deploys the second site's files under the AzureAccessToken policy. GitHub Actions runs on main
+// sign in as it with their OpenID Connect token, so no secret is involved. It has no Azure roles.
+resource deployer 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
+  name: '${name}-deployer'
+  location: resourceGroup().location
+}
+
+resource deployerFromGitHub 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2024-11-30' = {
+  parent: deployer
+  name: 'github-main'
+  properties: {
+    issuer: 'https://token.actions.githubusercontent.com'
+    subject: 'repo:${githubRepository}:ref:refs/heads/main'
+    audiences: [
+      'api://AzureADTokenExchange'
+    ]
+  }
+}
+
+// The second site, for the AzureAccessToken policy, which Azure accepts but doesn't document: the site names one Microsoft
+// Entra identity, the deployer above. Azure wouldn't change the first site's policy to it without a GitHub token with
+// admin rights on the repository, but a new site can start with it. Only preview API versions have the policy and its
+// identity properties, and Bicep has no types for them, so the build warns (BCP081).
+resource identitySite 'Microsoft.Web/staticSites@2026-03-01-preview' = {
+  name: identitySiteName
+  location: location
+  sku: {
+    name: 'Free'
+    tier: 'Free'
+  }
+  properties: {
+    stagingEnvironmentPolicy: 'Enabled'
+    allowConfigFileUpdates: true
+    deploymentAuthPolicy: 'AzureAccessToken'
+    federatedIdentityTenantId: tenant().tenantId
+    federatedIdentityClientId: deployer.properties.clientId
+    federatedIdentitySubscriptionId: subscription().subscriptionId
   }
 }
 

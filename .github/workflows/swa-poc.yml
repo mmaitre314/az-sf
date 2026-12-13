@@ -1,6 +1,10 @@
-# Deploys the Static Web Apps proof of concept (poc/swa) with GitHub's own ID token instead of the site's deployment
-# token, which is a key. Static Web Apps accepts the ID token only once the site's deployment authorization policy is
-# GitHub: until then this fails. See docs/06-static-web-apps-poc.md.
+# Deploys the Static Web Apps proof of concept (poc/swa) without a deployment token, which is a key. An experiment
+# that tries the two keyless deployment authorization policies, each on its own site (docs/06-static-web-apps-poc.md):
+#   - GitHub, on factory-swa-poc: Static Web Apps checks GitHub's own ID token against the site's linked repository.
+#   - AzureAccessToken, on factory-swa-mi: undocumented. The site names one Microsoft Entra identity, which trusts this
+#     repository's runs on main. Nothing says how a client should present it, so the job first lists what the
+#     deployment client reads, then tries GitHub's ID token for Microsoft Entra in each of the action's token inputs.
+# Any attempt may fail: continue-on-error lets the job try them all, and its log says which worked.
 name: swa poc
 
 on:
@@ -22,24 +26,50 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    env:
+      # Gets GitHub's ID token for this run, with the audience query in $1. It lasts minutes and says only which
+      # repository, branch and workflow the run is for. Each attempt gets its own, since a deploy can take minutes.
+      GET_ID_TOKEN: |
+        token=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL$1" | jq -r .value)
+        echo "::add-mask::$token"
+        echo "token=$token" >>"$GITHUB_OUTPUT"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # An OpenID Connect token from GitHub for this run, with GitHub's default audience. It lasts minutes and says
-      # only which repository, branch and workflow the run is for; Static Web Apps compares that with the site's link.
-      - name: Get GitHub's ID token
-        id: oidc
+      # The deployment client is closed source and documented only in part. This lists its options and the strings
+      # in it about tokens, to see how it expects an Azure access token. It deploys nothing.
+      - name: Look inside the deployment client
+        continue-on-error: true
         run: |
-          token=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)
-          echo "::add-mask::$token"
-          echo "token=$token" >>"$GITHUB_OUTPUT"
+          image=mcr.microsoft.com/appsvc/staticappsclient:stable
+          docker pull -q "$image" >/dev/null
+          docker image inspect -f '{{json .Config}}' "$image" | jq -c '{Entrypoint, Cmd, WorkingDir}'
+          id=$(docker create "$image")
+          docker cp "$id:/bin/staticsites" "$RUNNER_TEMP/client" >/dev/null
+          docker rm "$id" >/dev/null
+          ls -la "$RUNNER_TEMP/client" | head -40
+          for args in --help 'upload --help'; do
+            echo "== StaticSitesClient $args"
+            docker run --rm --entrypoint /bin/staticsites/StaticSitesClient "$image" $args 2>&1 | head -80 || true
+          done
+          # .NET keeps its string literals in UTF-16, which strings -el finds.
+          find "$RUNNER_TEMP/client" -type f -size +10k | while read -r f; do
+            { strings -n 5 -el "$f"; strings -n 5 "$f"; } |
+              grep -E 'AccessToken|IdToken|id_token|[Ff]ederat|AuthPolicy|INPUT_|ManagedIdentity|microsoftonline|TokenExchange|\.default|management\.azure|Bearer' |
+              sort -u | head -200 | sed "s|^|${f##*/}: |"
+          done
 
+      - name: Get GitHub's ID token, default audience
+        id: github
+        run: bash -c "$GET_ID_TOKEN" -- ''
       # No azure_static_web_apps_api_token: the action declares it required, but GitHub doesn't enforce that.
       # Pinned to the head of the action's v1 branch, which declares github_id_token; the v1 tag, from 2021, doesn't.
       # The action builds from a Dockerfile that pulls Microsoft's deployment client, which no pin covers.
-      - uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1 branch, Sep 2024
+      - name: "1: GitHub policy: GitHub's ID token"
+        continue-on-error: true
+        uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1 branch, Sep 2024
         with:
           action: upload
           app_location: poc/swa/site
@@ -47,4 +77,37 @@ jobs:
           output_location: ''
           skip_app_build: true
           skip_api_build: true
-          github_id_token: ${{ steps.oidc.outputs.token }}
+          production_branch: main
+          github_id_token: ${{ steps.github.outputs.token }}
+
+      - name: Get GitHub's ID token for Microsoft Entra
+        id: entra1
+        run: bash -c "$GET_ID_TOKEN" -- '&audience=api%3A%2F%2FAzureADTokenExchange'
+      - name: "2: AzureAccessToken policy: the Entra-audience token as github_id_token"
+        continue-on-error: true
+        uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1 branch, Sep 2024
+        with:
+          action: upload
+          app_location: poc/swa/site
+          api_location: poc/swa/api
+          output_location: ''
+          skip_app_build: true
+          skip_api_build: true
+          production_branch: main
+          github_id_token: ${{ steps.entra1.outputs.token }}
+
+      - name: Get GitHub's ID token for Microsoft Entra, again
+        id: entra2
+        run: bash -c "$GET_ID_TOKEN" -- '&audience=api%3A%2F%2FAzureADTokenExchange'
+      - name: "3: AzureAccessToken policy: the Entra-audience token as the deployment token"
+        continue-on-error: true
+        uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1 branch, Sep 2024
+        with:
+          action: upload
+          app_location: poc/swa/site
+          api_location: poc/swa/api
+          output_location: ''
+          skip_app_build: true
+          skip_api_build: true
+          production_branch: main
+          azure_static_web_apps_api_token: ${{ steps.entra2.outputs.token }}
