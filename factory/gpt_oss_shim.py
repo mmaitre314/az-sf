@@ -11,8 +11,9 @@
 #
 # Usage: python3 gpt_oss_shim.py PORT UPSTREAM_ORIGIN ATTEMPTS LOG_FILE [debug]
 # Requests pass through otherwise unchanged, Authorization header included. The log holds one line per request:
-# its path, the outcome of each try and the tool calls rewritten or recovered, never headers. With "debug", it also
-# holds the end of the reasoning text of each empty reply.
+# its path, the model, the outcome of each try, the tool calls rewritten or recovered, the time taken and the tokens
+# used by every try, never headers. factory/telemetry.py sends it to Log Analytics. With "debug", the log also holds
+# the end of the reasoning text of each empty reply.
 import http.client, http.server, json, shlex, ssl, sys, threading, time, urllib.parse, uuid
 
 port, upstream, attempts, log_path = int(sys.argv[1]), urllib.parse.urlparse(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
@@ -244,6 +245,22 @@ def reasoning_tail(raw, n=600):
     return text[-n:]
 
 
+def usage(raw):
+    """Token counts of a reply, from the usage of its completed response; zeros if it has none, as for an error."""
+    final = None
+    if raw[:1] == b"{":  # a reply that isn't streamed
+        try:
+            final = json.loads(raw)
+        except ValueError:
+            pass
+    for e in parse(raw) if final is None else []:
+        if isinstance(e, dict) and e.get("type") in ("response.completed", "response.incomplete", "response.failed"):
+            final = e.get("response")
+    u = (final or {}).get("usage") or {}
+    return {"input": u.get("input_tokens") or 0, "cached": (u.get("input_tokens_details") or {}).get("cached_tokens") or 0,
+            "output": u.get("output_tokens") or 0, "reasoning": (u.get("output_tokens_details") or {}).get("reasoning_tokens") or 0}
+
+
 def outcome(raw):
     """'call', 'text' or 'empty' for a completed Responses stream; None if there's no completed response."""
     final = None
@@ -267,12 +284,15 @@ class Shim(http.server.BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(n) if n else None
         responses = self.command == "POST" and self.path.split("?")[0].endswith("/responses")
+        model = None
         if responses and body and not self.headers.get("Content-Encoding"):
             request = json.loads(body)
             request["tools"] = request.get("tools", []) + TRAINED_TOOLS
+            model = request.get("model")
             body = json.dumps(request).encode()
         headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
         tries, calls, recoveries, tails = [], [], [], []
+        tokens, start = dict.fromkeys(("input", "cached", "output", "reasoning"), 0), time.time()
         for _ in range(attempts if responses else 1):
             conn = (http.client.HTTPConnection(upstream.hostname, upstream.port, timeout=900) if upstream.scheme == "http"  # tests
                     else http.client.HTTPSConnection(upstream.hostname, 443, context=ssl.create_default_context(), timeout=900))
@@ -280,6 +300,8 @@ class Shim(http.server.BaseHTTPRequestHandler):
             r = conn.getresponse()
             raw = r.read()
             result = None
+            for k, v in usage(raw).items():
+                tokens[k] += v
             if responses and r.status == 200:
                 raw, calls, recoveries = rewrite_stream(raw)
                 result = outcome(raw)
@@ -289,8 +311,9 @@ class Shim(http.server.BaseHTTPRequestHandler):
             if result != "empty":
                 break
         with lock, open(log_path, "a") as f:
-            f.write(json.dumps({"time": round(time.time(), 1), "path": self.path.split("?")[0], "tries": tries, "rewritten": calls,
-                                "recovered": recoveries, **({"empty_reasoning_ends": tails} if tails else {})}) + "\n")
+            f.write(json.dumps({"time": round(time.time(), 1), "path": self.path.split("?")[0], "model": model, "tries": tries,
+                                "rewritten": calls, "recovered": recoveries, "ms": round((time.time() - start) * 1000),
+                                "usage": tokens, **({"empty_reasoning_ends": tails} if tails else {})}) + "\n")
         self.send_response(r.status)
         for k, v in r.getheaders():
             if k.lower() not in HOP and k.lower() != "content-encoding":

@@ -14,6 +14,12 @@ param identityName string = 'factory-agents'
 @description('OpenAI-compatible base URL of the Foundry resource, from main.bicep\'s outputs.')
 param openAiBaseUrl string
 
+@description('Logs Ingestion endpoint where the script may send its runs, from main.bicep\'s outputs. Empty to send nothing.')
+param ingestionEndpoint string = ''
+
+@description('Immutable ID of the data collection rule for that endpoint, from main.bicep\'s outputs.')
+param ruleId string = ''
+
 @description('The script and its files: a gzipped tar archive, base64-encoded, with run.sh at its root.')
 @secure()
 param bundle string
@@ -61,6 +67,14 @@ resource run 'Microsoft.ContainerInstance/containerGroups@2025-09-01' = {
             {
               name: 'OPENAI_BASE_URL'
               value: openAiBaseUrl
+            }
+            {
+              name: 'FACTORY_INGEST_ENDPOINT'
+              value: ingestionEndpoint
+            }
+            {
+              name: 'FACTORY_RULE_ID'
+              value: ruleId
             }
           ]
           resources: {

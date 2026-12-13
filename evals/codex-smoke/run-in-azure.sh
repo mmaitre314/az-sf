@@ -24,15 +24,19 @@ build() { if command -v bicep >/dev/null; then bicep build "$1" --stdout; else a
 main=$(arm GET "$rg/providers/Microsoft.Resources/deployments/main?api-version=2024-11-01")
 location=$(jq -r .properties.parameters.location.value <<<"$main")
 base_url=$(jq -r .properties.outputs.openAiBaseUrl.value <<<"$main")
+# Where the runs are recorded: Log Analytics, through the Logs Ingestion API (see infra/telemetry.bicep).
+ingest=$(jq -r '.properties.outputs.runsIngestionEndpoint.value // ""' <<<"$main")
+rule=$(jq -r '.properties.outputs.runsRuleId.value // ""' <<<"$main")
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # The bundle holds this folder and ../../factory, which has the shim, the token helper and Codex's config.
 tar czf "$tmp/bundle.tgz" --exclude=run-in-azure.sh --exclude=README.md --exclude=__pycache__ . -C ../.. factory
 jq -n --argjson t "$(build ../../infra/agent-run.bicep 2>/dev/null)" --arg loc "$location" --arg name "$name" --arg base "$base_url" \
-  --arg bundle "$(base64 <"$tmp/bundle.tgz" | tr -d '\n')" \
+  --arg ingest "$ingest" --arg rule "$rule" --arg bundle "$(base64 <"$tmp/bundle.tgz" | tr -d '\n')" \
   '{properties: {mode: "Incremental", template: $t, parameters:
-     {location: {value: $loc}, name: {value: $name}, openAiBaseUrl: {value: $base}, bundle: {value: $bundle}}}}' >"$tmp/body.json"
+     {location: {value: $loc}, name: {value: $name}, openAiBaseUrl: {value: $base}, ingestionEndpoint: {value: $ingest},
+      ruleId: {value: $rule}, bundle: {value: $bundle}}}}' >"$tmp/body.json"
 
 echo "Starting $name in $location..." >&2
 arm PUT "$dep" "$tmp/body.json" >/dev/null

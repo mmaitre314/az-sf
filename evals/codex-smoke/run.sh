@@ -3,6 +3,7 @@
 # Runs inside the container that run-in-azure.sh starts. Needs AGENT_CLIENT_ID (the identity's client ID) and OPENAI_BASE_URL.
 # Optional settings in run.env: ONLY="t1-durations ...", SHIM= (empty, to turn the shim off), SHIM_ATTEMPTS=6, DEBUG=1,
 # MEMORY=1 (MEMORY_TRIALS=5).
+# With FACTORY_INGEST_ENDPOINT and FACTORY_RULE_ID set, each task's run and model calls go to Log Analytics.
 set -u
 W=${WORK:-/work}   # the folder this bundle was unpacked in
 cd "$W"
@@ -78,22 +79,36 @@ for mode in as-returned without-ids; do
   echo "turn 2 ($mode): HTTP $code $(err out/rt2-$mode.json) $(jq -c 'select(.output) | [.output[] | select(.type=="message") | .content[]?.text] | join(" ") | .[0:120]' out/rt2-$mode.json)"
 done
 
-grade() {
-  local t=$1 d=$TASKS/$1
+grade() { # prints "passed" or "failed", then " | " and what the tests reported
+  local t=$1 d=$TASKS/$1 out rc added
   case $t in
     t1-durations)
-      echo "tests: $(cd $d && python3 -m pytest -q -p no:cacheprovider tests 2>&1 | tail -1) | test files changed: $(cd $d && git diff --cached --name-only start -- tests | wc -l)";;
+      out=$(cd $d && python3 -m pytest -q -p no:cacheprovider tests 2>&1); rc=$?
+      echo "$([ $rc = 0 ] && echo passed || echo failed) | tests: $(tail -1 <<<"$out") | test files changed: $(cd $d && git diff --cached --name-only start -- tests | wc -l)";;
     t2-orders)
-      local added; added=$(cd $d && git diff --cached start -- tests | grep -cE '^\+\s*def test_')
+      added=$(cd $d && git diff --cached start -- tests | grep -cE '^\+\s*def test_')
       cp $GRADING/test_acceptance_orders.py $d/tests/test_zz_hidden.py
-      echo "held-out: $(cd $d && python3 -m pytest -q -p no:cacheprovider tests/test_zz_hidden.py 2>&1 | tail -1) | all: $(cd $d && python3 -m pytest -q -p no:cacheprovider 2>&1 | tail -1) | tests added by agent: $added";;
+      out=$(cd $d && python3 -m pytest -q -p no:cacheprovider tests/test_zz_hidden.py 2>&1); rc=$?
+      echo "$([ $rc = 0 ] && echo passed || echo failed) | held-out: $(tail -1 <<<"$out") | all: $(cd $d && python3 -m pytest -q -p no:cacheprovider 2>&1 | tail -1) | tests added by agent: $added";;
     t3-todo)
-      local added; added=$(cd $d && git diff --cached start -- test | grep -cE '^\+\s*test\(')
+      added=$(cd $d && git diff --cached start -- test | grep -cE '^\+\s*test\(')
       cp $GRADING/acceptance.test.js $d/test/zz-hidden.test.js
-      echo "held-out: $(cd $d && node --test test/zz-hidden.test.js 2>&1 | grep -E '^# (pass|fail)' | tr '\n' ' ')| all: $(cd $d && node --test 2>&1 | grep -E '^# (pass|fail)' | tr '\n' ' ')| tests added by agent: $added";;
+      out=$(cd $d && node --test test/zz-hidden.test.js 2>&1); rc=$?
+      echo "$([ $rc = 0 ] && echo passed || echo failed) | held-out: $(grep -E '^# (pass|fail)' <<<"$out" | tr '\n' ' ')| all: $(cd $d && node --test 2>&1 | grep -E '^# (pass|fail)' | tr '\n' ' ')| tests added by agent: $added";;
   esac
 }
 
+record() { # TASK OUTCOME CHECKS SECONDS COMMANDS USAGE: sends the run and its model calls to Log Analytics
+  [ -n "${FACTORY_INGEST_ENDPOINT:-}" ] || return 0
+  jq -n --arg id "smoke-$STAMP-$1" --arg task "$1" --arg agent "$(codex --version 2>&1 | tail -1)" --arg outcome "$2" \
+    --arg checks "$3" --argjson secs "$4" --argjson cmds "$5" --argjson u "$6" \
+    '{RunId: $id, Source: "smoke", Task: $task, Title: "Smoke test task \($task)", Agent: $agent, Model: "gpt-oss-120b",
+      Outcome: $outcome, Checks: $checks, DurationSec: $secs, Commands: $cmds,
+      InputTokens: $u.input, CachedTokens: $u.cached, OutputTokens: $u.output, ReasoningTokens: $u.reasoning}' > $W/out/run-$1.json
+  python3 factory/telemetry.py $W/out/run-$1.json $([ -f $W/out/shim-$1.log ] && echo $W/out/shim-$1.log)
+}
+
+STAMP=$(date -u +%Y%m%dT%H%M%S)
 for t in ${ONLY:-t1-durations t2-orders t3-todo}; do
   [ -d "$TASKS/$t" ] || continue
   log "== task $t"
@@ -124,8 +139,10 @@ for t in ${ONLY:-t1-durations t2-orders t3-todo}; do
     [ -n "${DEBUG:-}" ] && jq -r 'select(.empty_reasoning_ends) | .empty_reasoning_ends[] | "(empty reply) ...\(gsub("\n"; " "))"' $W/out/shim.log 2>/dev/null
     mv $W/out/shim.log $W/out/shim-$t.log 2>/dev/null
   fi
-  res=$(grade $t)
-  echo "RESULT $t | ${secs}s | $cmds commands | \$$cost | $res${shim:+ | $shim}" | tee -a $W/out/results.txt
+  res=$(grade $t); outcome=${res%% *}
+  if [ $rc = 124 ]; then outcome=timeout; elif (cd $d && git diff --cached --quiet start); then outcome=no_change; fi
+  echo "RESULT $t | ${secs}s | $cmds commands | \$$cost | $outcome | ${res#* | }${shim:+ | $shim}" | tee -a $W/out/results.txt
+  record $t $outcome "${res#* | }" $secs $cmds "$usage"
 done
 log "== summary"; cat $W/out/results.txt 2>/dev/null
 log "done"

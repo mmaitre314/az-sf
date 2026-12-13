@@ -18,7 +18,7 @@ Deploy [infra/main.bicep](../../infra/main.bicep) first: it creates the agents' 
 evals/codex-smoke/run-in-azure.sh
 ```
 
-The script starts a container from [infra/agent-run.bicep](../../infra/agent-run.bicep) with this folder in it, waits for [run.sh](run.sh) to finish, prints the log, and deletes the container and its deployment record. It uses the Azure CLI when it's installed, and plain `curl` otherwise, as in the Claude Code cloud environment. A run takes about 10 minutes and costs about 15 cents, container included.
+The script starts a container from [infra/agent-run.bicep](../../infra/agent-run.bicep) with this folder and [factory/](../../factory) in it, waits for [run.sh](run.sh) to finish, prints the log, and deletes the container and its deployment record. It uses the Azure CLI when it's installed, and plain `curl` otherwise, as in the Claude Code cloud environment. A run takes about 10 minutes and costs about 15 cents, container included.
 
 Settings go in a `run.env` file next to `run.sh`:
 
@@ -37,5 +37,6 @@ Settings go in a `run.env` file next to `run.sh`:
 
   A reply that still comes back empty is sent again. The shim's log counts each kind of fix, and the script prints the counts after each task.
 - [debug/](debug/) has the logging proxy and digest used to find those problems. With `DEBUG=1` and the shim both on, the shim's requests go through the logging proxy, so the digest shows every try.
+- After each task, [factory/telemetry.py](../../factory/telemetry.py) records the run, and each model call from the shim's log, in the factory's Log Analytics workspace ([infra/telemetry.bicep](../../infra/telemetry.bicep)). `RESULT` lines and the `FactoryRuns_CL` table give each task the same outcome: `passed`, `failed`, `no_change` or `timeout`.
 
 The task sources and tests are this repo's own and fall under its MIT license.
