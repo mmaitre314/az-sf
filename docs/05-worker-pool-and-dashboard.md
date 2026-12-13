@@ -7,7 +7,7 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
 ## Short answer
 
 - **One worker, in GitHub Actions.** When the repository's owner labels an issue `factory:ready`, Codex with gpt-oss-120b works on it, and its change comes back as a draft pull request. The agent holds no token and can't push. The job that pushes runs none of the agent's code.
-- **Every run and model call goes to Log Analytics, without keys.** On the smoke test, the shim's token counts were within 0.3% of Azure's own metering, and the gap is the harness's own probe requests.
+- **Every run and model call goes to Log Analytics, without keys.** On the smoke test, the shim's token counts were within half a percent of Azure's own metering, and the gap is the harness's own probe requests.
 - **The dashboard is a small web page on Azure Container Apps,** behind Microsoft Entra sign-in. It scales to zero, so it costs nothing while nobody looks at it. Portal dashboards and workbooks are hard to use on a phone, and the Azure mobile app doesn't show them.
 - **Status:**
   - The telemetry is live and verified.
