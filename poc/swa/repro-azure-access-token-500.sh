@@ -18,6 +18,9 @@
 # error has occurred". The token's audience is the Azure CLI's default, https://management.core.windows.net/. With
 # AUDIENCE=https://management.azure.com/ the server answers 401 instead: "Unable to authenticate access token."
 # Giving the identity Contributor on the site, or passing the client branch and repository details, changes nothing.
+# CAPTURE=1 shows where the 500 comes from: the client's first call, POST /api/upload/validateapitoken, gets HTTP 200
+# with {"response": null, "statusCode": 500, "errorMessage": "An unexpected error has occurred..."} in its body, four
+# times. The response has no request ID: its deploymentCorrelationId query parameter is the client's DeploymentId.
 #
 # The client exits unless DEPLOYMENT_TOKEN parses, even under this policy. It reads only the slice and the region from
 # it, to find the content server, and with AZURE_ACCESS_TOKEN set it sends that token alone, as
