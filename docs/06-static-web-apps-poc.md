@@ -6,25 +6,26 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
 
 ## Short answer
 
-- **The page works in a local browser. Deploying it without a key came within a step on two routes, and neither has worked yet.**
+- **The page works in a local browser, and Static Web Apps takes deploys without a key: a managed identity's Microsoft Entra token uploaded a test page, under an undocumented policy.**
   - Static Web Apps takes files only from its own deployment client. ARM's upload call, which would have taken an Entra token, answers 405.
   - Two deployment authorization policies have the client send another credential instead of the site's deployment token, which is a key: "GitHub", which takes GitHub's own OpenID Connect token, and the undocumented "AzureAccessToken", which takes a Microsoft Entra token for one named identity.
   - The client still won't start without a deployment token, but it only reads where to upload from it. A stand-in with the token's shape and no secret gets it to the server, which then judges the other credential alone.
   - **GitHub policy:** the server finds the site from the workflow file's name, which has to be `azure-static-web-apps-<the site's generated name>.yml`. That would publish the site's address, so it wasn't done.
-  - **AzureAccessToken policy:** the server's token check fails for a managed identity's token. Given the first label of the site's hostname, it finds no matching site; given anything else, it fails with a 500. A token for another audience gets a 401, so the server does read the token. The label was only tried while the identity had no role on the site. Azure has a permission for this deploy, `Microsoft.Web/staticSites/publish/action`, so the label with a role that includes it is the next test.
+  - **AzureAccessToken policy: works.** It needs three things that nothing documents: a role on the site that includes `Microsoft.Web/staticSites/publish/action`, such as Contributor; the first label of the site's hostname as `DEFAULT_HOSTNAME`; and a token for `https://management.core.windows.net/`. Without the role, the server says it found no matching site. With the full hostname, it fails with a 500, role or not. A token for `https://management.azure.com/` gets a 401.
 - **Federated identity: yes, in two forms, one of them Entra.**
   - Under the GitHub policy, Static Web Apps trusts GitHub's ID token itself.
-  - Under the AzureAccessToken policy, it takes an Entra token for one named identity. GitHub can get one for a managed identity through a federated credential, as the factory's worker does. That route hasn't worked yet.
+  - Under the AzureAccessToken policy, it takes an Entra token for one named identity. GitHub can get one for a managed identity through a federated credential, as the factory's worker does. The identity's own token works, from a container in Azure. A token that GitHub gets for it hasn't been tried.
   - Under the default policy, an Azure token from `azure/login` can manage the site but not upload to it.
 - **MSAL in the page fills gaps that the site's built-in sign-in leaves on the Free plan.**
   - The built-in Entra sign-in lets in anyone with a Microsoft account. You can keep pages to people you invite to a role, but limiting the sign-in itself to your tenant needs the Standard plan, at $9 a month.
   - The built-in sign-in also gives the page no token for Azure.
   - MSAL signs you in to your own app registration, which lets only you in. The page then reads Log Analytics straight from your browser, with a token that can only read data.
-- **Keep the dashboard on Container Apps.** It deploys through ARM with Entra, and it locks out everyone but you. What's worth keeping from this proof of concept is the pattern of reading logs from the browser with your own token. That pattern doesn't need Static Web Apps.
+- **Keep the dashboard on Container Apps.** It deploys through ARM with Entra, which is documented, and it locks out everyone but you. What's worth keeping from this proof of concept is the pattern of reading logs from the browser with your own token. That pattern doesn't need Static Web Apps.
 - **Status:**
-  - Two sites exist on the Free plan, with no files on them: factory-swa-poc, under the GitHub policy, and factory-swa-mi, under the AzureAccessToken policy.
-  - The page passed its checks in a local browser, with Azure mocked.
-  - The deploy workflow reaches the server and stops at the workflow's name. See [Deploying without a key](#deploying-without-a-key).
+  - Two sites exist on the Free plan: factory-swa-poc, under the GitHub policy, with no files, and factory-swa-mi, under the AzureAccessToken policy, with a one-line test page.
+  - The page passed its checks in a local browser, with Azure mocked. It isn't deployed yet.
+  - The deploy workflow, under the GitHub policy, reaches the server and stops at the workflow's name.
+  - The deployer identity has no role again: it had Contributor on factory-swa-mi for the test only. See [Deploying without a key](#deploying-without-a-key).
 
 ## What was built
 
@@ -75,7 +76,7 @@ Chromium ran the page from a local server that sends the config file's headers a
 | ARM's zipdeploy (`POST .../staticSites/{name}/zipdeploy`) | Microsoft Entra | **405 Method Not Allowed.** Same answer on seven API versions from 2021-02-01 to 2026-03-01-preview, on `builds/default/zipdeploy`, and with PUT. Other actions on the same site, such as listing users, work |
 | The GitHub Action, the Azure Pipelines task, the Static Web Apps CLI or `az staticwebapp`, with the deployment token | The deployment token | The default. Ruled out here: it's a key. The CLI and `az` read it with ARM's `listSecrets`, which [AGENTS.md](../AGENTS.md) rules out too |
 | The GitHub policy | GitHub's OpenID Connect token | The server looks for the site by the workflow file's name. Not finished, because the name would publish the site's address ([details](#the-github-policy)) |
-| The AzureAccessToken policy | A Microsoft Entra token for one named identity | Undocumented. The server's token check finds no matching site, or answers 500, for a managed identity's token. Not yet tried with the hostname's label and a role that grants publish access ([details](#the-azureaccesstoken-policy)) |
+| The AzureAccessToken policy | A Microsoft Entra token for one named identity | **Works,** given a role with publish access on the site and the first label of the site's hostname. Undocumented, and set through a preview API version ([details](#the-azureaccesstoken-policy)) |
 
 ### What the deployment client needs
 
@@ -134,13 +135,18 @@ Every route above goes through Microsoft's deployment client. The GitHub Action 
   - The client tries four times in 20 seconds, then reports `errCode=upload-validateapitoken` to the server's telemetry.
 - **The hostname's form changes the answer.** With `DEFAULT_HOSTNAME` set to the first label of the site's generated hostname, the `<adjective>-<noun>-<hex>` part, the server answers 400 instead: "No matching Static Web App was found or the api key was invalid." The site exists and names the identity. Every other form gets the 500: the full hostname, the same with `https://`, the label with `.azurestaticapps.net` but no slice number, and no `DEFAULT_HOSTNAME` at all.
   - So the server seems to look sites up by the label, as the GitHub policy does with the workflow's name, and to fail on anything else.
-  - Why it then finds no site is unknown. It was tried on factory-swa-mi and on a new site.
+  - It then finds no site because the identity has no publish access, as below. It was tried on factory-swa-mi and on a new site.
 - **The identity had no access to the site when it sent the label.** Checked on factory-swa-mi with the token the identity deploys with:
   - The token is the identity's. Its `oid` claim is the identity's principal ID, not its client ID, which is in `appid`. ARM's refusals name the same object ID.
   - The identity has no role on the site: none at, above or below it, none through a group, and no deny assignment. ARM refuses it both reading the site and listing its own permissions there.
   - Azure has a permission for this deploy: `Microsoft.Web/staticSites/publish/action`, "Check publish access to static web app", a control-plane action. Of the 1,000 built-in roles, only Owner and Contributor include it, through `*`.
-  - The Contributor test above sent the full hostname, which fails with a 500 either way. So the label hasn't been tried with publish access, and "No matching Static Web App was found" may be how the server answers an identity without it.
-- **A repro for Microsoft.** [poc/swa/repro-azure-access-token-500.sh](../poc/swa/repro-azure-access-token-500.sh) needs only the Azure CLI. It makes a new identity and a site that trusts it, runs the client as the identity in a container instance, once with the hostname's first label and once with the full hostname, prints the answers and deletes what it made. `CAPTURE=1` records the exchange as above. Both answers came back on new sites.
+  - The Contributor test above sent the full hostname, which fails with a 500 either way.
+- **With publish access, the label works.** The identity got Contributor on factory-swa-mi again, and ARM showed it 10 seconds later:
+  - With the same token, the label and the stand-in, the client uploaded a one-file page: "Status: Succeeded" after 15 seconds, then "Deployment Complete". ARM shows the site's build as Ready and its `provider` as `SwaCli`, and the site serves the page.
+  - The full hostname, sent right after with the role still in place, got the 500 again.
+  - So "No matching Static Web App was found or the api key was invalid" means the token lacks publish access on the site, and the 500 that `DefaultHostname` isn't the bare label. Neither message says so.
+  - The role was removed after the test. Contributor is the only role tried; a custom role with just `publish/action` may be enough.
+- **A repro for Microsoft.** [poc/swa/repro-azure-access-token-500.sh](../poc/swa/repro-azure-access-token-500.sh) shows both misleading answers. It needs only the Azure CLI. It makes a new identity and a site that trusts it, gives the identity no role, runs the client as the identity in a container instance, once with the hostname's first label and once with the full hostname, prints the answers and deletes what it made. `CAPTURE=1` records the exchange as above. Both answers came back on new sites.
 - **No documentation yet.** None of this is in Microsoft's docs, in its SDKs (which target 2025-05-01), in the inputs of the deploy action or the Azure Pipelines task, or in the Static Web Apps CLI 2.1.0. The docs still describe two policies: the deployment token and GitHub.
 
 ## What Static Web Apps can and can't do
@@ -167,7 +173,7 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 
 | | Container Apps (today) | Static Web Apps (this proof of concept) |
 |---|---|---|
-| Deploys with | Bicep, through ARM, with Entra | The Static Web Apps client: a deployment token, or under the GitHub policy, GitHub's ID token from a workflow named after the site |
+| Deploys with | Bicep, through ARM, with Entra | The Static Web Apps client: a deployment token; under the GitHub policy, GitHub's ID token from a workflow named after the site; or under the undocumented AzureAccessToken policy, an Entra token for an identity with publish access on the site |
 | Sign-in | Easy Auth with your own app registration: only you | MSAL in the page with your own app registration: only you. The site's built-in sign-in would let in any Microsoft account |
 | Who reads Log Analytics | The app's managed identity, on the server | You, from your browser, with a read-only token |
 | First visit after a quiet spell | About 13 seconds of cold start, from the dashboard's logs | No wait for the files. The functions weren't measured |
@@ -176,12 +182,14 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 
 ## Recommendation
 
-- **Keep the dashboard on Container Apps.** Static Web Apps' strengths don't matter much for a dashboard with one viewer: a global network, preview environments and built-in sign-in for many people. Its deploys are built around a long-lived key, and its keyless routes are undocumented in part, or tie the site's address to the repository.
+- **Keep the dashboard on Container Apps.** Static Web Apps' strengths don't matter much for a dashboard with one viewer: a global network, preview environments and built-in sign-in for many people. Its deploys are built around a long-lived key. The keyless route that works, the AzureAccessToken policy, is undocumented and set through a preview API version, so it could change without notice, and its errors are misleading.
 - **Keep the pattern, if anything.** Reading logs from the browser with your own read-only token means the dashboard needs no identity of its own. That pattern works on any host. GitHub Pages, for example, deploys with GitHub's ID token and needs nothing from Azure. That's untested here.
 
 ## Steps for the owner
 
-To finish the proof of concept, take the GitHub policy's route, on factory-swa-poc. It publishes the site's address:
+To finish the proof of concept, the AzureAccessToken route is now the better one, because it doesn't publish the site's address. It needs two pieces that aren't built yet: a role for the deployer identity on factory-swa-mi in [infra/swa-poc.bicep](../infra/swa-poc.bicep), and a workflow that signs in as the identity and runs the client with the stand-in and the hostname's label.
+
+The GitHub policy's route, on factory-swa-poc, needs only these steps, but it publishes the site's address:
 
 1. **Rename the workflow.** Rename [.github/workflows/swa-poc.yml](../.github/workflows/swa-poc.yml) to `azure-static-web-apps-<name>.yml`, where `<name>` is the first part of the site's address, in its overview in the Azure portal.
 2. **Run it** from the Actions tab.
@@ -193,13 +201,13 @@ To finish the proof of concept, take the GitHub policy's route, on factory-swa-p
 
 4. **Open the site on your phone.** Its address is in the site's overview in the Azure portal.
 
-The AzureAccessToken policy has one test left: the hostname's label, with a role on factory-swa-mi that includes `Microsoft.Web/staticSites/publish/action`, such as Contributor. Without a role, its server found no matching site for the label and failed with a 500 for anything else. If that test fails too, report it: run [the repro](../poc/swa/repro-azure-access-token-500.sh) with `CAPTURE=1` and give Microsoft its output. factory-swa-mi can wait, at no cost, until Microsoft documents the policy.
+To report the AzureAccessToken policy's misleading errors, run [the repro](../poc/swa/repro-azure-access-token-500.sh) with `CAPTURE=1` and give Microsoft its output.
 
 To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-swa-mi` static sites and the `factory-swa-poc-deployer` managed identity. On the Free plan they cost nothing while they wait.
 
 ## What isn't verified
 
-Nothing is deployed to either site yet, so none of these has been tried for real:
+Only a one-line test page is deployed, to factory-swa-mi, so none of these has been tried for real:
 
 - the managed functions;
 - the built-in sign-in and roles;
@@ -210,5 +218,6 @@ Nothing is deployed to either site yet, so none of these has been tried for real
 On the deploy side:
 
 - whether the GitHub policy takes the upload from a workflow with the name it expects, given that Azure refused the request that switched it;
-- whether the AzureAccessToken policy takes the upload from an identity with publish access on the site, given the hostname's label. A token that GitHub exchanges for the managed identity's wasn't tried, since the identity's own token already fails;
+- whether the AzureAccessToken policy takes a token that GitHub gets for the managed identity through its federated credential. It's the same identity, so it should, but only the identity's own token was tried;
+- whether a role with only `Microsoft.Web/staticSites/publish/action` is enough. Only Contributor was tried;
 - whether either policy stops the site from taking its deployment token. Trying that would mean reading the token, which [AGENTS.md](../AGENTS.md) rules out.

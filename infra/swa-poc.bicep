@@ -50,7 +50,8 @@ resource site 'Microsoft.Web/staticSites@2025-03-01' = {
 }
 
 // The identity that deploys the second site's files under the AzureAccessToken policy. GitHub Actions runs on main
-// sign in as it with their OpenID Connect token, so no secret is involved. It has no Azure roles.
+// sign in as it with their OpenID Connect token, so no secret is involved. It has no Azure roles: to deploy, it needs one
+// on the site that includes Microsoft.Web/staticSites/publish/action, such as Contributor (docs/06).
 resource deployer 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
   name: '${name}-deployer'
   location: resourceGroup().location

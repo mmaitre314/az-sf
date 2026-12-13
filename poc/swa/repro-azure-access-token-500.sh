@@ -1,5 +1,5 @@
 #!/bin/bash
-# Repro: Azure Static Web Apps' AzureAccessToken deployment policy answers 500 to the identity it names.
+# Repro: Azure Static Web Apps' AzureAccessToken deployment policy answers mistakes with misleading errors, one a 500.
 #
 # In the resource group you give it, the script:
 #   1. creates a user-assigned managed identity;
@@ -13,16 +13,17 @@
 # (downloaded from downloads.mitmproxy.org) between the client and the server in the container, and prints it with
 # the token masked.
 #
-# The client runs twice, with DEFAULT_HOSTNAME set two ways. Expected: the upload works, or the server says what's
-# missing. Seen on 2026-12-13, with a token for the Azure CLI's default audience, https://management.core.windows.net/:
+# The client runs twice, with DEFAULT_HOSTNAME set two ways. Seen on 2026-12-13, with a token for the Azure CLI's
+# default audience, https://management.core.windows.net/:
 #   - the first label of the site's generated hostname: 400, "No matching Static Web App was found or the api key was
-#     invalid.", though the site exists and names the identity;
-#   - the full hostname, as ARM reports it: 500, "An unexpected error has occurred...". So do the same with https://,
-#     the label with .azurestaticapps.net but no slice number, and no DEFAULT_HOSTNAME at all.
+#     invalid.", though the site exists and names the identity. The cause is that the identity has no role on the site
+#     here: with a role that includes Microsoft.Web/staticSites/publish/action, such as Contributor, the same request
+#     uploads the file. The answer should say that the permission is missing;
+#   - the full hostname, as ARM reports it: 500, "An unexpected error has occurred...", with or without the role. So do
+#     https://, the label with .azurestaticapps.net but no slice number, and no DEFAULT_HOSTNAME at all. The answer
+#     should say which form the server wants.
 # With AUDIENCE=https://management.azure.com/ the server answers 401 instead: "Unable to authenticate access token."
-# Passing the client branch and repository details changes nothing. The identity gets no role on the site here. Giving
-# it Contributor, which includes Microsoft.Web/staticSites/publish/action, was tried only with the full hostname, and
-# got the same 500.
+# Passing the client branch and repository details changes nothing.
 # CAPTURE=1 shows where the answers come from: the client's first call, POST /api/upload/validateapitoken, gets HTTP 200
 # with {"response": null, "statusCode": 400 or 500, "errorMessage": ...} in its body, four times. The response has no
 # request ID: its deploymentCorrelationId query parameter is the client's DeploymentId.
