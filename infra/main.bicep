@@ -1,6 +1,7 @@
-// A Foundry resource with one project and a pay-as-you-go gpt-oss-120b deployment.
-// No API keys: callers sign in with Microsoft Entra ID, and policies deny AI Services, AI Search
-// or storage accounts in this resource group that turn keys back on.
+// A Foundry resource with one project and a pay-as-you-go gpt-oss-120b deployment, and a Log Analytics workspace
+// where the factory records its runs and token use (telemetry.bicep).
+// No API keys: callers sign in with Microsoft Entra ID, and policies deny AI Services, AI Search, storage accounts,
+// Log Analytics workspaces or Application Insights in this resource group that turn keys back on.
 // Deploy at resource-group scope: see AGENTS.md for the commands.
 
 @description('Region for the Foundry resource and the agents\' identity. gpt-oss-120b Global Standard isn\'t offered everywhere: as of December 2026, westus2, westcentralus, ukwest and japanwest.')
@@ -28,45 +29,59 @@ var modelUserRoleId = '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
 // deployer() has no userPrincipalName for service principals and managed identities.
 var deployerIsPerson = !empty(deployer().?userPrincipalName ?? '')
 
-// Built-in policy "Azure AI Services resources should have key access disabled (disable local authentication)".
-// It covers AI Services and AI Search. With the Deny effect, a deployment that turns keys back on fails.
-resource denyKeys 'Microsoft.Authorization/policyAssignments@2025-03-01' = {
-  name: 'deny-ai-keys'
-  properties: {
+// Built-in policies that deny resources with keys turned on, so a deployment that turns them back on fails.
+var keyPolicies = [
+  {
+    // "Azure AI Services resources should have key access disabled (disable local authentication)": AI Services and AI Search.
+    name: 'deny-ai-keys'
     displayName: 'Deny API keys on AI Services and AI Search'
-    policyDefinitionId: tenantResourceId('Microsoft.Authorization/policyDefinitions', '71ef260a-8f18-47b7-abcb-62d0673d94dc')
-    parameters: {
-      effect: {
-        value: 'Deny'
-      }
-    }
-    nonComplianceMessages: [
-      {
-        message: 'API keys aren\'t allowed here. Set disableLocalAuth to true and sign in with Microsoft Entra ID.'
-      }
-    ]
+    definitionId: '71ef260a-8f18-47b7-abcb-62d0673d94dc'
+    message: 'API keys aren\'t allowed here. Set disableLocalAuth to true and sign in with Microsoft Entra ID.'
   }
-}
-
-// Built-in policy "Storage accounts should prevent shared key access", the same guard for storage accounts and SAS tokens
-// signed with their keys. Nothing here uses storage yet; this keeps any account added later keyless.
-resource denyStorageKeys 'Microsoft.Authorization/policyAssignments@2025-03-01' = {
-  name: 'deny-storage-keys'
-  properties: {
+  {
+    // "Storage accounts should prevent shared key access", which also covers SAS tokens signed with the keys.
+    // Nothing here uses storage yet; this keeps any account added later keyless.
+    name: 'deny-storage-keys'
     displayName: 'Deny shared key access on storage accounts'
-    policyDefinitionId: tenantResourceId('Microsoft.Authorization/policyDefinitions', '8c6a50c6-9ffd-4ae7-986f-5fa6111f9a54')
-    parameters: {
-      effect: {
-        value: 'Deny'
-      }
-    }
-    nonComplianceMessages: [
-      {
-        message: 'Shared keys aren\'t allowed here. Set allowSharedKeyAccess to false and sign in with Microsoft Entra ID.'
-      }
-    ]
+    definitionId: '8c6a50c6-9ffd-4ae7-986f-5fa6111f9a54'
+    message: 'Shared keys aren\'t allowed here. Set allowSharedKeyAccess to false and sign in with Microsoft Entra ID.'
   }
-}
+  {
+    // "Log Analytics Workspaces should block non-Azure Active Directory based ingestion."
+    name: 'deny-log-keys'
+    displayName: 'Deny shared keys on Log Analytics workspaces'
+    definitionId: 'e15effd4-2278-4c65-a0da-4d6f6d1890e2'
+    message: 'Workspace keys aren\'t allowed here. Set features.disableLocalAuth to true and send data with Microsoft Entra ID.'
+  }
+  {
+    // "Application Insights components should block non-Azure Active Directory based ingestion."
+    // Nothing here uses Application Insights yet.
+    name: 'deny-app-insights-keys'
+    displayName: 'Deny instrumentation key ingestion on Application Insights'
+    definitionId: '199d5677-e4d9-4264-9465-efe1839c06bd'
+    message: 'Ingestion with the instrumentation key alone isn\'t allowed here. Set DisableLocalAuth to true and send telemetry with Microsoft Entra ID.'
+  }
+]
+
+resource denyKeys 'Microsoft.Authorization/policyAssignments@2025-03-01' = [
+  for p in keyPolicies: {
+    name: p.name
+    properties: {
+      displayName: p.displayName
+      policyDefinitionId: tenantResourceId('Microsoft.Authorization/policyDefinitions', p.definitionId)
+      parameters: {
+        effect: {
+          value: 'Deny'
+        }
+      }
+      nonComplianceMessages: [
+        {
+          message: p.message
+        }
+      ]
+    }
+  }
+]
 
 resource foundry 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
   name: accountName
@@ -144,9 +159,22 @@ resource deployerUsesModels 'Microsoft.Authorization/roleAssignments@2022-04-01'
   }
 }
 
+module telemetry 'telemetry.bicep' = {
+  name: 'telemetry'
+  params: {
+    location: location
+    namePrefix: namePrefix
+    foundryName: foundry.name
+    agentsPrincipalId: agents.properties.principalId
+  }
+}
+
 output accountName string = foundry.name
 output deploymentName string = gptOss.name
 output openAiBaseUrl string = 'https://${accountName}.openai.azure.com/openai/v1'
 output projectEndpoint string = 'https://${accountName}.services.ai.azure.com/api/projects/${project.name}'
 output agentIdentityName string = agents.name
 output deployerCanUseModels bool = deployerIsPerson
+output workspaceName string = telemetry.outputs.workspaceName
+output runsIngestionEndpoint string = telemetry.outputs.ingestionEndpoint
+output runsRuleId string = telemetry.outputs.ruleImmutableId
