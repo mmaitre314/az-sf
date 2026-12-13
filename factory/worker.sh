@@ -18,6 +18,7 @@ CODEX_VERSION=0.177.3
 BICEP_VERSION=v0.49.2
 TIMEOUT=${TIMEOUT:-1800}     # seconds the agent may work
 MAX_CALLS=${MAX_CALLS:-200}  # model calls the shim lets through
+TOKEN_COMMAND=${TOKEN_COMMAND:-$REPO/factory/bin/github-token}  # prints an Entra token for the resource it's given
 AGENT_HOME=/home/agent
 : "${ISSUE:?}" "${GITHUB_REPOSITORY:?}" "${FACTORY_OPENAI_BASE_URL:?}"
 mkdir -p "$OUT"
@@ -40,7 +41,7 @@ finish() { # records the run however it ended, and reports it to the workflow
   # The record with the totals from the shim's log, for the pull request and the job summary; then send it.
   FACTORY_INGEST_ENDPOINT='' python3 factory/telemetry.py "$OUT/run.json" $shim_log | head -1 >"$OUT/record.json"
   if [ -n "${FACTORY_INGEST_ENDPOINT:-}" ]; then
-    FACTORY_TOKEN_COMMAND="$REPO/factory/bin/github-token https://monitor.azure.com" \
+    FACTORY_TOKEN_COMMAND="$TOKEN_COMMAND https://monitor.azure.com" \
       python3 factory/telemetry.py "$OUT/run.json" $shim_log
   fi
   echo "changed=$changed" >>"${GITHUB_OUTPUT:-/dev/null}"
@@ -51,11 +52,13 @@ finish() { # records the run however it ended, and reports it to the workflow
 trap finish EXIT
 
 log "== setup"
-{ sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep python3-pytest; } >/dev/null 2>&1 || log "apt-get failed"
-npm install -g --silent --no-fund --no-audit "@openai/codex@$CODEX_VERSION" >/dev/null 2>&1 ||
-  sudo "$(command -v npm)" install -g --silent --no-fund --no-audit "@openai/codex@$CODEX_VERSION" >/dev/null 2>&1 || log "npm install failed"
-sudo curl -fsSL -o /usr/local/bin/bicep "https://github.com/Azure/bicep/releases/download/$BICEP_VERSION/bicep-linux-x64" &&
-  sudo chmod 755 /usr/local/bin/bicep || log "bicep download failed"
+if [ -z "${SKIP_SETUP:-}" ]; then  # set it to test with the tools already installed
+  { sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep python3-pytest; } >/dev/null 2>&1 || log "apt-get failed"
+  npm install -g --silent --no-fund --no-audit "@openai/codex@$CODEX_VERSION" >/dev/null 2>&1 ||
+    sudo "$(command -v npm)" install -g --silent --no-fund --no-audit "@openai/codex@$CODEX_VERSION" >/dev/null 2>&1 || log "npm install failed"
+  sudo curl -fsSL -o /usr/local/bin/bicep "https://github.com/Azure/bicep/releases/download/$BICEP_VERSION/bicep-linux-x64" &&
+    sudo chmod 755 /usr/local/bin/bicep || log "bicep download failed"
+fi
 agent_path="$(dirname "$(command -v codex)"):$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin"
 echo "$(codex --version 2>&1 | tail -1) | $(bicep --version 2>&1) | $(python3 -m pytest --version 2>&1)"
 
@@ -79,11 +82,11 @@ sudo chmod 755 "$AGENT_HOME/bin/token" "$AGENT_HOME/checks.sh" && sudo chown -R 
 as_agent() { sudo -u agent env -i HOME="$AGENT_HOME" PATH="$agent_path" LANG=C.UTF-8 TERM=dumb bash -c "cd ~/work && $1"; }
 
 log "== shim"
-if ! factory/bin/github-token https://cognitiveservices.azure.com >/dev/null; then
+if ! $TOKEN_COMMAND https://cognitiveservices.azure.com >/dev/null; then
   checks="no Azure token: check the federated credential and the factory environment's secrets"
   exit 1
 fi
-SHIM_TOKEN_COMMAND="$REPO/factory/bin/github-token https://cognitiveservices.azure.com" SHIM_MAX_CALLS=$MAX_CALLS \
+SHIM_TOKEN_COMMAND="$TOKEN_COMMAND https://cognitiveservices.azure.com" SHIM_MAX_CALLS=$MAX_CALLS \
   python3 factory/gpt_oss_shim.py 8090 "${FACTORY_OPENAI_BASE_URL%%/openai/*}" 6 "$OUT/shim.log" &
 sleep 1
 

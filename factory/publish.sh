@@ -16,8 +16,9 @@ pr=
 note=
 
 if [ -s "$IN/patch.diff" ]; then
-  git apply --index "$IN/patch.diff"
-  if git diff --cached --name-only | grep -q '^\.github/workflows/'; then
+  if ! git apply --index "$IN/patch.diff"; then
+    note="The agent's patch didn't apply to this commit. It's in the run's artifacts."
+  elif git diff --cached --name-only | grep -q '^\.github/workflows/'; then
     # GitHub doesn't let this job's token change workflows, and they deserve a person's eye anyway.
     note="The agent changed files under .github/workflows/, which the factory doesn't publish. Its patch is in the run's artifacts."
   else
@@ -41,5 +42,9 @@ fi
 
 api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -f body="$(printf 'Factory worker: **%s**. %s\n\n%s\n' "$outcome" "$note" "$facts")" >/dev/null
 api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$ISSUE/labels/factory%3Aready" >/dev/null 2>&1 || true
-api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/labels" -f "labels[]=$([ -n "$pr" ] && echo factory:pr-open || echo factory:needs-work)" >/dev/null
+# factory:pr-open means a pull request that passed the checks waits for review; factory:needs-work, that a person
+# should look at the issue, the draft pull request if there is one, or the run.
+label=factory:needs-work
+[ -n "$pr" ] && [ "$outcome" = passed ] && label=factory:pr-open
+api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/labels" -f "labels[]=$label" >/dev/null
 echo "$note"
