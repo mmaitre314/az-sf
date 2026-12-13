@@ -1,10 +1,13 @@
-# Deploys the Static Web Apps proof of concept (poc/swa) without a deployment token, which is a key. An experiment:
-# see docs/06-static-web-apps-poc.md.
+# Deploys the Static Web Apps proof of concept (poc/swa) to factory-swa-poc without a deployment token, which is a key.
+# An experiment: see docs/06-static-web-apps-poc.md.
 #
-# The first run tried GitHub's ID token on both keyless deployment policies, and Azure turned each attempt down with
-# "ApiToken is invalid". The deployment client reads inputs that its action doesn't declare, among them
-# INPUT_AZURE_ACCESS_TOKEN and INPUT_DEFAULT_HOSTNAME. This run lists the client's strings and its own documentation,
-# to learn what they take. It deploys nothing.
+# The site's deployment authorization policy is GitHub: Azure takes GitHub's own ID token for the linked repository.
+# Microsoft's deployment client still won't start without a deployment token, though. It reads only the content
+# server's region and slice from it, and sends GitHub's token in its place. So the job gives it a stand-in with the
+# token's shape and no secret, and names the content server itself.
+#
+# The job runs the client with docker rather than through its action, so that the site's address, which the client
+# prints, stays out of this public log.
 name: swa poc
 
 on:
@@ -21,26 +24,42 @@ concurrency:
   group: swa-poc
 
 jobs:
-  inspect:
+  deploy:
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - name: Look inside the deployment client
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get GitHub's ID token, and a stand-in for the deployment token
+        id: tokens
         run: |
-          image=mcr.microsoft.com/appsvc/staticappsclient:stable
-          docker pull -q "$image" >/dev/null
-          id=$(docker create "$image")
-          docker cp "$id:/bin/staticsites" "$RUNNER_TEMP/client" >/dev/null
-          docker rm "$id" >/dev/null
-          cd "$RUNNER_TEMP/client"
-          echo "== files"; ls | tr '\n' ' '; echo
-          for f in StaticSitesClient.xml StaticSitesCore.xml StaticSitesClient.runtimeconfig.json; do echo "== $f"; cat "$f"; echo; done
-          # .NET keeps its string literals in UTF-16, which strings -el finds; names of types and members are in UTF-8.
-          echo "== StaticSitesClient.dll: string literals"
-          strings -n 3 -el StaticSitesClient.dll
-          echo "== StaticSitesClient.dll: names about tokens, hosts and endpoints"
-          strings -n 6 StaticSitesClient.dll | grep -iE 'token|host|endpoint|audience|scope|claim|tenant|subscription|federat|identity|bearer|policy|provider' | sort -u
-          echo "== StaticSitesCore.dll: string literals about tokens, hosts and endpoints"
-          strings -n 4 -el StaticSitesCore.dll | grep -iE 'token|host|endpoint|audience|scope|claim|tenant|subscription|federat|identity|bearer|policy|issuer|https?://' | sort -u | head -400
-          echo "== StaticSitesCore.dll: names about tokens"
-          strings -n 6 StaticSitesCore.dll | grep -iE 'token|audience|claim|tenant|federat|bearer|policy|issuer' | sort -u | head -300
+          token=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)
+          echo "::add-mask::$token"
+          echo "github=$token" >>"$GITHUB_OUTPUT"
+          # A deployment token reads <64-character secret><slice>-<GUID><3-digit region>. Zeros, then the site's slice.
+          zeros() { printf '0%.0s' $(seq "$1"); }
+          echo "standin=$(zeros 64)6-$(zeros 8)-0000-0000-0000-$(zeros 15)" >>"$GITHUB_OUTPUT"
+
+      # The client's image is Microsoft's, from the Static Web Apps action's Dockerfile; no pin covers it.
+      - name: Deploy with GitHub's ID token
+        env:
+          INPUT_AZURE_STATIC_WEB_APPS_API_TOKEN: ${{ steps.tokens.outputs.standin }}
+          INPUT_GITHUB_ID_TOKEN: ${{ steps.tokens.outputs.github }}
+        run: |
+          set -o pipefail
+          docker run --rm -w /bin/staticsites --entrypoint ./StaticSitesClient \
+            -v "$GITHUB_WORKSPACE:/github/workspace" -v "$GITHUB_EVENT_PATH:/github/workflow/event.json:ro" \
+            -e GITHUB_ACTIONS -e GITHUB_EVENT_NAME -e GITHUB_REPOSITORY -e GITHUB_REF -e GITHUB_REF_NAME -e GITHUB_SHA \
+            -e GITHUB_SERVER_URL -e GITHUB_RUN_ID -e GITHUB_WORKSPACE=/github/workspace \
+            -e GITHUB_EVENT_PATH=/github/workflow/event.json \
+            -e INPUT_ACTION=upload -e INPUT_APP_LOCATION=poc/swa/site -e INPUT_API_LOCATION=poc/swa/api \
+            -e INPUT_OUTPUT_LOCATION= -e INPUT_SKIP_APP_BUILD=true -e INPUT_SKIP_API_BUILD=true \
+            -e INPUT_PRODUCTION_BRANCH=main -e INPUT_VERBOSE=true \
+            -e INPUT_AZURE_STATIC_WEB_APPS_API_TOKEN -e INPUT_GITHUB_ID_TOKEN \
+            -e PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT=content-wus2.infrastructure.6.azurestaticapps.net \
+            mcr.microsoft.com/appsvc/staticappsclient:stable run 2>&1 |
+            sed -uE 's/[a-z0-9-]+\.[0-9]+\.azurestaticapps\.net/<site>/g'
