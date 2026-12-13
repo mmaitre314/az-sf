@@ -99,14 +99,14 @@ version=$(grep -aoE '1\.0\.0\+[0-9a-f]{40}' /bin/staticsites/StaticSitesClient.d
 echo "client ${version:-of unknown version}, token audience $AUDIENCE, $(date -u +%FT%TZ)"
 DEPLOYMENT_ACTION=upload DEPLOYMENT_PROVIDER=SwaCli VERBOSE=true \
   REPOSITORY_BASE=/repro APP_LOCATION=site SKIP_APP_BUILD=true \
-  AZURE_ACCESS_TOKEN="{\"accessToken\": \"$token\", \"tenant\": \"$TENANT_ID\"}" DEFAULT_HOSTNAME="$SITE_HOSTNAME" \
+  AZURE_ACCESS_TOKEN="{\"accessToken\": \"$token\", \"tenant\": \"$TENANT_ID\"}" DEFAULT_HOSTNAME="${SITE_HOSTNAME%%.*}" \
   DEPLOYMENT_TOKEN="$(zeros 64)$slice-$(zeros 8)-0000-0000-0000-$(zeros 15)" \
   PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT="$CONTENT_ENDPOINT" \
   /bin/staticsites/StaticSitesClient 2>&1 | sed -E 's/eyJ[A-Za-z0-9._-]+/<token>/g'
 if [ "$CAPTURE" = 1 ]; then
   sleep 2 && kill "$mitm"
   echo "== the client's HTTPS exchange, recorded by mitmproxy"
-  sed -E 's/eyJ[A-Za-z0-9._-]+/<token>/g' /tmp/flows.txt
+  sed -E 's/eyJ[A-Za-z0-9._-]+/<token>/g; s/([?&]sig=)[^&[:space:]"]+/\1<sig>/g' /tmp/flows.txt
 fi
 EOF
 )
