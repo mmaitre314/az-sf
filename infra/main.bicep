@@ -22,6 +22,18 @@ param gptOssCapacity int = 1000
 @description('GitHub repository whose factory worker may sign in as the agents\' identity, as owner/name.')
 param githubRepository string = 'mmaitre314/az-sf'
 
+@description('GitHub\'s numeric ID of the repository\'s owner, which its API shows at /repos/<owner>/<name>.')
+param githubOwnerId string = '8584604'
+
+@description('GitHub\'s numeric ID of the repository, at the same address.')
+param githubRepositoryId string = '1494268157'
+
+// What GitHub's OpenID Connect tokens for this repository's jobs start their subject with. Repositories created since
+// July 15, 2026 put the owner's and the repository's IDs after their names, and those IDs never change: a repository
+// that takes this name later can't sign in as the identity.
+var githubNames = split(githubRepository, '/')
+var githubSubject = 'repo:${githubNames[0]}@${githubOwnerId}/${githubNames[1]}@${githubRepositoryId}'
+
 @description('GitHub environment of the worker\'s jobs. Only jobs in that environment can sign in as the agents\' identity.')
 param githubEnvironment string = 'factory'
 
@@ -157,7 +169,7 @@ resource agentsFromGitHub 'Microsoft.ManagedIdentity/userAssignedIdentities/fede
   name: 'github-${githubEnvironment}'
   properties: {
     issuer: 'https://token.actions.githubusercontent.com'
-    subject: 'repo:${githubRepository}:environment:${githubEnvironment}'
+    subject: '${githubSubject}:environment:${githubEnvironment}'
     audiences: [
       'api://AzureADTokenExchange'
     ]

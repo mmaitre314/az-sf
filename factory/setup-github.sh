@@ -26,10 +26,14 @@ tenant_id=$(az account show --query tenantId -o tsv)
 base_url=$(output openAiBaseUrl)
 ingest_endpoint=$(output runsIngestionEndpoint)
 rule_id=$(output runsRuleId)
-subject="repo:$repo:environment:$env"
+# The subject of GitHub's tokens for the environment's jobs, with the owner's and the repository's numeric IDs as
+# repositories created since July 15, 2026 have it.
+read -r owner_id repo_id < <(gh api "repos/$repo" --jq '"\(.owner.id) \(.id)"')
+subject="repo:${repo%%/*}@$owner_id/${repo#*/}@$repo_id:environment:$env"
 if ! az identity federated-credential list -g "$AZURE_RESOURCE_GROUP" --identity-name "$identity" --query '[].subject' -o tsv |
   grep -qxF "$subject"; then
-  echo "warning: $identity doesn't trust $subject yet. Deploy infra/main.bicep with githubRepository='$repo'." >&2
+  echo "warning: $identity doesn't trust $subject yet. Deploy infra/main.bicep with githubRepository='$repo'," \
+    "githubOwnerId='$owner_id' and githubRepositoryId='$repo_id'." >&2
 fi
 
 echo "== environment $env, for the main branch only"
