@@ -2,7 +2,7 @@
 
 **Question:** What can Azure Static Web Apps do, and what can't it? Could it host the factory's phone dashboard on the Free plan, signed in with Microsoft Entra, with no keys anywhere? And can GitHub deploy to it with a federated identity rather than a secret?
 
-Researched with Claude on 2026-12-13. Prices, limits and product features change, so check them before relying on them.
+Researched with Claude on 2026-12-13 and 2026-12-14. Prices, limits and product features change, so check them before relying on them.
 
 ## Short answer
 
@@ -14,7 +14,8 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
   - **AzureAccessToken policy: works.** It needs three things that nothing documents: a role on the site with `Microsoft.Web/staticSites/publish/action`, which a custom role can give on its own; the first label of the site's hostname as `DEFAULT_HOSTNAME`; and a token for `https://management.core.windows.net/`. Without the role, the server says it found no matching site. With the full hostname, it fails with a 500, role or not. A token for `https://management.azure.com/` gets a 401.
 - **Federated identity: yes, in two forms, one of them Entra.**
   - Under the GitHub policy, Static Web Apps trusts GitHub's ID token itself.
-  - Under the AzureAccessToken policy, it takes an Entra token for one named identity. GitHub can get one for a managed identity through a federated credential, as the factory's worker does. The identity's own token works, from a container in Azure. The workflow gets one from GitHub instead, but it needs two repository secrets that only the owner can set, so that hasn't been tried.
+  - Under the AzureAccessToken policy, it takes an Entra token for one named identity. GitHub can get one for a managed identity through a federated credential, as the factory's worker does. Both tokens work: the identity's own, from a container in Azure, and the one that the workflow gets from GitHub.
+  - GitHub's tokens for repositories created since July 15, 2026, this one among them, name the owner and the repository by their numeric IDs as well as their names. A federated credential that names them the older way, by name alone, matches nothing, and Entra refuses the sign-in.
   - Under the default policy, an Azure token from `azure/login` can manage the site but not upload to it.
 - **MSAL in the page fills gaps that the site's built-in sign-in leaves on the Free plan.**
   - The built-in Entra sign-in lets in anyone with a Microsoft account. You can keep pages to people you invite to a role, but limiting the sign-in itself to your tenant needs the Standard plan, at $9 a month.
@@ -25,7 +26,7 @@ Researched with Claude on 2026-12-13. Prices, limits and product features change
 - **Status:**
   - Two sites exist on the Free plan: factory-swa-poc, under the GitHub policy, with no files, and factory-swa-mi, under the AzureAccessToken policy, which serves the page and its three functions.
   - The page passed its checks in a local browser, with Azure mocked. On factory-swa-mi, it says that sign-in isn't set up until you deploy its sign-in app: see [On the site](#on-the-site).
-  - It was deployed as the deployer identity from a container in Azure, with the workflow's steps. The workflow now does the same from GitHub, but it needs two repository secrets that only you can set, so it hasn't run yet: see [Steps for the owner](#steps-for-the-owner).
+  - It was deployed as the deployer identity, first from a container in Azure, then from GitHub by the workflow, which signs in as the identity with the job's OpenID Connect token: see [The AzureAccessToken policy](#the-azureaccesstoken-policy).
   - The deployer identity has one role, from the template: a custom role on factory-swa-mi that can only upload to the site and read it. A deploy with it works. See [Deploying without a key](#deploying-without-a-key).
 
 ## What was built
@@ -195,6 +196,13 @@ Every route above goes through Microsoft's deployment client. The GitHub Action 
   - The role can be assigned in this resource group only. That's why the group's owner could create it, with no rights on the subscription: creating a custom role takes `Microsoft.Authorization/roleDefinitions/write` on every scope it can be assigned at.
   - It's a tenant-wide object all the same. Its name, `Static Web Apps publisher (<resource group>)`, has to be unique in the tenant, a tenant holds at most 5,000 custom roles, and deleting the site leaves it behind.
 - **The whole page went up the same way.** With only the custom role, the identity's token, the label and the stand-in, the client uploaded the page and its three functions: "Status: Succeeded" after 30 seconds. The identity first found the site's address through Azure Resource Graph, as the workflow does, given only the site's name: its role on the site was enough for Resource Graph to search the site's subscription.
+- **The workflow does the same from GitHub.** On 2026-12-14, [.github/workflows/swa-poc.yml](../.github/workflows/swa-poc.yml) signed in as the identity with the job's OpenID Connect token, through [factory/bin/github-token](../factory/bin/github-token), found the site in Resource Graph and uploaded the page and its functions: "Status: Succeeded" after 30 seconds. Its public log shows the token, the identity's client ID, the tenant ID and the site's address masked.
+- **GitHub's subject names the repository by number.** The workflow's first run failed to sign in: "AADSTS700213: No matching federated identity record found for presented assertion subject 'repo:mmaitre314@8584604/az-sf@1494268157:ref:refs/heads/main'".
+  - Since July 15, 2026, GitHub writes the subject of its tokens for repositories created, renamed or transferred since then with the owner's and the repository's numeric IDs after their names. Older repositories keep the names alone unless their owner opts in. See GitHub's [changelog](https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/) and [OpenID Connect reference](https://docs.github.com/en/actions/reference/security/oidc).
+  - This repository was created in December 2026, but the identity's federated credential expected `repo:mmaitre314/az-sf:ref:refs/heads/main`. [infra/swa-poc.bicep](../infra/swa-poc.bicep) now writes the subject with the IDs, as Microsoft's [migration guide](https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-github-immutable-subjects) shows, and the next run signed in.
+  - The two repository secrets were right: Entra found the identity in the tenant, and refused only the subject.
+  - The IDs never change, so a repository that takes this name later, after a rename or a deletion, can't sign in as the identity. GitHub's API shows them at `/repos/<owner>/<name>`, as `owner.id` and `id`.
+  - The factory's worker had the same problem: [infra/main.bicep](../infra/main.bicep) gave its identity a credential with the old subject. It now writes the new one, which Azure has too.
 - **A repro for Microsoft.** [poc/swa/repro-azure-access-token-500.sh](../poc/swa/repro-azure-access-token-500.sh) shows both misleading answers. It needs only the Azure CLI. It makes a new identity and a site that trusts it, gives the identity no role, runs the client as the identity in a container instance, once with the hostname's first label and once with the full hostname, prints the answers and deletes what it made. `CAPTURE=1` records the exchange as above. Both answers came back on new sites.
 - **No documentation yet.** None of this is in Microsoft's docs, in its SDKs (which target 2025-05-01), in the inputs of the deploy action or the Azure Pipelines task, or in the Static Web Apps CLI 2.1.0. The docs still describe two policies: the deployment token and GitHub.
 
@@ -236,7 +244,7 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 
 ## Steps for the owner
 
-The page and its functions are on factory-swa-mi. To sign in to it, and to deploy it from GitHub from now on:
+The page and its functions are on factory-swa-mi, and the workflow deploys them from GitHub. To sign in to the page:
 
 1. **Deploy the sign-in app,** which registers the page with Microsoft Entra and gives factory-swa-mi the page's settings:
 
@@ -245,17 +253,16 @@ The page and its functions are on factory-swa-mi. To sign in to it, and to deplo
    ```
 
 2. **Open the site on your phone.** Its address is in factory-swa-mi's overview in the Azure portal. The first time you sign in, Entra asks you to let the app read Log Analytics data as you.
-3. **Give the workflow the deployer identity's IDs,** as repository secrets so that the public log masks them. From the repository's folder:
 
-   ```bash
-   gh secret set SWA_POC_CLIENT_ID --body "$(az identity show --resource-group "$AZURE_RESOURCE_GROUP" --name factory-swa-poc-deployer --query clientId --output tsv)"
-   ```
+To deploy the page again, run the workflow from the Actions tab, or with `gh workflow run swa-poc.yml`. It signs in only from main, the one branch that the identity's federated credential trusts. It reads the deployer identity's IDs from two repository secrets, so that the public log masks them, set from the repository's folder with:
 
-   ```bash
-   gh secret set AZURE_TENANT_ID --body "$(az account show --query tenantId --output tsv)"
-   ```
+```bash
+gh secret set SWA_POC_CLIENT_ID --body "$(az identity show --resource-group "$AZURE_RESOURCE_GROUP" --name factory-swa-poc-deployer --query clientId --output tsv)"
+```
 
-4. **Run the workflow** from the Actions tab, or with `gh workflow run swa-poc.yml`. It signs in only from main, the one branch that the identity's federated credential trusts.
+```bash
+gh secret set AZURE_TENANT_ID --body "$(az account show --query tenantId --output tsv)"
+```
 
 To report the AzureAccessToken policy's misleading errors, run [the repro](../poc/swa/repro-azure-access-token-500.sh) with `CAPTURE=1` and give Microsoft its output.
 
@@ -273,6 +280,5 @@ The page is on factory-swa-mi, but only fetched while signed out, so none of the
 
 On the deploy side:
 
-- whether the AzureAccessToken policy takes a token that GitHub gets for the managed identity through its federated credential. It's the same identity, so it should, but only the identity's own token was tried: the workflow needs two secrets that only you can set;
 - whether the GitHub policy takes the upload from a workflow with the name it expects, given that Azure refused the request that switched it;
 - whether either policy stops the site from taking its deployment token. Trying that would mean reading the token, which [AGENTS.md](../AGENTS.md) rules out.

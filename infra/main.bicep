@@ -28,9 +28,9 @@ param githubOwnerId string = '8584604'
 @description('GitHub\'s numeric ID of the repository, at the same address.')
 param githubRepositoryId string = '1494268157'
 
-// What GitHub's OpenID Connect tokens for this repository's jobs start their subject with. Repositories created since
-// July 15, 2026 put the owner's and the repository's IDs after their names, and those IDs never change: a repository
-// that takes this name later can't sign in as the identity.
+// What GitHub's OpenID Connect tokens for this repository's jobs start their subject with. For repositories created
+// since July 15, 2026, GitHub puts the owner's and the repository's IDs after their names. The IDs never change, so a
+// repository that takes this name later can't sign in as the identity.
 var githubNames = split(githubRepository, '/')
 var githubSubject = 'repo:${githubNames[0]}@${githubOwnerId}/${githubNames[1]}@${githubRepositoryId}'
 

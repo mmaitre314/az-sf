@@ -161,7 +161,7 @@ Not yet tested: a live run in GitHub Actions. It needs the one-time setup below.
    AZURE_RESOURCE_GROUP=<resource-group> factory/setup-github.sh
    ```
 
-   It reads everything from the deployment, so nothing is pasted.
+   It reads everything from the deployment, so nothing is pasted. It also warns if the agents' identity doesn't trust the subject of GitHub's tokens for the `factory` environment. For this repository, the subject names the owner and the repository by their numeric IDs as well as their names, as [docs/06](06-static-web-apps-poc.md#the-azureaccesstoken-policy) explains. infra/main.bicep writes it that way since 2026-12-14.
 2. **Create the dashboard's sign-in app, once.** It takes Microsoft Graph permissions, which the cloud session's service principal doesn't have:
 
    ```bash
