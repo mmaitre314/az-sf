@@ -1,5 +1,5 @@
 {
-  "description": "What the page sends to Application Insights: telemetry envelopes of the kinds it sends, each with the resource's instrumentation key, at most 50 a request and of bounded size. msal-runs-api.test.js fails if a request the page sends doesn't match. Application Insights' own limits are looser.",
+  "description": "What the page sends to Application Insights: telemetry envelopes of the kinds it sends, each with the resource's instrumentation key, at most 50 a request and of bounded size. The browser test fails if a request the page sends doesn't match. Application Insights' own limits are looser.",
   "type": "array",
   "minItems": 1,
   "maxItems": 50,

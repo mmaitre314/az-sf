@@ -6,8 +6,8 @@ This is an experimentation repo, not production code:
 
 - Commit directly to `main` and push. Don't open pull requests unless asked.
 - Keep commits small, with messages that say why.
-- Run `factory/checks.sh` before you commit: the Python tests, a browser test of the Static Web Apps page where Node and Playwright are installed, and a build of every Bicep file.
-- The dashboard, [dashboard/app.py](dashboard/app.py), stays one Python file that uses only the standard library: main.bicep ships it to its container in an environment variable. Test it against [dashboard/sample.json](dashboard/sample.json), which needs no Azure.
+- Run `factory/checks.sh` before you commit: the Python tests, a browser test of the dashboard where Node and Playwright are installed, and a build of every Bicep file.
+- The dashboard in [dashboard/](dashboard/README.md) is a static page with no build step and no packages but MSAL, which is copied into it. Keep it that way. It shows what issues wrote, and anyone can open an issue, so put it on the page as text and never as HTML. Test it with `node --test dashboard/test/dashboard.test.js`, which needs no Azure.
 - The factory's worker, which takes issues labeled `factory:ready` (see [docs/05](docs/05-worker-pool-and-dashboard.md)), is the exception: it never commits or pushes. It leaves its changes in the working tree, and the factory turns them into a draft pull request.
 
 ## Keep private identifiers out of the repo
@@ -55,7 +55,7 @@ Sign in with Microsoft Entra ID everywhere. Never use API keys, account keys, co
 - Get tokens from Entra: `az account get-access-token` on a computer, the managed identity endpoint in Azure, and OpenID Connect federation in CI.
 - Don't call actions that return secrets, such as `listKeys`. Don't put keys in environment variables, files, scripts, network secrets or CI secrets.
 - If a tool seems to need a key, look for its Entra option: Codex, for example, can run a command to get a token ([docs/04](docs/04-codex-on-azure.md)). If there isn't one, stop and ask.
-- There's one exception, which the owner allowed on 2026-12-21: the Static Web Apps page's Application Insights, `factory-swa-poc-insights` in [infra/swa-poc.bicep](infra/swa-poc.bicep), takes telemetry with its instrumentation key. The page has no token when sign-in fails, which is when its telemetry matters most. The key only writes, to a workspace of its own with a daily cap, and main.bicep's policy leaves out that one resource by name. The page gets the key from `/api/config` as it runs: don't commit it or print it. Don't add another resource that takes a key, or loosen this one's limits, without asking. [docs/06](docs/06-static-web-apps-poc.md#the-pages-telemetry) says what bounds it.
+- There's no exception today. The owner allowed one on 2026-12-21, for the instrumentation key of the Static Web Apps proof of concept's Application Insights, and that resource is deleted. The dashboard could report to one of its own in the same way, but [infra/main.bicep](infra/main.bicep) leaves it off: don't turn on `dashboardTelemetry` until the owner allows that key too. A yes for one resource doesn't cover another. [dashboard/README.md](dashboard/README.md#telemetry-which-is-off) says what it takes.
 
 ## Azure access from the Claude Code cloud environment
 

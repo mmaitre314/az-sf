@@ -1,8 +1,7 @@
 // A Foundry resource with one project and a pay-as-you-go gpt-oss-120b deployment, a Log Analytics workspace where the
 // factory records its runs and token use (telemetry.bicep), and a phone-first dashboard of them (dashboard.bicep).
 // No API keys: callers sign in with Microsoft Entra ID, and policies deny AI Services, AI Search, storage accounts,
-// Log Analytics workspaces or Application Insights in this resource group that turn keys back on. The one exception is
-// the dashboard page's Application Insights, named below, whose key browsers that couldn't sign in report with.
+// Log Analytics workspaces or Application Insights in this resource group that turn keys back on.
 // Deploy at resource-group scope: see AGENTS.md for the commands.
 
 @description('Region for the Foundry resource and the agents\' identity. gpt-oss-120b Global Standard isn\'t offered everywhere: as of December 2026, westus2, westcentralus, ukwest and japanwest.')
@@ -38,11 +37,12 @@ var githubSubject = 'repo:${githubNames[0]}@${githubOwnerId}/${githubNames[1]}@$
 @description('GitHub environment of the worker\'s jobs. Only jobs in that environment can sign in as the agents\' identity.')
 param githubEnvironment string = 'factory'
 
-var accountName = '${namePrefix}-${uniqueString(resourceGroup().id)}'
+// Off until the repository's owner allows it: AGENTS.md rules out keys, and this takes one. Turning it on excepts the
+// one resource from the policy below, which can take a few minutes to apply, so a first deployment may be refused.
+@description('Whether the dashboard page reports to an Application Insights resource of its own, with that resource\'s instrumentation key: see dashboard.bicep.')
+param dashboardTelemetry bool = false
 
-// dashboard-signin.bicep, which you deploy yourself because it needs Microsoft Graph permissions, records the client ID
-// of the dashboard's sign-in app in this tag on the resource group. Until then nobody can sign in to the dashboard.
-var dashboardClientId = resourceGroup().?tags[?'factory-dashboard-client-id'] ?? ''
+var accountName = '${namePrefix}-${uniqueString(resourceGroup().id)}'
 
 // Built-in role "Cognitive Services OpenAI User": call deployed models, with no access to keys.
 var modelUserRoleId = '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
@@ -77,17 +77,17 @@ var keyPolicies = [
     message: 'Workspace keys aren\'t allowed here. Set features.disableLocalAuth to true and send data with Microsoft Entra ID.'
   }
   {
-    // "Application Insights components should block non-Azure Active Directory based ingestion." Except the Static Web
-    // Apps page's, in swa-poc.bicep: its telemetry matters most when sign-in fails, and then the page has no token, so
-    // it sends the instrumentation key. That key only writes, to a resource of its own on a workspace of its own with a
-    // small daily cap. See docs/06-static-web-apps-poc.md. Any other component stays keyless.
+    // "Application Insights components should block non-Azure Active Directory based ingestion." Except the dashboard
+    // page's, if dashboardTelemetry is on: its telemetry matters most when sign-in fails, and then the page has no token,
+    // so it sends the instrumentation key. That key only writes, to a resource of its own on a workspace of its own with
+    // a small daily cap: see dashboard.bicep. Any other component stays keyless.
     name: 'deny-app-insights-keys'
     displayName: 'Deny instrumentation key ingestion on Application Insights'
     definitionId: '199d5677-e4d9-4264-9465-efe1839c06bd'
     message: 'Ingestion with the instrumentation key alone isn\'t allowed here. Set DisableLocalAuth to true and send telemetry with Microsoft Entra ID.'
-    notScopes: [
-      resourceId('Microsoft.Insights/components', 'factory-swa-poc-insights')
-    ]
+    notScopes: dashboardTelemetry
+      ? [resourceId('Microsoft.Insights/components', '${namePrefix}-dashboard-insights')]
+      : []
   }
 ]
 
@@ -219,7 +219,8 @@ module dashboard 'dashboard.bicep' = {
     location: location
     namePrefix: namePrefix
     workspaceName: telemetry.outputs.workspaceName
-    signInClientId: dashboardClientId
+    githubSubject: githubSubject
+    telemetry: dashboardTelemetry
   }
 }
 
@@ -232,6 +233,8 @@ output deployerCanUseModels bool = deployerIsPerson
 output workspaceName string = telemetry.outputs.workspaceName
 output runsIngestionEndpoint string = telemetry.outputs.ingestionEndpoint
 output runsRuleId string = telemetry.outputs.ruleImmutableId
-output dashboardName string = dashboard.outputs.name
+output dashboardName string = dashboard.outputs.siteName
 output dashboardUrl string = dashboard.outputs.url
+output dashboardDeployerName string = dashboard.outputs.deployerName
 output dashboardSignInReady bool = dashboard.outputs.signInReady
+output runsApiUrl string = dashboard.outputs.runsApiUrl

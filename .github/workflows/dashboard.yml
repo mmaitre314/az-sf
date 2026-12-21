@@ -1,18 +1,19 @@
-# Deploys the Static Web Apps proof of concept (poc/swa) to factory-swa-mi without a deployment token, which is a key.
-# An experiment, started by hand: see docs/06-static-web-apps-poc.md.
+# Deploys the dashboard's page and its function (dashboard/site and dashboard/api) to Azure Static Web Apps, without a
+# deployment token, which is a key. Start it by hand. See dashboard/README.md.
 #
-# The site's deployment authorization policy is AzureAccessToken (infra/swa-poc.bicep): it takes a Microsoft Entra
-# token from an identity that may publish to the site. The job signs in as the deployer identity with the job's
-# OpenID Connect token, which the identity's federated credential trusts on this repository's main branch only, so
-# no secret is involved. The repository's secrets SWA_POC_CLIENT_ID and AZURE_TENANT_ID hold the identity's client
-# ID and the tenant ID, so that this public log masks them.
+# The job runs in the dashboard environment, which factory/setup-github.sh creates: only main can use it, and each run
+# waits for the repository owner's approval. The site takes its files from one Microsoft Entra identity, the deployer in
+# infra/dashboard.bicep. The job signs in as it with its OpenID Connect token, which the identity's federated credential
+# trusts for that environment's jobs only, so no secret is involved, and nothing deploys without the approval. The
+# environment's secrets AZURE_CLIENT_ID and AZURE_TENANT_ID hold the identity's client ID and the tenant ID, so that
+# this public log masks them.
 #
 # Microsoft's deployment client still won't start without a deployment token. It reads only the content server's
 # slice from it, so the job gives it a stand-in with the token's shape and no secret. The server finds the site by
 # the first label of its address, which the job reads from Azure Resource Graph: other forms of the address get
 # misleading errors. The job masks the label, and runs the client with docker rather than through its action, so
-# that the site's address stays out of this public log.
-name: swa poc
+# that the site's address stays out of this public log. docs/06-static-web-apps-poc.md says how this was found.
+name: dashboard
 
 on:
   workflow_dispatch:
@@ -20,11 +21,13 @@ on:
 permissions: {}
 
 concurrency:
-  group: swa-poc
+  group: dashboard
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    environment: dashboard
+    timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
@@ -39,17 +42,17 @@ jobs:
       - name: Sign in as the deployer identity, and find the site
         id: site
         env:
-          AZURE_CLIENT_ID: ${{ secrets.SWA_POC_CLIENT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
         run: |
           token=$(factory/bin/github-token https://management.core.windows.net/)
           echo "::add-mask::$token"
-          query="resources | where type =~ 'microsoft.web/staticsites' and name =~ 'factory-swa-mi'
+          query="resources | where type =~ 'microsoft.web/staticsites' and name =~ 'factory-dashboard'
             | project hostname = tostring(properties.defaultHostname), content = tostring(properties.contentDistributionEndpoint)"
           found=$(jq -n --arg query "$query" '{$query}' |
             curl -sS --fail-with-body -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d @- \
               'https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01')
-          hostname=$(jq -er 'if .count == 1 then .data[0].hostname else error("no single site named factory-swa-mi") end' <<<"$found")
+          hostname=$(jq -er 'if .count == 1 then .data[0].hostname else error("no single site named factory-dashboard") end' <<<"$found")
           label=${hostname%%.*}
           echo "::add-mask::$label"
           slice=$(sed -nE 's/^[^.]+\.([0-9]+)\.azurestaticapps\.net$/\1/p' <<<"$hostname")
@@ -81,7 +84,7 @@ jobs:
           export AZURE_ACCESS_TOKEN
           docker run --rm --entrypoint /bin/staticsites/StaticSitesClient -v "$GITHUB_WORKSPACE:/src" \
             -e DEPLOYMENT_ACTION=upload -e DEPLOYMENT_PROVIDER=SwaCli -e VERBOSE=true -e REPOSITORY_BASE=/src \
-            -e APP_LOCATION=poc/swa/site -e API_LOCATION=poc/swa/api -e OUTPUT_LOCATION= \
+            -e APP_LOCATION=dashboard/site -e API_LOCATION=dashboard/api -e OUTPUT_LOCATION= \
             -e SKIP_APP_BUILD=true -e SKIP_API_BUILD=true \
             -e AZURE_ACCESS_TOKEN -e DEFAULT_HOSTNAME -e DEPLOYMENT_TOKEN -e PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT \
             "$CLIENT_IMAGE@$CLIENT_DIGEST" 2>&1 |

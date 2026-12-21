@@ -1,0 +1,119 @@
+# The factory's dashboard
+
+A page for your phone that shows what the factory's runs did and what they cost. It's a static web app, and a Logic App serves its data.
+
+## How it works
+
+1. **The page** ([site/](site/)) is static files on Azure Static Web Apps, on the Free plan. It signs you in with Microsoft Entra through MSAL, in the browser, and without asking whenever it can.
+2. **Its one function** ([api/config/](api/config/index.js)) tells the page which tenant and app to sign in with, which scope to ask for, and where the runs API is. None of that is in the repo: [infra/dashboard.bicep](../infra/dashboard.bicep) keeps it in the site's settings.
+3. **The runs API** is a Logic App. It takes a call only with your token, from this page. It then runs two fixed queries on Log Analytics as its own managed identity, and returns the rows.
+4. **The page shows the rows as text.** It also keeps them in the browser for a day, so that the next load has something to show while it waits for new ones: the runs API takes a few seconds.
+
+The site holds no identity and no secret. [docs/07](../docs/07-static-web-apps-threat-model.md) is the threat model. [docs/06](../docs/06-static-web-apps-poc.md) says how the sign-in, the runs API and a deploy without a key were worked out, and what else was tried.
+
+| Path | What it is |
+|---|---|
+| [site/app.js](site/app.js), [index.html](site/index.html), [style.css](site/style.css) | The page. No build step, and no packages but MSAL, which is copied into [site/vendor/](site/vendor/) |
+| [site/redirect.html](site/redirect.html), [redirect.js](site/redirect.js) | Where Entra sends each sign-in back to |
+| [site/telemetry.js](site/telemetry.js) | Reports to Application Insights, which is [off](#telemetry-which-is-off) |
+| [site/staticwebapp.config.json](site/staticwebapp.config.json) | The headers, the Content Security Policy above all, and the block on Static Web Apps' own sign-in |
+| [test/dashboard.test.js](test/dashboard.test.js) | The browser test: the real page and the real MSAL, against the stand-ins in [test/fakes.js](test/fakes.js) for Entra, the runs API and Application Insights |
+| [sample.json](sample.json) | Made-up runs for the test, in the shape of the runs API's rows |
+| [infra/dashboard.bicep](../infra/dashboard.bicep) | The site, the runs API, the identity that deploys the page, and their settings and roles. A module of [main.bicep](../infra/main.bicep) |
+| [infra/dashboard-signin.bicep](../infra/dashboard-signin.bicep) | The two app registrations in Entra. Only you can deploy it |
+| [.github/workflows/dashboard.yml](../.github/workflows/dashboard.yml) | The deploy, which you start by hand and approve |
+
+## Change it
+
+The test needs Node and Playwright with Chromium, and no Azure:
+
+```bash
+node --test dashboard/test/dashboard.test.js
+```
+
+To see the page as a phone shows it, with the sample's runs:
+
+```bash
+node dashboard/test/preview.js dashboard.png dark
+```
+
+- **Show what issues wrote as text only.** Anyone can open an issue, and its title becomes a run's. `el()` in app.js turns strings into text, and `safeUrl()` keeps links on GitHub.
+- **Keep scripts and styles in files.** The Content Security Policy refuses inline ones, and calls to any host that it doesn't name.
+- **To show more of a run,** add the column to the query in infra/dashboard.bicep and to sample.json.
+- **To deploy,** push to main, start the workflow, and approve it: see step 4 below. A change to infra/dashboard.bicep takes a deployment of main.bicep instead.
+
+## Set it up
+
+For the repository's owner, once. Claude can do step 3, and start the workflow in step 4.
+
+1. **Create the sign-in apps.** In [Azure Cloud Shell](https://shell.azure.com), get the repository:
+
+   ```bash
+   git clone https://github.com/mmaitre314/az-sf.git && cd az-sf
+   ```
+
+   Sign in. Cloud Shell's own sign-in isn't enough: it goes through an app that may not create app registrations, and the deployment would fail with `Authorization_RequestDenied`.
+
+   ```bash
+   az login --use-device-code --tenant "$(az account show --query tenantId --output tsv)"
+   ```
+
+   Then create the apps:
+
+   ```bash
+   az deployment group create --resource-group <resource-group> --template-file infra/dashboard-signin.bicep
+   ```
+
+2. **Set up GitHub.** Still in Cloud Shell, sign in to GitHub's CLI, then run the script. It creates the `dashboard` environment, whose jobs wait for your approval, and its secrets. It does the same for the worker's `factory` environment, and creates the worker's labels.
+
+   ```bash
+   gh auth login
+   ```
+
+   ```bash
+   AZURE_RESOURCE_GROUP=<resource-group> factory/setup-github.sh
+   ```
+
+   Cloud Shell keeps GitHub's token in a file, and that token can do a lot in your account, so sign out when you're done:
+
+   ```bash
+   gh auth logout
+   ```
+
+   Or do it by hand, for the dashboard alone. In the repository's settings, under Environments, create `dashboard`:
+   - make yourself a required reviewer;
+   - leave "Prevent self-review" off. GitHub counts the runs that Claude starts as yours, so with it on, nobody could approve them;
+   - don't allow administrators to bypass the protection rules;
+   - under deployment branches, allow `main` only;
+   - add two secrets to the environment: `AZURE_TENANT_ID`, and `AZURE_CLIENT_ID` with the client ID of the identity `factory-dashboard-deployer`.
+3. **Turn the sign-in on.** Deploy [infra/main.bicep](../infra/main.bicep) again ([AGENTS.md](../AGENTS.md#bicep-deployments) says how). It finds the apps' IDs in the resource group's tags, and gives them to the site and to the runs API.
+4. **Deploy the page.** Under the repository's Actions, start the `dashboard` workflow on main, then approve the run.
+5. **Open it on your phone.** Its address is an output of main.bicep's deployment:
+
+   ```bash
+   az deployment group show --resource-group <resource-group> --name main --query properties.outputs.dashboardUrl.value --output tsv
+   ```
+
+   The first time you sign in, Entra asks you to consent. Tick "Consent on behalf of your organization": the apps require assignment, and Entra won't let anyone consent to such an app for just themselves. The apps still let in only you.
+
+If a consent screen from this app comes up later, don't accept it: the page asks for nothing new unless the sign-in template changed.
+
+## Telemetry, which is off
+
+The page can report what happens to Application Insights, sign-in above all, so that a problem on your phone can be looked into. When sign-in fails, the page has no token, so it would send the resource's instrumentation key instead, which is a key that every visitor can read. [AGENTS.md](../AGENTS.md#no-api-keys) rules out keys, so it takes the owner's yes.
+
+After that yes, turning it on takes three changes, in this order:
+
+1. In AGENTS.md, name the resource, `factory-dashboard-insights`, as the exception.
+2. Set `dashboardTelemetry` to `true` in infra/main.bicep, and deploy it. That creates the resource, on a workspace of its own with a small daily cap, and excepts it from the policy that denies keys. The policy can take a few minutes to follow, so if Azure refuses the resource, deploy again.
+3. Add the host that the resource takes telemetry at to `connect-src` in the page's Content Security Policy, and deploy the page.
+
+[docs/06](../docs/06-static-web-apps-poc.md#the-pages-telemetry) says what the page sends, what it never sends, what bounds the key and how to read what arrives.
+
+## Test the runs API from Azure
+
+The runs API takes nobody's token but yours, so testing it takes a caller for the test:
+
+1. Deploy infra/dashboard.bicep on its own, with `testCallerObjectId` set to the object ID of a managed identity, such as the agents'.
+2. Call it from a container that runs as that identity ([infra/agent-run.bicep](../infra/agent-run.bicep)), with the identity's token for `https://api.loganalytics.io`. It should answer 200 with the runs. Without a token, it should answer 401, and with a token for another audience, 403.
+3. Deploy main.bicep again, which takes the test's caller out.

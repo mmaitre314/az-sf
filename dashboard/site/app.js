@@ -1,16 +1,19 @@
-// The factory's dashboard as a static page. It signs you in with Microsoft Entra through MSAL, then gets the runs from
+// The factory's dashboard, a static page. It signs you in with Microsoft Entra through MSAL, then gets the runs from
 // the runs API, a Logic App that reads Log Analytics as its own identity. Your token is for the factory's API, whose
 // Logic Apps take it, and nothing else, and nothing on the site holds an identity or a secret. /api/config says which
 // Entra app and tenant to sign in with, which scope to ask for (the API's .default), and where the runs API is;
-// infra/swa-poc.bicep sets them.
+// infra/dashboard.bicep sets them.
 //
-// What happens goes to Application Insights through telemetry.js, sign-in above all: each fact under "How you were
-// signed in" but your name, MSAL's warnings, the calls the page makes, its errors, and how each load ended.
+// The runs API takes a few seconds, so the page keeps the runs it read last in the browser, and shows them meanwhile.
+//
+// What happens goes to telemetry.js, sign-in above all: each fact under "How you were signed in" but your name, MSAL's
+// warnings, the calls the page makes, its errors, and how each load ended. It sends them to Application Insights if
+// /api/config names a resource.
 "use strict";
 
-// What a refusal from the runs API means. Its queries are in infra/swa-poc.bicep.
+// What a refusal from the runs API means. Its queries are in infra/dashboard.bicep.
 const RUNS_API_REFUSALS = {
-  403: "It takes only tokens of the account that deployed infra/swa-poc-signin.bicep.",
+  403: "It takes only tokens of the account that deployed infra/dashboard-signin.bicep.",
   502: "It couldn't read Log Analytics.",
 };
 // How each outcome shows: a status color, an icon and words, so that color never carries the meaning alone.
@@ -84,11 +87,11 @@ async function timedFetch(name, url, options) {
 }
 
 async function loadConfig() {
-  const response = await timedFetch("GET /api/config", "/api/config", { cache: "no-store" });
+  const response = await timedFetch("GET /api/config", "/api/config");
   if (response.status === 503) {
     report.configure((await response.json().catch(() => ({}))).insightsConnectionString);
     say("Sign-in isn't set up yet",
-      "Deploy infra/swa-poc-signin.bicep to register this page with Microsoft Entra, then infra/swa-poc.bicep again.");
+      "Deploy infra/dashboard-signin.bicep to register this page with Microsoft Entra, then infra/main.bicep again.");
     return null;
   }
   if (!response.ok) throw new Error(`/api/config answered ${response.status}`);
@@ -140,7 +143,7 @@ async function readRuns(url, token) {
     throw new Error(`The runs API answered ${response.status}. ${RUNS_API_REFUSALS[response.status] || ""}`.trim());
   }
   const answer = await response.json();
-  return [rows(answer.totals), rows(answer.runs)];
+  return { totals: rows(answer.totals), runs: rows(answer.runs) };
 }
 
 // A count for a tile: 1,284, 12.9K, 558K, 4.2M.
@@ -202,10 +205,15 @@ function runItem(run, now) {
     el("div", { class: "checks" }, `${run.Source ?? ""}${DOT}${run.Checks ?? ""}`));
 }
 
-async function showRuns(url, token) {
-  const started = performance.now();
-  const [totals, runs] = await readRuns(url, token);
-  note("Runs read in", `${Math.round(performance.now() - started)} ms`);
+// When the runs shown were read, such as "2:41 PM", or "Sun 2:41 PM" on another day, and what's up with newer ones.
+function showAge(time, newer = "") {
+  const at = new Date(time);
+  const today = at.toDateString() === new Date().toDateString();
+  $("age").textContent = "As of " + at.toLocaleString(undefined, { ...(!today && { weekday: "short" }), hour: "numeric",
+    minute: "2-digit" }) + (newer && DOT + newer);
+}
+
+function showRuns({ time, totals, runs }, newer) {
   const t = totals[0] || {};
   $("runs24h").textContent = compact(t.Runs24h);
   $("passed24h").textContent = `${compact(t.Passed24h)} passed`;
@@ -215,8 +223,46 @@ async function showRuns(url, token) {
   const now = new Date();
   $("runs").replaceChildren(...(runs.length ? runs.map((run) => runItem(run, now))
     : [el("li", { class: "label" }, "No runs in the last 30 days.")]));
+  showAge(time, newer);
   $("message").hidden = true;
   $("dashboard").hidden = false;
+}
+
+// The runs read last, in localStorage: { account, time, totals, runs }. The page shows them only to the account that
+// read them, once it's signed in. They go after a day, when that account has to sign in again, and with its tokens.
+const LAST_RUNS = "factory.dashboard.runs";
+const LAST_RUNS_MAX_AGE = 24 * 3600e3;
+
+function keepRuns(read) {
+  try {
+    localStorage.setItem(LAST_RUNS, JSON.stringify(read));
+  } catch {
+    // Storage is full or blocked: the next load has nothing to show until the runs API answers.
+  }
+}
+
+function forgetRuns() {
+  try {
+    localStorage.removeItem(LAST_RUNS);
+  } catch {
+    // Blocked, so nothing was kept.
+  }
+}
+
+// Shows the runs that `account` read last, if they're recent enough. Returns when that was, or null.
+function showLastRuns(account) {
+  try {
+    const last = JSON.parse(localStorage.getItem(LAST_RUNS));
+    const age = Date.now() - last.time;
+    if (last.account === account && age >= 0 && age < LAST_RUNS_MAX_AGE) {
+      showRuns(last, "updating…");
+      return last.time;
+    }
+  } catch {
+    // Nothing kept, or not in the shape that this version of the page keeps.
+  }
+  forgetRuns();
+  return null;
 }
 
 // Signs you in and shows the runs. Resolves to how the load ended, for Application Insights.
@@ -251,6 +297,7 @@ async function main() {
   const forget = $("forget");
   forget.hidden = false;
   forget.addEventListener("click", async () => {
+    forgetRuns();
     await pca.clearCache();
     location.reload();
   });
@@ -260,6 +307,7 @@ async function main() {
   let how = "sign-in page (redirect)";
   if (!result) [result, how] = await silentToken(pca, scopes);
   if (!result) {
+    forgetRuns();
     const account = pca.getActiveAccount() || pca.getAllAccounts()[0];
     const button = el("button", { type: "button" }, "Sign in with Microsoft");
     button.addEventListener("click", () => {
@@ -278,10 +326,17 @@ async function main() {
   note("Token from", how);
   note("Token expires", result.expiresOn ? result.expiresOn.toLocaleTimeString() : "unknown");
   note("Sign-in took", `${Math.round(performance.now() - started)} ms`);
+  const account = result.account.homeAccountId;
+  const last = showLastRuns(account);
+  const asked = performance.now();
   try {
-    await showRuns(config.runsUrl, result.accessToken);
+    const read = { ...await readRuns(config.runsUrl, result.accessToken), account, time: Date.now() };
+    note("Runs read in", `${Math.round(performance.now() - asked)} ms`);
+    showRuns(read);
+    keepRuns(read);
     return "dashboard";
   } catch (e) {
+    if (last) showAge(last, "couldn't update");
     say("Couldn't read the runs", failure(e));
     report.exception(e, { step: "runs" });
     return "runs failed";
