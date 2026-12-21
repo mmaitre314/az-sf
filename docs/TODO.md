@@ -27,8 +27,8 @@ The first item is the one to do next. Now that you sign in to the page, whoever 
 
   If something fails, tell Claude when.
 - [x] **Decide whether the proof of concept stays.** You did, on 2026-12-21: a static web app and a Logic App will replace the dashboard on Container Apps.
-- [x] **Keep a snapshot of it.** Claude did, on 2026-12-21: the tag and GitHub release [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21). [docs/06](06-static-web-apps-poc.md#bring-it-back) says how to bring it back.
-- [ ] **Clean up the proof of concept's code and Azure resources.** Claude, when you say so, then you. The end of [docs/06's steps for the owner](06-static-web-apps-poc.md#steps-for-the-owner) lists what to delete.
+- [ ] **Publish the snapshot of it.** You: publish the tag and GitHub release [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21), from main. Claude prepared it, but its GitHub access in the cloud can't create tags or releases. [docs/06](06-static-web-apps-poc.md#bring-it-back) says how to bring the proof of concept back.
+- [ ] **Clean up the proof of concept's code and Azure resources,** once the snapshot is published. Claude, when you say so, then you. The end of [docs/06's steps for the owner](06-static-web-apps-poc.md#steps-for-the-owner) lists what to delete.
   - Claude can delete the two sites, the runs API and its role assignment, the page's Application Insights and its workspace, the deployer identity, the custom role and the resource group's tags. It then takes the Application Insights resource out of main.bicep's policy exception.
   - You delete the two app registrations and the two repository secrets.
 - [ ] **Build the dashboard that replaces the one on Container Apps.** Claude, when you say so.
