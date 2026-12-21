@@ -24,7 +24,7 @@ Researched with Claude on 2026-12-21, from the repository and from Azure as they
   4. Delete what the proof of concept no longer needs.
 
   See [Recommendations](#recommendations).
-- **Status:** the sign-in app isn't deployed yet: the resource group has none of its tags. Until it is, nobody can sign in through the page, `/api/config` answers 503, and the runs API's policy matches no token.
+- **Status:** sign-in is on since 2026-12-21, when you deployed the sign-in app. Nobody has signed in yet, so the site holds no token of yours to take. Recommendations 1 and 3 are best done first.
 
 ## What's worth protecting
 
@@ -44,7 +44,7 @@ Researched with Claude on 2026-12-21, from the repository and from Azure as they
 |---|---|---|---|---|
 | You | Entra user | Your Entra sign-in | Manage everything in the subscription, as Owner. Sign in to the page and call the runs API: you're the only user the apps let in, Global Administrators aside, and the one the runs API names. Administer the repository | |
 | The page, in your browser | MSAL, as a public client | An authorization code with PKCE, as you | Call the factory API's Logic Apps as you, the runs API among them | Get a token for another API, or another permission, without a new consent screen: it asks only for the factory API's `.default`, which gets what you granted, and sign-in |
-| The page's app registration | Entra app registration, for a single-page app | Nothing: a public client has no secret | Let Entra issue the page tokens, for you, within what you've consented to. It declares what the page asks for, but that list doesn't stop a page from asking for more | Let anyone else in: it requires assignment, and only you are assigned. Global Administrators skip that check |
+| The page's app registration | Entra app registration, for a single-page app | Nothing: a public client has no secret | Let Entra issue the page tokens, for you, within what you've consented to. It declares what the page asks for, but that list doesn't stop a page from asking for more | Let anyone else in: it requires assignment, and only you are assigned. Global Administrators skip that check. Whoever owns this app or the API's, or administers the tenant's apps, can change that. The template makes you the owner of both |
 | The factory API's app registration | Entra app registration, with one permission, `access_as_user` | Nothing: it only names the API | Be the audience of the page's tokens, for every Logic App that serves the page | Have tokens issued for anyone but you and Global Administrators: it requires assignment too |
 | The runs API (factory-swa-poc-api) | Logic App on the Consumption plan, with a system-assigned managed identity | Its managed identity's token, to Log Analytics. Callers prove themselves to it with an Entra token | Read factory-logs, as Log Analytics Reader, and run the dashboard's two queries for a caller whose token matches its policy: your tenant, its audience, the page as the client, and your object ID | Take a call with a signed URL, which is off, or without a matching token. Read other workspaces |
 | factory-swa-poc-deployer | User-assigned managed identity | GitHub's ID token, through a federated credential | Upload to factory-swa-mi and read it, through a custom role on that site only | Read the deployment token, change the site's settings, or touch anything else |
@@ -277,10 +277,9 @@ You could also require pull requests on main with a ruleset, but Claude Code com
 
 ## What isn't covered or verified
 
-- **The sign-in app isn't deployed yet.** Its behavior here comes from [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) and Microsoft's documentation: the assignment check, the consent prompt, the lifetimes and the claims of your token for the factory's API weren't observed, nor whether Entra's answers list `.default`, which decides whether MSAL finds the cached token on a reload. The runs API's policy was tested with a managed identity's token only.
+- **Nobody has signed in yet.** The page was taken as far as Entra's sign-in page. The rest comes from [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) and Microsoft's documentation: the assignment check, the consent prompt, the lifetimes and the claims of your token for the factory's API weren't observed, nor whether Entra's answers list `.default`, which decides whether MSAL finds the cached token on a reload. The runs API's policy was tested with a managed identity's token only.
 - **Whether Logic Apps bills refused calls** to the runs API.
 - **How far past its cap a flood of telemetry gets.** The cap was never reached.
-- **Whose account holds Owner.** One user account holds Owner of the subscription, which is presumably yours. Its ID wasn't compared with your sign-in.
 - **GitHub's settings.** Claude Code can't read main's branch protection or the repository's Actions settings. The repository has no rulesets.
 - **Approvals.** Whether Claude Code's GitHub access can approve a run that waits for an environment's reviewer is untested.
 - **The deployment token.** Whether factory-swa-mi still takes it under the AzureAccessToken policy is untested.

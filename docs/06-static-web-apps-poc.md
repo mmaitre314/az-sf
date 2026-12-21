@@ -2,7 +2,7 @@
 
 **Question:** What can Azure Static Web Apps do, and what can't it? Could it host the factory's phone dashboard on the Free plan, signed in with Microsoft Entra, with no keys anywhere? And can GitHub deploy to it with a federated identity rather than a secret?
 
-Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API and the page's telemetry on 2026-12-21. Prices, limits and product features change, so check them before relying on them.
+Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API, the page's telemetry and its sign-in app on 2026-12-21. Prices, limits and product features change, so check them before relying on them.
 
 ## Short answer
 
@@ -27,10 +27,10 @@ Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API and the pa
 - **Keep the dashboard on Container Apps.** It deploys through ARM with Entra, which is documented, and it locks out everyone but you. What's worth keeping from this proof of concept is the runs API: fixed queries behind a token that's good for the factory's APIs and nothing else. It doesn't need Static Web Apps.
 - **Status:**
   - Two sites exist on the Free plan: factory-swa-poc, under the GitHub policy, with no files, and factory-swa-mi, under the AzureAccessToken policy, which serves the page and its three functions.
-  - The page passed its checks in a local browser, with Azure mocked. On factory-swa-mi, it says that sign-in isn't set up until you deploy its sign-in app and swa-poc.bicep runs again: see [On the site](#on-the-site).
+  - The page passed its checks in a local browser, with Azure mocked. On factory-swa-mi, sign-in is on since 2026-12-21, and works as far as Microsoft's sign-in page. Nobody has signed in yet: see [On the site](#on-the-site).
   - It was deployed as the deployer identity, first from a container in Azure, then from GitHub by the workflow, which signs in as the identity with the job's OpenID Connect token: see [The AzureAccessToken policy](#the-azureaccesstoken-policy).
   - The deployer identity has one role, from the template: a custom role on factory-swa-mi that can only upload to the site and read it. A deploy with it works. See [Deploying without a key](#deploying-without-a-key).
-  - The runs API, factory-swa-poc-api, is deployed. Its policy checks IDs that the sign-in app records, so until you deploy that, it takes no token.
+  - The runs API, factory-swa-poc-api, is deployed, and its policy takes only your tokens, from the page.
   - The page's Application Insights, factory-swa-poc-insights, and its workspace, factory-swa-poc-logs, are deployed, and the page sends them its telemetry.
 
 ## What was built
@@ -38,7 +38,7 @@ Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API and the pa
 | File | What it is |
 |---|---|
 | [infra/swa-poc.bicep](../infra/swa-poc.bicep) | Two Free sites in westus2: factory-swa-poc, linked to this repository, and factory-swa-mi, for the AzureAccessToken policy. Also the managed identity that factory-swa-mi trusts, which trusts this repository's runs on main in turn, and its one role: a custom role, on factory-swa-mi, that can only upload to the site and read it. The runs API, a Logic App in the resource group's region, whose managed identity reads factory-logs. The page's Application Insights, which takes its instrumentation key, on a workspace of its own with a daily cap. And factory-swa-mi's settings, which tell the page which tenant, app and scope to use, where the runs API is and where to send telemetry, with the IDs from the sign-in app. Claude deploys it, as often as needed |
-| [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | Two app registrations that only you may use: the page's, and the factory API's, whose tokens every Logic App that serves the page takes, with one permission, `access_as_user`. The page declares the permissions it asks for, that one and sign-in on Microsoft Graph, and the template grants none of them: you consent when you first sign in. The page asks for the API's `.default` scope, which gets what you granted. It records the apps' IDs and your object ID in tags on the resource group, where swa-poc.bicep finds them, and changes nothing on the site. You deploy it, once, because creating an app registration takes Microsoft Graph permissions |
+| [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | Two app registrations that you own and that only you may use: the page's, and the factory API's, whose tokens every Logic App that serves the page takes, with one permission, `access_as_user`. The page declares the permissions it asks for, that one and sign-in on Microsoft Graph, and the template grants none of them: you consent when you first sign in. The page asks for the API's `.default` scope, which gets what you granted. It records the apps' IDs and your object ID in tags on the resource group, where swa-poc.bicep finds them, and changes nothing on the site. You deploy it, once, because creating an app registration takes Microsoft Graph permissions |
 | [poc/swa/site/](../poc/swa/site/) | The dashboard as a static page ([app.js](../poc/swa/site/app.js)), its telemetry ([telemetry.js](../poc/swa/site/telemetry.js)), two pages that show the site's own sign-in and roles, and [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json): routes, roles, Microsoft's documented block on GitHub's built-in sign-in, and a strict Content Security Policy |
 | [poc/swa/test/](../poc/swa/test/) | A browser test of the page's sign-in, its call to the runs API and its telemetry, with the real MSAL against fakes of Entra, the runs API and Application Insights. [factory/checks.sh](../factory/checks.sh) runs it where Node and Playwright are installed |
 | [poc/swa/api/](../poc/swa/api/) | Three managed functions: the page's settings, who the site says you are, and what the functions run on |
@@ -120,14 +120,14 @@ The test fails if the page asks for any scope besides the factory API's `.defaul
 node --test poc/swa/test/msal-runs-api.test.js
 ```
 
-The fakes can't show that the real Entra, runs API and Application Insights take the same requests. The runs API's side was checked from Azure, with a managed identity's token rather than yours: see [The runs API](#the-runs-api). So was Application Insights', with the deployed page: see [The page's telemetry](#the-pages-telemetry). Only signing in on the site can check the rest, once the sign-in app is deployed.
+The fakes can't show that the real Entra, runs API and Application Insights take the same requests. The runs API's side was checked from Azure, with a managed identity's token rather than yours: see [The runs API](#the-runs-api). So was Application Insights', with the deployed page: see [The page's telemetry](#the-pages-telemetry). Entra's side was checked on the site, up to its sign-in page: see [On the site](#on-the-site). Only signing in can check the rest.
 
 ### On the site
 
 Deployed to factory-swa-mi on 2026-12-13, then fetched from a container in Azure, signed out:
 
 - **Files and headers:** the page and MSAL's script come back with 200, with the Content Security Policy from [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json).
-- **Functions:** all three answer, on Node 22.24 in westus2. `/api/config` answers 503 with "Sign-in isn't set up yet" until the site's settings have the sign-in app's client ID, which swa-poc.bicep adds once the app exists, so that's what the page shows. `/api/me` shows no one signed in.
+- **Functions:** all three answer, on Node 22.24 in westus2. `/api/config` answered 503 with "Sign-in isn't set up yet", as it does until swa-poc.bicep finds the sign-in app, so that's what the page showed. `/api/me` shows no one signed in.
 - **Routes:** `/me.html` and `/owner.html` send a signed-out visitor to the built-in sign-in, `/.auth/login/aad`, through the config's 401 override.
 - **GitHub's built-in sign-in is blocked in lower case only.** With the route that Microsoft documents, `{"route": "/.auth/login/github", "statusCode": 404}`:
   - `/.auth/login/github` answers 404, with or without a query string or a trailing slash, with doubled slashes, and with letters percent-encoded. Right after the deploy, one of these still went to GitHub; a minute later, none did.
@@ -143,6 +143,14 @@ Deployed to factory-swa-mi on 2026-12-13, then fetched from a container in Azure
 
 - **An identity endpoint in the functions:** `/api/platform` found `IDENTITY_ENDPOINT` or `MSI_ENDPOINT` set, although Microsoft's docs say that managed functions can't use a managed identity. Whether it gives tokens, and as whom, wasn't tried.
 
+On 2026-12-21, you deployed the sign-in app, and swa-poc.bicep was deployed again. Then the page was loaded from a container in Azure, signed out, in Chromium as a Pixel 7 and in WebKit as an iPhone 15:
+
+- **Settings:** `/api/config` answers 200, with the tenant, client ID, scope and address that the templates recorded.
+- **The silent try reaches Entra and comes back.** The hidden iframe asks for the API's `.default`, `openid`, `profile` and `offline_access`, with PKCE. Entra answers `login_required` (AADSTS50058) at `/redirect.html`, so it knows the page's app and that address.
+- **"Sign in with Microsoft" leads to Entra's sign-in page,** which asks for an account and shows no error. That's as far as the check went: nothing was typed in.
+- **The telemetry explains a failed sign-in.** Entra's error reached factory-swa-poc-logs with its message, its AADSTS number, and the trace and correlation IDs that Entra's sign-in logs know it by.
+- **Calls without your token are refused.** The runs API answered 401 without a token, and 403 with the agents' identity's token for Azure Resource Manager. That identity got no token for the factory's API either. But the container's identity endpoint gives the same vague error, "Received invalid token", for an API that doesn't exist, so this doesn't show that it was the assignment check that refused.
+
 ## The runs API
 
 [infra/swa-poc.bicep](../infra/swa-poc.bicep) deploys factory-swa-poc-api, a Logic App on the Consumption plan, in the resource group's region, eastus. Its workflow:
@@ -154,7 +162,7 @@ Deployed to factory-swa-mi on 2026-12-13, then fetched from a container in Azure
 Who may call it:
 
 - **No signed URL.** A Request trigger's URL carries a shared access signature by default: a key that lets anyone who has the URL call the workflow. The template turns signatures off with `accessControl.triggers.sasAuthenticationPolicy`, which Microsoft documents for Consumption workflows. The published resource type doesn't have the property yet, so Bicep warns about it, and the template silences that one warning. Azure kept the setting. The page calls the workflow's `accessEndpoint` plus `/triggers/manual/paths/invoke?api-version=2016-10-01`, so nothing calls `listCallbackUrl`, which returns a signed URL.
-- **An Entra policy.** Logic Apps checks the token's signature, and compares each claim in the policy as a whole string. A call runs only if all of them match: `iss` is your tenant's v2.0 issuer, `aud` is the factory API's client ID, `azp` the page's, and `oid` is your object ID. Until you deploy the sign-in app, the IDs are placeholders that no token matches.
+- **An Entra policy.** Logic Apps checks the token's signature, and compares each claim in the policy as a whole string. A call runs only if all of them match: `iss` is your tenant's v2.0 issuer, `aud` is the factory API's client ID, `azp` the page's, and `oid` is your object ID. Without the sign-in app, the IDs are placeholders that no token matches.
 - **Not the permissions.** The policy doesn't compare `scp`. The page asks for `.default`, so `scp` lists every permission granted on the API, and a whole-string match would fail once there are two. `azp` covers it: the page's app registration has no secret, so all of its tokens are a signed-in person's, and none is the app's own.
 - **Your object ID closes a gap.** Both app registrations require assignment, and only you are assigned, but Global Administrators skip that check. The `oid` claim keeps them out of the runs API all the same.
 - **The run history keeps no token.** Logic Apps leaves the `Authorization` header out of the trigger's outputs unless a workflow asks for it. The history does keep each answer, the runs and their costs, for 90 days by default, for anyone who can read the Logic App's runs.
@@ -397,13 +405,15 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 
 ## Steps for the owner
 
-The page and its functions are on factory-swa-mi, and the workflow deploys them from GitHub. To sign in to the page:
+The page and its functions are on factory-swa-mi, and the workflow deploys them from GitHub. Steps 1 and 2 were done on 2026-12-21, and step 1 is worth running once more, to become the apps' owner ([TODO.md](TODO.md)). To sign in to the page:
 
-1. **Deploy the sign-in app,** which registers the page and the factory's API with Microsoft Entra, and records their IDs and yours in tags on the resource group:
+1. **Deploy the sign-in app,** which registers the page and the factory's API with Microsoft Entra, with you as their owner, and records their IDs and yours in tags on the resource group:
 
    ```bash
    az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" --template-file infra/swa-poc-signin.bicep
    ```
+
+   In Azure Cloud Shell, run `az login` first. Cloud Shell starts out signed in as you, but through an app of its own. On 2026-12-21, the deployment failed there with `Authorization_RequestDenied`, and the same person's worked after `az login`, which signs in through the Azure CLI's app. A deployment can do only what both you and the app you signed in through may do. Microsoft says that the Azure CLI and Azure PowerShell [have the Microsoft Graph permissions it takes](https://learn.microsoft.com/graph/templates/bicep/concept-permissions-and-privileges#permissions-for-delegated-or-interactive-deployments), and doesn't mention Cloud Shell.
 
 2. **Deploy infra/swa-poc.bicep again, or ask Claude to.** It finds the IDs in the tags, gives factory-swa-mi the page's settings, and gives the runs API its policy.
 3. **Open the site on your phone.** Its address is in factory-swa-mi's overview in the Azure portal. The first time you sign in, Entra asks you to consent to what the page declares: calling the factory's APIs as you, and signing you in. Both apps require assignment, and Entra doesn't let anyone consent for just themselves to such an app, so tick *Consent on behalf of your organization*. The grant covers those permissions only. The apps still let in only you and Global Administrators, whom the runs API refuses.
@@ -431,8 +441,7 @@ To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-
 The page is on factory-swa-mi, but only fetched while signed out, so none of these has been tried for real:
 
 - the built-in sign-in and roles, and whether a GitHub sign-in through a path in another case completes;
-- the round trip to Microsoft Entra, which needs the sign-in app;
-- whether Microsoft Graph takes the factory API's identifier URI, `api://<tenant ID>/<name>`, under your tenant's app management policy;
+- a sign-in, and the consent that comes with the first one. The page was taken only as far as Entra's sign-in page;
 - whether Entra gives the page a token whose claims match the runs API's policy: version 2.0, with `azp` and `oid` as the template expects. The policy was tested with a managed identity's token only;
 - whether Entra's answers list `.default` along with the permission it grants. The fake Entra's do, and only then does MSAL find the cached token on a reload. If Entra's don't, each load gets a new token with the refresh token, which the test shows still works;
 - a real query from a phone;

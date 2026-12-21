@@ -21,23 +21,28 @@ The first two items are best done before you sign in to the page. Until you do, 
 - [ ] **Reset factory-swa-mi's deployment token.** Claude can do it from here, without reading the token, once you say so.
   - Nothing uses the token: the workflow deploys with the deployer's Entra token.
   - A reset makes any copy stop working, which addresses threat 3.
-- [ ] **Deploy the page's sign-in app.** You, once.
-  - It registers two apps in Microsoft Entra, the page's and the factory API's, which takes Microsoft Graph rights that Claude's service principal doesn't have. Only the person who deploys it can sign in, and the runs API takes only their tokens.
-  - Azure Cloud Shell (Bash) is already signed in as you, and needs only this one file:
+- [x] **Deploy the page's sign-in app.** You did, on 2026-12-21. Claude then deployed infra/swa-poc.bicep again, so sign-in is on, and checked the page from Azure as far as Microsoft's sign-in page ([docs/06](06-static-web-apps-poc.md#on-the-site)).
+- [ ] **Make yourself the owner of its two apps.** You, once. Entra doesn't make administrators the owners of the apps they create. The template does it since 2026-12-21, so deploy it again, in Azure Cloud Shell (Bash):
 
-    ```bash
-    curl -fsSLO https://raw.githubusercontent.com/mmaitre314/az-sf/main/infra/swa-poc-signin.bicep
-    ```
+  ```bash
+  az login --use-device-code --tenant "$(az account show --query tenantId --output tsv)"
+  ```
 
-    ```bash
-    az deployment group create --resource-group <resource-group> --template-file swa-poc-signin.bicep
-    ```
+  ```bash
+  curl -fsSLO https://raw.githubusercontent.com/mmaitre314/az-sf/main/infra/swa-poc-signin.bicep
+  ```
 
-  Then:
-  1. Claude deploys infra/swa-poc.bicep again. Its `signInReady` output turns true once it finds the apps' IDs and yours in the resource group's tags.
-  2. You open the site on your phone and sign in. Its address is in factory-swa-mi's overview in the Azure portal. The first time, Entra asks you to consent to what the page declares: calling the factory's APIs as you, and signing you in. Both apps require assignment, and Entra doesn't let anyone consent for just themselves to such an app, so tick *Consent on behalf of your organization*. The grant covers those permissions only.
-  3. Check that the page lists the factory's runs. That's the round trip to Entra and the runs API that the [browser test](../poc/swa/test/msal-runs-api.test.js) only fakes, and the first token of yours that the runs API sees. Then reload: under *How you were signed in*, *Token from* should say *access token cached in this browser*. If it says the refresh token, tell Claude: Entra's answers don't list `.default`, and each load makes one more trip to Entra.
-  4. Claude reads what your sign-in sent to factory-swa-poc-logs. It checks that the steps and any errors arrived, and that nothing that should stay in the page did, such as your name or email address in one of Entra's messages. Only the signed-out page's telemetry has been seen so far.
+  ```bash
+  az deployment group create --resource-group <resource-group> --template-file swa-poc-signin.bicep
+  ```
+
+  - Without `az login`, the deployment fails with `Authorization_RequestDenied`, whatever your role: [docs/06](06-static-web-apps-poc.md#steps-for-the-owner) says why.
+  - Then look at each app's *Owners* page in the Entra portal, under *App registrations* and under *Enterprise applications*. You should be on all four.
+  - If the deployment fails with "Permission being assigned already exists on the object", look there too. It's [a bug in how Microsoft's extension redeploys role assignments](https://github.com/microsoftgraph/msgraph-bicep-types/issues/336), closed as fixed in November 2026. The template's role assignments come after the owners, which should be set all the same.
+- [ ] **Sign in to the page from your phone.** You, then Claude.
+  1. You open the site and sign in. Its address is in factory-swa-mi's overview in the Azure portal. The first time, Entra asks you to consent to what the page declares: calling the factory's APIs as you, and signing you in. Both apps require assignment, and Entra doesn't let anyone consent for just themselves to such an app, so tick *Consent on behalf of your organization*. The grant covers those permissions only.
+  2. You check that the page lists the factory's runs. That's the round trip to Entra and the runs API that the [browser test](../poc/swa/test/msal-runs-api.test.js) only fakes, and the first token of yours that the runs API sees. Then you reload: under *How you were signed in*, *Token from* should say *access token cached in this browser*. If it says the refresh token, tell Claude: Entra's answers don't list `.default`, and each load makes one more trip to Entra.
+  3. Claude reads what your sign-in sent to factory-swa-poc-logs. It checks that the steps and any errors arrived, and that nothing that should stay in the page did, such as your name or email address in one of Entra's messages. Only the signed-out page's telemetry has been seen so far.
 - [ ] **Decide whether the proof of concept stays.** [docs/06](06-static-web-apps-poc.md) recommends keeping the dashboard on Container Apps.
   - **To keep it,** Claude cleans it up, which addresses threats 7, 9, 11 and 12:
     - it deletes factory-swa-poc, the empty site from the GitHub-policy experiment;
@@ -89,7 +94,6 @@ The first two items are best done before you sign in to the page. Until you do, 
     ```
 
 - [ ] **Check what Claude can't see from here.** You:
-  - that the one user account with Owner on the subscription is yours;
   - main's branch protection, and the repository's Actions settings;
   - that the fine-grained GitHub token you made on 2026-12-13, to switch factory-swa-poc's deploy policy, is deleted, unless it has expired.
 
@@ -109,6 +113,7 @@ The first two items are best done before you sign in to the page. Until you do, 
   az deployment group create --resource-group <resource-group> --template-file infra/dashboard-signin.bicep
   ```
 
+  - In Cloud Shell, run `az login` and download the file first, as for the page's apps above.
   - Then main.bicep needs deploying again. Claude checks its what-if first: on 2026-12-14, a dry run showed many differences from what's in Azure, mostly settings Azure fills in that the template doesn't set.
   - If you deploy main.bicep yourself instead, your account also gets the role to call the model. Codex on your own computer needs that ([docs/04](04-codex-on-azure.md)).
   - Global Administrators skip the app's assignment check, so the dashboard would let them in too. The Static Web Apps page's runs API closes that gap by checking your object ID ([docs/06](06-static-web-apps-poc.md#the-runs-api)). Claude can do the same for the dashboard in [infra/dashboard.bicep](../infra/dashboard.bicep), with Easy Auth's `defaultAuthorizationPolicy`.

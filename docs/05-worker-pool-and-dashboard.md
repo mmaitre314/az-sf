@@ -168,6 +168,8 @@ Not yet tested: a live run in GitHub Actions. It needs the one-time setup below.
    az deployment group create --resource-group "<resource-group>" --template-file infra/dashboard-signin.bicep
    ```
 
+   In Azure Cloud Shell, run `az login` first: [docs/06](06-static-web-apps-poc.md#steps-for-the-owner) says why.
+
    Then deploy main.bicep again, or ask Claude to, and open the dashboard's URL (the `dashboardUrl` output) on your phone.
 3. **Label an issue `factory:ready`.** [#2](https://github.com/mmaitre314/az-sf/issues/2) is the smallest, so it suits the first live run.
 
