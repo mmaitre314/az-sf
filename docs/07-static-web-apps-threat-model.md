@@ -277,7 +277,7 @@ You could also require pull requests on main with a ruleset, but Claude Code com
 
 ## What isn't covered or verified
 
-- **Some of the sign-in's limits.** You signed in once, from a computer. The runs API took your token, so its claims match the policy, and a reload reused it. Three things weren't observed, and come from [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) and Microsoft's documentation: the assignment check turning someone away, what the consent screen asked for, and the refresh token's 24-hour limit.
+- **Some of the sign-in's limits.** You signed in twice, from a computer and from a phone. The runs API took your token, so its claims match the policy, and a reload reused it. Three things weren't observed, and come from [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) and Microsoft's documentation: the assignment check turning someone away, what the consent screen asked for, and the refresh token's 24-hour limit.
 - **Whether Logic Apps bills refused calls** to the runs API.
 - **How far past its cap a flood of telemetry gets.** The cap was never reached.
 - **GitHub's settings.** Claude Code can't read main's branch protection or the repository's Actions settings. The repository has no rulesets.

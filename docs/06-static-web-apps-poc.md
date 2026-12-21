@@ -27,7 +27,7 @@ Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API, the page'
 - **Keep the dashboard on Container Apps.** It deploys through ARM with Entra, which is documented, and it locks out everyone but you. What's worth keeping from this proof of concept is the runs API: fixed queries behind a token that's good for the factory's APIs and nothing else. It doesn't need Static Web Apps. That was the recommendation. On 2026-12-21, after trying the page, you decided otherwise: a static web app and a Logic App will replace that dashboard.
 - **Status:**
   - Two sites exist on the Free plan: factory-swa-poc, under the GitHub policy, with no files, and factory-swa-mi, under the AzureAccessToken policy, which serves the page and its three functions.
-  - The page passed its checks in a local browser, with Azure mocked. On factory-swa-mi, sign-in is on since 2026-12-21. You signed in that day, from a computer, and the page showed the runs: see [On the site](#on-the-site).
+  - The page passed its checks in a local browser, with Azure mocked. On factory-swa-mi, sign-in is on since 2026-12-21. You signed in that day, from a computer and then from a phone, and the page showed the runs: see [On the site](#on-the-site).
   - It was deployed as the deployer identity, first from a container in Azure, then from GitHub by the workflow, which signs in as the identity with the job's OpenID Connect token: see [The AzureAccessToken policy](#the-azureaccesstoken-policy).
   - The deployer identity has one role, from the template: a custom role on factory-swa-mi that can only upload to the site and read it. A deploy with it works. See [Deploying without a key](#deploying-without-a-key).
   - The runs API, factory-swa-poc-api, is deployed, and its policy takes only your tokens, from the page.
@@ -159,6 +159,11 @@ Later that day, you signed in, from a desktop browser. The page's telemetry has 
 - **A reload found the access token in the browser,** in 14 ms. So Entra's answers do list `.default`, as the browser test's fakes do.
 - **The token was good for 88 minutes.** Microsoft gives each one [60 to 90 minutes](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-lifetime).
 - **The telemetry identifies you by nothing but a city.** No column has a name, username, email address, object ID, token or code. Application Insights did add the city, which it works out from the IP address.
+
+Half an hour later, you signed in from a phone, in Chrome on Android:
+
+- **It went as it did on the computer.** The silent try failed, with `login_required` (AADSTS50058), and the button worked. The runs came in 3 seconds, and a reload found the access token in the browser. The telemetry arrived, again without a name, email address, object ID, token or code.
+- **`Failed` in the runs API's history can mean that the browser had gone.** Its last two calls ended that way, with `ActionResponseTimedOut`, after reading the runs without trouble. The page had been reloaded or closed before the answers were ready, 2 and 5 seconds after the calls came in.
 
 ## The runs API
 
@@ -480,9 +485,8 @@ These steps come from how it was built and from Microsoft's documentation, and n
 None of these has been tried for real:
 
 - the built-in sign-in and roles, and whether a GitHub sign-in through a path in another case completes;
-- a sign-in from a phone. Yours was from a computer;
 - a load after the access token has expired, when the page should use the refresh token, and one after 24 hours, when that's gone too. The browser test covers both with fakes;
-- whether Safari's tracking protections or a content blocker on your phone stops the page's requests to Application Insights. The page works either way, and its *Telemetry* fact says so;
+- a sign-in from Safari, and whether its tracking protections or a content blocker stops the page's requests to Application Insights. The page works without them, and its *Telemetry* fact says so;
 - how far past its cap a flood gets. The cap was never reached.
 
 On the deploy side:

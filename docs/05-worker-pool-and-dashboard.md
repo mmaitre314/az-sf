@@ -162,7 +162,7 @@ Not yet tested: a live run in GitHub Actions. It needs the one-time setup below.
    ```
 
    It reads everything from the deployment, so nothing is pasted. It also warns if the agents' identity doesn't trust the subject of GitHub's tokens for the `factory` environment. For this repository, the subject names the owner and the repository by their numeric IDs as well as their names, as [docs/06](06-static-web-apps-poc.md#the-azureaccesstoken-policy) explains. infra/main.bicep writes it that way since 2026-12-14.
-2. **Create the dashboard's sign-in app, once.** It takes Microsoft Graph permissions, which the cloud session's service principal doesn't have:
+2. **Create the dashboard's sign-in app, once.** Skip this step: on 2026-12-21, you decided to replace this dashboard with a static web app and a Logic App ([docs/06](06-static-web-apps-poc.md)). It takes Microsoft Graph permissions, which the cloud session's service principal doesn't have:
 
    ```bash
    az deployment group create --resource-group "<resource-group>" --template-file infra/dashboard-signin.bicep

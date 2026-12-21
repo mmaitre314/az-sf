@@ -21,19 +21,17 @@ The first item is the one to do next. Now that you sign in to the page, whoever 
 - [x] **Reset factory-swa-mi's deployment token.** Claude did, on 2026-12-21, without reading the new one. The activity log shows no read of the old one either. Nothing uses the token: the workflow deploys with the deployer's Entra token.
 - [x] **Deploy the page's sign-in app.** You did, on 2026-12-21. Claude then deployed infra/swa-poc.bicep again, so sign-in is on, and checked the page from Azure as far as Microsoft's sign-in page ([docs/06](06-static-web-apps-poc.md#on-the-site)).
 - [x] **Make yourself the owner of its two apps.** You did, on 2026-12-21, by deploying the template again. Entra doesn't make administrators the owners of the apps they create, so the template now does it.
-- [ ] **Sign in to the page from your phone.** You. It works from a computer: on 2026-12-21, you signed in, the page listed the runs, a reload reused the cached token, and Claude found no name, address or token of yours in the telemetry ([docs/06](06-static-web-apps-poc.md#on-the-site)). A phone's browser may treat the sign-in or the telemetry differently, so check there too, under *How you were signed in*:
-  - after a reload, *Token from* says *access token cached in this browser*;
-  - *Telemetry* says that the page's events were sent. If a content blocker stops them, the page still works.
-
-  If something fails, tell Claude when.
+- [x] **Sign in to the page from your phone.** You did, on 2026-12-21, in Chrome on Android, half an hour after signing in from a computer. Both times, the page listed the runs and a reload reused the cached token, and Claude found no name, address or token of yours in the telemetry ([docs/06](06-static-web-apps-poc.md#on-the-site)).
 - [x] **Decide whether the proof of concept stays.** You did, on 2026-12-21: a static web app and a Logic App will replace the dashboard on Container Apps.
-- [ ] **Publish the snapshot of it.** You: publish the tag and GitHub release [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21), from main. Claude prepared it, but its GitHub access in the cloud can't create tags or releases. [docs/06](06-static-web-apps-poc.md#bring-it-back) says how to bring the proof of concept back.
-- [ ] **Clean up the proof of concept's code and Azure resources,** once the snapshot is published. Claude, when you say so, then you. The end of [docs/06's steps for the owner](06-static-web-apps-poc.md#steps-for-the-owner) lists what to delete.
+- [x] **Publish the snapshot of it.** You did, on 2026-12-21: the tag and GitHub release [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21), at commit `ee4ad5c`. A fresh copy of it from GitHub passes every check. [docs/06](06-static-web-apps-poc.md#bring-it-back) says how to bring the proof of concept back.
+- [ ] **Clean up the proof of concept's code and Azure resources.** Claude, when you say so, then you. The end of [docs/06's steps for the owner](06-static-web-apps-poc.md#steps-for-the-owner) lists what to delete.
   - Claude can delete the two sites, the runs API and its role assignment, the page's Application Insights and its workspace, the deployer identity, the custom role and the resource group's tags. It then takes the Application Insights resource out of main.bicep's policy exception.
-  - You delete the two app registrations and the two repository secrets.
+  - You delete the two app registrations and the repository secret `SWA_POC_CLIENT_ID`. The other secret, `AZURE_TENANT_ID`, can stay: the new dashboard's deploy needs it too.
 - [ ] **Build the dashboard that replaces the one on Container Apps.** Claude, when you say so.
   - It's best under names of its own. Otherwise, deploying the snapshot again would overwrite it. That takes one more run of a sign-in template by you, and your OK for its own Application Insights to take a key, since [AGENTS.md](../AGENTS.md) allows only the proof of concept's.
   - It can leave out what only shows what the platform does: `/api/platform`, `me.html`, `owner.html` and their routes, and preview environments. With the clean-up, that addresses threats 7, 9, 11 and 12.
+  - It should show the last runs it got while it fetches new ones. On your phone, the runs took up to 5 seconds, and two of the three answers came after the page had been reloaded or closed.
+  - Once it works, Claude deletes the dashboard on Container Apps, with its module in main.bicep, and changes AGENTS.md's rule that the dashboard stays one Python file. The old dashboard's sign-in was never set up, and isn't worth setting up now.
 - [ ] **Hear about a flood of the page's telemetry,** if you want to. Claude, when you say so.
   - Anyone can send telemetry with the key that the page hands out ([docs/06](06-static-web-apps-poc.md#the-pages-telemetry)). A flood fills factory-swa-poc-logs' daily cap, and the page's telemetry stops until the next day.
   - An alert rule on the workspace's `Operation` table can tell you when it stops taking data. It needs your email address, which you'd pass in when you deploy rather than keep in the repo.
@@ -90,27 +88,7 @@ The first item is the one to do next. Now that you sign in to the page, whoever 
 
   - It creates the `factory` environment and its secrets, sets the workflows' permissions, and creates the worker's labels.
   - It hasn't run yet: on 2026-12-21 there was no `factory:ready` label, and the worker's four runs had all been skipped.
-- [ ] **Turn on the dashboard's sign-in.** You, once, in Azure Cloud Shell (Bash):
-
-  ```bash
-  az login --use-device-code --tenant "$(az account show --query tenantId --output tsv)"
-  ```
-
-  ```bash
-  curl -fsSLO https://raw.githubusercontent.com/mmaitre314/az-sf/main/infra/dashboard-signin.bicep
-  ```
-
-  ```bash
-  az deployment group create --resource-group <resource-group> --template-file dashboard-signin.bicep
-  ```
-
-  - Without `az login`, the deployment fails with `Authorization_RequestDenied`, whatever your role: [docs/06](06-static-web-apps-poc.md#steps-for-the-owner) says why.
-  - Then main.bicep needs deploying again. Claude checks its what-if first: on 2026-12-14, a dry run showed many differences from what's in Azure, mostly settings Azure fills in that the template doesn't set.
-  - If you deploy main.bicep yourself instead, your account also gets the role to call the model. Codex on your own computer needs that ([docs/04](04-codex-on-azure.md)).
-  - Global Administrators skip the app's assignment check, so the dashboard would let them in too. The Static Web Apps page's runs API closes that gap by checking your object ID ([docs/06](06-static-web-apps-poc.md#the-runs-api)). Claude can do the same for the dashboard in [infra/dashboard.bicep](../infra/dashboard.bicep), with Easy Auth's `defaultAuthorizationPolicy`.
-  - Then open the dashboard on your phone: its address is main.bicep's `dashboardUrl` output.
-  - The first visit after a quiet spell waits about 13 seconds. If that bothers you, keeping one replica running costs about $6–8 a month.
-- [ ] **Start the worker's first live run.** You: label [#2](https://github.com/mmaitre314/az-sf/issues/2) `factory:ready`. It's the smallest of the four dashboard issues. [#3](https://github.com/mmaitre314/az-sf/issues/3), [#4](https://github.com/mmaitre314/az-sf/issues/4) and [#5](https://github.com/mmaitre314/az-sf/issues/5) follow.
+- [ ] **Start the worker's first live run,** after Claude rewrites its issues for the new dashboard. [#2](https://github.com/mmaitre314/az-sf/issues/2), [#3](https://github.com/mmaitre314/az-sf/issues/3), [#4](https://github.com/mmaitre314/az-sf/issues/4) and [#5](https://github.com/mmaitre314/az-sf/issues/5) describe changes to [dashboard/app.py](../dashboard/app.py), which is being replaced. You: then label #2, the smallest, `factory:ready`.
 - [ ] **Measure the worker on 10–20 real issues.**
   - Record the pass rate, the cost per merged pull request, and how much fixing each one needed.
   - This answers an open question in the [README](../README.md#open-questions), and is step 3 in [docs/03](03-gpt-oss-120b.md#next-steps).
@@ -118,9 +96,7 @@ The first item is the one to do next. Now that you sign in to the page, whoever 
   - a planning skill that splits a goal into small issues with tests;
   - a gpt-oss-120b reviewer for the draft pull requests;
   - more workers, once one has a known pass rate.
-- [ ] **Decide whether merged dashboard changes deploy themselves.**
-  - Today a change to [dashboard/app.py](../dashboard/app.py) goes live only when main.bicep is deployed again.
-  - Claude could add a workflow that updates only the dashboard's container app, with an identity that can change nothing else.
+- [ ] **Decide whether merged changes to the new dashboard deploy themselves.** The proof of concept's workflow runs only when someone starts it.
 - [ ] **Answer the README's other open questions.** You:
   - In Cost Management, check that the model's charges come out of the Visual Studio credit.
   - Choose between Claude Pro and Max.
