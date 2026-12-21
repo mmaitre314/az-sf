@@ -2,17 +2,17 @@
 
 **Question:** How can the factory turn GitHub issues into pull requests with nobody at a keyboard, record what every run does and costs, and show that on a phone? And how should the workers' first real project, that dashboard, be set up?
 
-Researched with Claude on 2026-12-13. Prices, limits and product features change, so check them before relying on them.
+Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static web app replaced the first dashboard. Prices, limits and product features change, so check them before relying on them.
 
 ## Short answer
 
 - **One worker, in GitHub Actions.** When the repository's owner labels an issue `factory:ready`, Codex with gpt-oss-120b works on it, and its change comes back as a draft pull request. The agent holds no token and can't push. The job that pushes runs none of the agent's code.
 - **Every run and model call goes to Log Analytics, without keys.** On the smoke test, the shim's token counts were within half a percent of Azure's own metering, and the gap is the harness's own probe requests.
-- **The dashboard is a small web page on Azure Container Apps,** behind Microsoft Entra sign-in. It scales to zero, so it costs nothing while nobody looks at it. Portal dashboards and workbooks are hard to use on a phone, and the Azure mobile app doesn't show them.
+- **The dashboard is a static web page, and a Logic App serves its data,** both behind Microsoft Entra sign-in. They cost about nothing. Portal dashboards and workbooks are hard to use on a phone, and the Azure mobile app doesn't show them.
 - **Status:**
   - The telemetry is live and verified.
   - The worker is built and tested against stand-ins. Its first live run waits on a one-time GitHub setup.
-  - The dashboard is deployed, and locked until its sign-in app exists.
+  - The dashboard is deployed. It shows the runs once its sign-in is set up, which takes [a few steps from you](../dashboard/README.md#set-it-up).
 
 ## Telemetry
 
@@ -97,7 +97,7 @@ Locally, with stand-ins for the model, the Logs Ingestion API, GitHub and the Az
   - The agent couldn't read the job's environment, or the folder with the job's outputs.
   - The patch held the agent's change and nothing else.
 - **publish.sh:** a normal patch, a patch that changes a workflow, a patch that doesn't apply, and no patch. Testing turned up two gaps, both fixed: a failed apply used to stop the job without telling anyone, and a failed run used to get the `factory:pr-open` label.
-- **setup-github.sh:** it makes the right calls in order, passes the secrets' values on stdin, and warns when the federated credential doesn't match the repository.
+- **setup-github.sh:** [its tests](../factory/tests/test_setup_github.py) check that it makes the right calls, protects the dashboard's environment before it holds secrets, and passes the secrets' values on stdin. It warns when Azure doesn't trust the repository, or when a deploy of the dashboard may not wait for your approval.
 
 Not yet tested: a live run in GitHub Actions. It needs the one-time setup below.
 
@@ -116,30 +116,21 @@ Not yet tested: a live run in GitHub Actions. It needs the one-time setup below.
 | Azure portal dashboards or workbooks | Poorly. The portal is built for desktops, and the Azure mobile app shows resources, alerts and service health but no dashboards or workbooks | Yes | Free | No |
 | Azure Monitor dashboards with Grafana (preview) | Poorly: they're in the portal | Yes, `Microsoft.Dashboard/dashboards` (2025-09-01-preview) | Free | No |
 | Azure Managed Grafana | Usable but dense | The instance, yes. Its dashboards go through Grafana's API | Essential tier $6 per user a month | No |
-| A small web page on Container Apps | Built for it | Yes, code included | About $0, inside the monthly free grant | **Yes** |
+| A small web page on Container Apps | Built for it | Yes, code included | About $0, inside the monthly free grant | Until 2026-12-21 |
+| A static page on Static Web Apps, with a Logic App for its data | Built for it | The site and the Logic App, yes. A GitHub workflow uploads the page | $0 for the site, on the Free plan, and about $0 for the Logic App | **Yes, since 2026-12-21** |
 
 ### Design
 
-[infra/dashboard.bicep](../infra/dashboard.bicep) and [dashboard/app.py](../dashboard/app.py).
+[dashboard/README.md](../dashboard/README.md) says how it works, how to change it and how to set it up. [docs/07](07-static-web-apps-threat-model.md) is its threat model.
 
-- **Hosting:** Container Apps on the consumption plan, at 0.25 vCPU and 0.5 GiB, scaling from zero to one replica. The first visit after a quiet spell waits a few seconds for a cold start.
-- **The code:** one Python file, standard library only.
-  - Bicep ships it to the container in an environment variable (`loadTextContent`), and a stock Python image from Microsoft's registry runs it.
-  - There's no image to build and no registry, and deploying main.bicep deploys the current code.
-  - The file has to stay under 131,072 characters, the cap on `loadTextContent`.
-- **Data:** the app queries Log Analytics as its own managed identity, which has Log Analytics Reader on the workspace.
-- **Sign-in:** Container Apps' built-in authentication, with Microsoft Entra ID.
-  - **No secret.** Without a client secret, the platform asks for an ID token only, which is all a sign-in needs.
-  - **One person.** The sign-in app requires an assignment, and only the person who deploys it is assigned.
-  - **Locked until then.** Until the sign-in app exists, every request gets 401.
-- **The page:**
-  - It shows the runs in the last 24 hours, spend over 24 hours and 30 days, tokens, and the 25 latest runs with their outcomes.
-  - It renders on the server and sends no scripts, under a strict Content-Security-Policy. It escapes everything that comes from issues, and links only to github.com.
-- **Logs:** the environment's console and system logs go to the same workspace, through Azure Monitor rather than the workspace's shared key.
-- **Cost:**
-  - The consumption plan's free grant is 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests a month.
-  - A visit wakes a replica for about five minutes, about 75 vCPU-seconds, so the grant covers about 2,400 visits a month.
-  - Queries on the workspace's tables are free.
+- **The page is static,** on Azure Static Web Apps, so there's no server to wait for. It shows the runs in the last 24 hours, spend over 24 hours and 30 days, tokens, and the 25 latest runs with their outcomes.
+- **Its data comes from the runs API,** a Logic App that runs two fixed queries on Log Analytics as its own managed identity. That takes a few seconds, so the page shows the runs it read last in the meantime.
+- **Sign-in is MSAL in the page,** with two app registrations that let in only you, and no secret. The token that the page gets is good for the runs API and nothing else.
+- **What issues wrote shows as text.** The page never parses it as HTML, links only to github.com, and has a strict Content Security Policy.
+- **It deploys without a key.** main.bicep deploys the site and the Logic App. A GitHub workflow uploads the page as a managed identity, once you approve the run.
+- **It costs about nothing.** The site is on the Free plan. Each visit runs five of the Logic App's operations, and the first few thousand a month are free. Queries on the workspace's tables are free.
+
+The first version was one Python file on Container Apps, behind the platform's own sign-in, which was never set up. It took about 13 seconds to wake up after a quiet spell. [docs/06](06-static-web-apps-poc.md) compares the two, and the tag [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/tree/swa-poc-2026-12-21) keeps the first.
 
 ### Who builds what
 
@@ -147,7 +138,7 @@ Not yet tested: a live run in GitHub Actions. It needs the one-time setup below.
 - **The worker:** the dashboard's features, one small issue at a time.
   - Each issue comes with tests that run without Azure, against [dashboard/sample.json](../dashboard/sample.json).
   - The issues are labeled `dashboard`, and wait for the owner to add `factory:ready`.
-  - The first four:
+  - The first four describe changes to the old dashboard's Python file, so Claude has to rewrite them first:
     - a 30-day pass rate ([#2](https://github.com/mmaitre314/az-sf/issues/2));
     - a 14-day spend chart ([#3](https://github.com/mmaitre314/az-sf/issues/3));
     - a page for each run ([#4](https://github.com/mmaitre314/az-sf/issues/4));
@@ -155,23 +146,15 @@ Not yet tested: a live run in GitHub Actions. It needs the one-time setup below.
 
 ## Steps for the owner
 
-1. **Set up GitHub for the worker, once.** On your computer, signed in to the Azure CLI and the GitHub CLI:
+1. **Set up GitHub, once,** for the worker and for the dashboard's deploy. In Azure Cloud Shell or on your computer, signed in to the Azure CLI and the GitHub CLI:
 
    ```bash
    AZURE_RESOURCE_GROUP=<resource-group> factory/setup-github.sh
    ```
 
-   It reads everything from the deployment, so nothing is pasted. It also warns if the agents' identity doesn't trust the subject of GitHub's tokens for the `factory` environment. For this repository, the subject names the owner and the repository by their numeric IDs as well as their names, as [docs/06](06-static-web-apps-poc.md#the-azureaccesstoken-policy) explains. infra/main.bicep writes it that way since 2026-12-14.
-2. **Create the dashboard's sign-in app, once.** Skip this step: on 2026-12-21, you decided to replace this dashboard with a static web app and a Logic App ([docs/06](06-static-web-apps-poc.md)). It takes Microsoft Graph permissions, which the cloud session's service principal doesn't have:
-
-   ```bash
-   az deployment group create --resource-group "<resource-group>" --template-file infra/dashboard-signin.bicep
-   ```
-
-   In Azure Cloud Shell, run `az login` first: [docs/06](06-static-web-apps-poc.md#steps-for-the-owner) says why.
-
-   Then deploy main.bicep again, or ask Claude to, and open the dashboard's URL (the `dashboardUrl` output) on your phone.
-3. **Label an issue `factory:ready`.** [#2](https://github.com/mmaitre314/az-sf/issues/2) is the smallest, so it suits the first live run.
+   It reads everything from the deployment, so nothing is pasted. It also warns if the agents' identity or the dashboard's deployer doesn't trust the subject of GitHub's tokens for its environment. For this repository, the subject names the owner and the repository by their numeric IDs as well as their names, as [docs/06](06-static-web-apps-poc.md#the-azureaccesstoken-policy) explains. infra/main.bicep writes it that way since 2026-12-14.
+2. **Set up the dashboard's sign-in, once.** [dashboard/README.md](../dashboard/README.md#set-it-up) has the steps, with this script among them.
+3. **Label an issue `factory:ready`,** once Claude has rewritten the first ones for the new dashboard. [#2](https://github.com/mmaitre314/az-sf/issues/2) is the smallest, so it suits the first live run.
 
 ## Next
 
