@@ -6,7 +6,7 @@ What's left to do on the factory and its experiments. It was gathered on 2026-12
 
 ## Static Web Apps proof of concept
 
-The first two items are best done before you sign in to the page. Until you do, the site holds no token of yours to take.
+The first item is the one to do next. Now that you sign in to the page, whoever can change the site's files could use your sign-in to see what the dashboard shows.
 
 - [ ] **Make deploys wait for your approval.** You, then Claude. This addresses threats 1 and 2 in [docs/07](07-static-web-apps-threat-model.md#threats).
   1. You: in the repository's settings, under Environments, create `swa-poc`.
@@ -18,15 +18,14 @@ The first two items are best done before you sign in to the page. Until you do, 
      - changes the deployer identity's federated credential in [infra/swa-poc.bicep](../infra/swa-poc.bicep) from `…:ref:refs/heads/main` to `…:environment:swa-poc`;
      - deploys the template and starts the workflow. You approve the run, from the browser or GitHub's mobile app.
   3. Claude tries once to reject a waiting run through GitHub's API. Its GitHub access acts as you. So if that works, the approval stops new workflows on main, but not a Claude session.
-- [ ] **Reset factory-swa-mi's deployment token.** Claude can do it from here, without reading the token, once you say so.
-  - Nothing uses the token: the workflow deploys with the deployer's Entra token.
-  - A reset makes any copy stop working, which addresses threat 3.
+- [x] **Reset factory-swa-mi's deployment token.** Claude did, on 2026-12-21, without reading the new one. The activity log shows no read of the old one either. Nothing uses the token: the workflow deploys with the deployer's Entra token.
 - [x] **Deploy the page's sign-in app.** You did, on 2026-12-21. Claude then deployed infra/swa-poc.bicep again, so sign-in is on, and checked the page from Azure as far as Microsoft's sign-in page ([docs/06](06-static-web-apps-poc.md#on-the-site)).
 - [x] **Make yourself the owner of its two apps.** You did, on 2026-12-21, by deploying the template again. Entra doesn't make administrators the owners of the apps they create, so the template now does it.
-- [ ] **Sign in to the page from your phone.** You, then Claude.
-  1. You open the site and sign in. Its address is in factory-swa-mi's overview in the Azure portal. The first time, Entra asks you to consent to what the page declares: calling the factory's APIs as you, and signing you in. Both apps require assignment, and Entra doesn't let anyone consent for just themselves to such an app, so tick *Consent on behalf of your organization*. The grant covers those permissions only.
-  2. You check that the page lists the factory's runs. That's the round trip to Entra and the runs API that the [browser test](../poc/swa/test/msal-runs-api.test.js) only fakes, and the first token of yours that the runs API sees. Then you reload: under *How you were signed in*, *Token from* should say *access token cached in this browser*. If it says the refresh token, tell Claude: Entra's answers don't list `.default`, and each load makes one more trip to Entra.
-  3. Claude reads what your sign-in sent to factory-swa-poc-logs. It checks that the steps and any errors arrived, and that nothing that should stay in the page did, such as your name or email address in one of Entra's messages. Only the signed-out page's telemetry has been seen so far.
+- [ ] **Sign in to the page from your phone.** You. It works from a computer: on 2026-12-21, you signed in, the page listed the runs, a reload reused the cached token, and Claude found no name, address or token of yours in the telemetry ([docs/06](06-static-web-apps-poc.md#on-the-site)). A phone's browser may treat the sign-in or the telemetry differently, so check there too, under *How you were signed in*:
+  - after a reload, *Token from* says *access token cached in this browser*;
+  - *Telemetry* says that the page's events were sent. If a content blocker stops them, the page still works.
+
+  If something fails, tell Claude when.
 - [ ] **Decide whether the proof of concept stays.** [docs/06](06-static-web-apps-poc.md) recommends keeping the dashboard on Container Apps.
   - **To keep it,** Claude cleans it up, which addresses threats 7, 9, 11 and 12:
     - it deletes factory-swa-poc, the empty site from the GitHub-policy experiment;

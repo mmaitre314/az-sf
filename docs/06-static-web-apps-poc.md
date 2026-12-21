@@ -27,7 +27,7 @@ Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API, the page'
 - **Keep the dashboard on Container Apps.** It deploys through ARM with Entra, which is documented, and it locks out everyone but you. What's worth keeping from this proof of concept is the runs API: fixed queries behind a token that's good for the factory's APIs and nothing else. It doesn't need Static Web Apps.
 - **Status:**
   - Two sites exist on the Free plan: factory-swa-poc, under the GitHub policy, with no files, and factory-swa-mi, under the AzureAccessToken policy, which serves the page and its three functions.
-  - The page passed its checks in a local browser, with Azure mocked. On factory-swa-mi, sign-in is on since 2026-12-21, and works as far as Microsoft's sign-in page. Nobody has signed in yet: see [On the site](#on-the-site).
+  - The page passed its checks in a local browser, with Azure mocked. On factory-swa-mi, sign-in is on since 2026-12-21. You signed in that day, from a computer, and the page showed the runs: see [On the site](#on-the-site).
   - It was deployed as the deployer identity, first from a container in Azure, then from GitHub by the workflow, which signs in as the identity with the job's OpenID Connect token: see [The AzureAccessToken policy](#the-azureaccesstoken-policy).
   - The deployer identity has one role, from the template: a custom role on factory-swa-mi that can only upload to the site and read it. A deploy with it works. See [Deploying without a key](#deploying-without-a-key).
   - The runs API, factory-swa-poc-api, is deployed, and its policy takes only your tokens, from the page.
@@ -120,7 +120,7 @@ The test fails if the page asks for any scope besides the factory API's `.defaul
 node --test poc/swa/test/msal-runs-api.test.js
 ```
 
-The fakes can't show that the real Entra, runs API and Application Insights take the same requests. The runs API's side was checked from Azure, with a managed identity's token rather than yours: see [The runs API](#the-runs-api). So was Application Insights', with the deployed page: see [The page's telemetry](#the-pages-telemetry). Entra's side was checked on the site, up to its sign-in page: see [On the site](#on-the-site). Only signing in can check the rest.
+The fakes can't show that the real Entra, runs API and Application Insights take the same requests. The runs API's side was checked from Azure, with a managed identity's token rather than yours: see [The runs API](#the-runs-api). So was Application Insights', with the deployed page: see [The page's telemetry](#the-pages-telemetry). Your own sign-in on the site then checked the whole round trip: see [On the site](#on-the-site).
 
 ### On the site
 
@@ -150,6 +150,14 @@ On 2026-12-21, you deployed the sign-in app, and swa-poc.bicep was deployed agai
 - **"Sign in with Microsoft" leads to Entra's sign-in page,** which asks for an account and shows no error. That's as far as the check went: nothing was typed in.
 - **The telemetry explains a failed sign-in.** Entra's error reached factory-swa-poc-logs with its message, its AADSTS number, and the trace and correlation IDs that Entra's sign-in logs know it by.
 - **Calls without your token are refused.** The runs API answered 401 without a token, and 403 with the agents' identity's token for Azure Resource Manager. That identity got no token for the factory's API either. But the container's identity endpoint gives the same vague error, "Received invalid token", for an API that doesn't exist, so this doesn't show that it was the assignment check that refused.
+
+Later that day, you signed in, from a desktop browser. The page's telemetry has each step, and the runs API's run history has its two calls:
+
+- **The silent try failed, and the button worked.** The try ended in `interaction_required` (AADSTS16000), which Entra gives when a browser is signed in to several accounts, or to one that the app can't use.
+- **The runs API took your token,** so its claims match the policy: version 2.0, the factory's API as the audience, the page as the client, and your object ID. The first call took 5.8 seconds, and the second 0.5.
+- **A reload found the access token in the browser,** in 14 ms. So Entra's answers do list `.default`, as the browser test's fakes do.
+- **The token was good for 88 minutes.** Microsoft gives each one [60 to 90 minutes](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-lifetime).
+- **The telemetry identifies you by nothing but a city.** No column has a name, username, email address, object ID, token or code. Application Insights did add the city, which it works out from the IP address.
 
 ## The runs API
 
@@ -401,7 +409,7 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 ## Recommendation
 
 - **Keep the dashboard on Container Apps.** Static Web Apps' strengths don't matter much for a dashboard with one viewer: a global network, preview environments and built-in sign-in for many people. Its deploys are built around a long-lived key. The keyless route that works, the AzureAccessToken policy, is undocumented and set through a preview API version, so it could change without notice, and its errors are misleading.
-- **Keep the runs API, if anything.** A Logic App that runs fixed queries as its own identity, for a token that's good for the factory's APIs and nothing else, costs about nothing and works for a page on any host. GitHub Pages, for example, deploys with GitHub's ID token and needs nothing from Azure. That's untested here, as is the round trip with your own token.
+- **Keep the runs API, if anything.** A Logic App that runs fixed queries as its own identity, for a token that's good for the factory's APIs and nothing else, costs about nothing and works for a page on any host. GitHub Pages, for example, deploys with GitHub's ID token and needs nothing from Azure. That's untested here.
 
 ## Steps for the owner
 
@@ -440,14 +448,11 @@ To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-
 
 ## What isn't verified
 
-The page is on factory-swa-mi, but only fetched while signed out, so none of these has been tried for real:
+None of these has been tried for real:
 
 - the built-in sign-in and roles, and whether a GitHub sign-in through a path in another case completes;
-- a sign-in, and the consent that comes with the first one. The page was taken only as far as Entra's sign-in page;
-- whether Entra gives the page a token whose claims match the runs API's policy: version 2.0, with `azp` and `oid` as the template expects. The policy was tested with a managed identity's token only;
-- whether Entra's answers list `.default` along with the permission it grants. The fake Entra's do, and only then does MSAL find the cached token on a reload. If Entra's don't, each load gets a new token with the refresh token, which the test shows still works;
-- a real query from a phone;
-- the telemetry of a real sign-in, from a real phone. Only the signed-out page was loaded, in Chromium and WebKit, from Azure;
+- a sign-in from a phone. Yours was from a computer;
+- a load after the access token has expired, when the page should use the refresh token, and one after 24 hours, when that's gone too. The browser test covers both with fakes;
 - whether Safari's tracking protections or a content blocker on your phone stops the page's requests to Application Insights. The page works either way, and its *Telemetry* fact says so;
 - how far past its cap a flood gets. The cap was never reached.
 
