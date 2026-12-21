@@ -1,7 +1,8 @@
 // A Foundry resource with one project and a pay-as-you-go gpt-oss-120b deployment, a Log Analytics workspace where the
 // factory records its runs and token use (telemetry.bicep), and a phone-first dashboard of them (dashboard.bicep).
 // No API keys: callers sign in with Microsoft Entra ID, and policies deny AI Services, AI Search, storage accounts,
-// Log Analytics workspaces or Application Insights in this resource group that turn keys back on.
+// Log Analytics workspaces or Application Insights in this resource group that turn keys back on. The one exception is
+// the dashboard page's Application Insights, named below, whose key browsers that couldn't sign in report with.
 // Deploy at resource-group scope: see AGENTS.md for the commands.
 
 @description('Region for the Foundry resource and the agents\' identity. gpt-oss-120b Global Standard isn\'t offered everywhere: as of December 2026, westus2, westcentralus, ukwest and japanwest.')
@@ -76,12 +77,17 @@ var keyPolicies = [
     message: 'Workspace keys aren\'t allowed here. Set features.disableLocalAuth to true and send data with Microsoft Entra ID.'
   }
   {
-    // "Application Insights components should block non-Azure Active Directory based ingestion."
-    // Nothing here uses Application Insights yet.
+    // "Application Insights components should block non-Azure Active Directory based ingestion." Except the Static Web
+    // Apps page's, in swa-poc.bicep: its telemetry matters most when sign-in fails, and then the page has no token, so
+    // it sends the instrumentation key. That key only writes, to a resource of its own on a workspace of its own with a
+    // small daily cap. See docs/06-static-web-apps-poc.md. Any other component stays keyless.
     name: 'deny-app-insights-keys'
     displayName: 'Deny instrumentation key ingestion on Application Insights'
     definitionId: '199d5677-e4d9-4264-9465-efe1839c06bd'
     message: 'Ingestion with the instrumentation key alone isn\'t allowed here. Set DisableLocalAuth to true and send telemetry with Microsoft Entra ID.'
+    notScopes: [
+      resourceId('Microsoft.Insights/components', 'factory-swa-poc-insights')
+    ]
   }
 ]
 
@@ -101,6 +107,7 @@ resource denyKeys 'Microsoft.Authorization/policyAssignments@2025-03-01' = [
           message: p.message
         }
       ]
+      notScopes: p.?notScopes ?? []
     }
   }
 ]

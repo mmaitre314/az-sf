@@ -1,7 +1,8 @@
 // A proof of concept: the factory's dashboard as a static page on Azure Static Web Apps, on the Free plan.
 // The page signs you in with Microsoft Entra (MSAL) and gets the runs from the runs API, a Logic App, with a token
 // for the factory's API, which is good for the factory's Logic Apps and nothing else. The Logic App reads Log Analytics
-// as its own managed identity. The site holds no identity and no secret.
+// as its own managed identity. The site holds no identity and no secret. The page sends its telemetry to Application
+// Insights with that resource's instrumentation key: the one key here, kept to writing telemetry.
 //
 // Claude deploys this template, as often as the infrastructure needs. The app registrations, the page's and the
 // factory API's, are in swa-poc-signin.bicep, which you deploy yourself, once, because creating them takes Microsoft
@@ -302,9 +303,56 @@ resource runsApiReadsLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' =
 // host, and then the policy must follow.
 var runsApiUrl = '${runsApi.properties.accessEndpoint}/triggers/manual/paths/invoke?api-version=2016-10-01'
 
+// The page's telemetry, so that what goes wrong on your phone can be looked into, sign-in above all. When sign-in
+// fails, the page has no token, so it can't send telemetry with Microsoft Entra: it sends Application Insights'
+// instrumentation key, as Microsoft's browser SDK does. That makes this resource the one exception to the repository's
+// rule of no keys, which main.bicep's policy names. Anyone who loads the page can read the key. It writes telemetry to
+// this resource and does nothing else: reading it takes a Microsoft Entra role. What a stranger with the key can do is
+// send made-up telemetry, so the resource writes to a workspace of its own with a small daily cap. A flood fills that
+// cap and stops the page's telemetry for the rest of the day, at a few cents, and leaves the factory's workspace alone.
+@description('Most telemetry the page\'s workspace takes in per day, in GB, as a string. A page load sends a few KB.')
+param telemetryCapGb string = '0.05'
+
+resource pageLogs 'Microsoft.OperationalInsights/workspaces@2025-02-01' = {
+  name: '${name}-logs'
+  location: resourceGroup().location
+  properties: {
+    sku: {
+      name: 'PerGB2018'
+    }
+    retentionInDays: 30
+    features: {
+      // The workspace's own shared keys stay off; the policy on workspaces has no exception.
+      disableLocalAuth: true
+      enableLogAccessUsingOnlyResourcePermissions: true
+    }
+    workspaceCapping: {
+      dailyQuotaGb: json(telemetryCapGb)
+    }
+    publicNetworkAccessForIngestion: 'Enabled'
+    publicNetworkAccessForQuery: 'Enabled'
+  }
+}
+
+resource insights 'Microsoft.Insights/components@2020-02-02' = {
+  name: '${name}-insights'
+  location: resourceGroup().location
+  kind: 'web'
+  properties: {
+    Application_Type: 'web'
+    WorkspaceResourceId: pageLogs.id
+    IngestionMode: 'LogAnalytics'
+    // Takes telemetry with the instrumentation key alone. main.bicep's policy denies this to any other component.
+    DisableLocalAuth: false
+    publicNetworkAccessForIngestion: 'Enabled'
+    publicNetworkAccessForQuery: 'Enabled'
+  }
+}
+
 // What the page's /api/config hands it: identifiers, not secrets, kept in the site's app settings so that none of them
-// is in the repository. Only the site's functions can read the settings, and /api/config shows none of them until all
-// four are set.
+// is in the repository. Only the site's functions can read the settings, and /api/config shows none of the sign-in ones
+// until all four are set. The connection string names the Application Insights resource and where it takes telemetry,
+// with the instrumentation key, which the page shows anyone anyway.
 resource identitySiteSettings 'Microsoft.Web/staticSites/config@2025-03-01' = {
   parent: identitySite
   name: 'appsettings'
@@ -313,6 +361,7 @@ resource identitySiteSettings 'Microsoft.Web/staticSites/config@2025-03-01' = {
     POC_CLIENT_ID: signInClientId
     POC_API_SCOPE: apiScope
     POC_RUNS_URL: runsApiUrl
+    POC_INSIGHTS_CONNECTION_STRING: insights.properties.ConnectionString
   }
 }
 

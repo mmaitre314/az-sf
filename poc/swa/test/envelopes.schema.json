@@ -1,0 +1,83 @@
+{
+  "description": "What the page sends to Application Insights: telemetry envelopes of the kinds it sends, each with the resource's instrumentation key, at most 50 a request and of bounded size. msal-runs-api.test.js fails if a request the page sends doesn't match. Application Insights' own limits are looser.",
+  "type": "array",
+  "minItems": 1,
+  "maxItems": 50,
+  "items": {
+    "type": "object",
+    "required": ["name", "time", "iKey", "data"],
+    "additionalProperties": false,
+    "properties": {
+      "ver": {"type": "integer"},
+      "name": {
+        "type": "string",
+        "enum": [
+          "Microsoft.ApplicationInsights.Pageview",
+          "Microsoft.ApplicationInsights.PageviewPerformance",
+          "Microsoft.ApplicationInsights.Event",
+          "Microsoft.ApplicationInsights.Message",
+          "Microsoft.ApplicationInsights.Exception",
+          "Microsoft.ApplicationInsights.RemoteDependency"
+        ]
+      },
+      "time": {"type": "string", "maxLength": 40},
+      "iKey": {"type": "string", "maxLength": 64},
+      "sampleRate": {"type": "number"},
+      "tags": {
+        "type": "object",
+        "maxProperties": 16,
+        "additionalProperties": {"type": "string", "maxLength": 1024}
+      },
+      "data": {
+        "type": "object",
+        "required": ["baseType", "baseData"],
+        "additionalProperties": false,
+        "properties": {
+          "baseType": {
+            "type": "string",
+            "enum": [
+              "PageviewData",
+              "PageviewPerformanceData",
+              "EventData",
+              "MessageData",
+              "ExceptionData",
+              "RemoteDependencyData"
+            ]
+          },
+          "baseData": {
+            "type": "object",
+            "maxProperties": 16,
+            "properties": {
+              "properties": {
+                "type": "object",
+                "maxProperties": 32,
+                "additionalProperties": {"type": "string", "maxLength": 8192}
+              },
+              "measurements": {
+                "type": "object",
+                "maxProperties": 32,
+                "additionalProperties": {"type": "number"}
+              },
+              "exceptions": {
+                "type": "array",
+                "maxItems": 1,
+                "items": {
+                  "type": "object",
+                  "maxProperties": 8,
+                  "additionalProperties": {
+                    "type": ["string", "boolean"],
+                    "maxLength": 8192
+                  }
+                }
+              }
+            },
+            "additionalProperties": {
+              "type": ["string", "number", "boolean"],
+              "maxLength": 8192
+            }
+          }
+        }
+      }
+    }
+  }
+}

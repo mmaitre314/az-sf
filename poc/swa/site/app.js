@@ -3,6 +3,9 @@
 // Logic Apps take it, and nothing else, and nothing on the site holds an identity or a secret. /api/config says which
 // Entra app and tenant to sign in with, which scope to ask for (the API's .default), and where the runs API is;
 // infra/swa-poc.bicep sets them.
+//
+// What happens goes to Application Insights through telemetry.js, sign-in above all: each fact under "How you were
+// signed in" but your name, MSAL's warnings, the calls the page makes, its errors, and how each load ended.
 "use strict";
 
 // What a refusal from the runs API means. Its queries are in infra/swa-poc.bicep.
@@ -22,6 +25,17 @@ const DOT = " · ";
 
 const $ = (id) => document.getElementById(id);
 
+// telemetry.js's telemetry, or stand-ins that do nothing if it didn't load, as when a content blocker stops it.
+const report = (() => {
+  try {
+    return telemetry;
+  } catch {
+    const nothing = () => {};
+    return { configure: nothing, trace: nothing, event: nothing, exception: nothing, dependency: nothing,
+      pageView: nothing, flush: async () => "off: telemetry.js didn't load" };
+  }
+})();
+
 // Builds an element. Children that are strings become text, so nothing from the data is ever parsed as HTML.
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
@@ -35,26 +49,52 @@ function say(title, text, ...extra) {
   $("message").hidden = false;
 }
 
-// What the sign-in tried and how it ended, under "How you were signed in".
+// What the sign-in tried and how it ended, under "How you were signed in". Each fact goes to Application Insights too,
+// with `details` if given, but for your name and what telemetry.js reports itself.
+const NOT_SENT = new Set(["Signed in as", "Blocked by the Content Security Policy", "Telemetry"]);
 const facts = [];
-function note(label, value) {
+function note(label, value, details) {
   facts.push(el("dt", {}, label), el("dd", {}, value));
   $("signin-facts").replaceChildren(...facts);
+  if (!NOT_SENT.has(label)) report.trace(`${label}: ${value}`, 1, { step: label, ...details });
 }
 
 function failure(e) {
   return (e && (e.errorCode || e.message || e.name)) || String(e);
 }
 
+// What an MSAL error says about why a sign-in failed, with the IDs that Microsoft Entra's sign-in logs know it by.
+function why(e) {
+  return { message: e?.message, errorCode: e?.errorCode, subError: e?.subError, errorNo: e?.errorNo,
+    correlationId: e?.correlationId, traceId: e?.traceId };
+}
+
+// fetch, telling Application Insights what the page called, how it answered and how long it took.
+async function timedFetch(name, url, options) {
+  const started = performance.now();
+  let status = 0;
+  try {
+    const response = await fetch(url, options);
+    status = response.status;
+    return response;
+  } finally {
+    report.dependency({ name, url, status, duration: performance.now() - started,
+      success: status >= 200 && status < 300 });
+  }
+}
+
 async function loadConfig() {
-  const response = await fetch("/api/config", { cache: "no-store" });
+  const response = await timedFetch("GET /api/config", "/api/config", { cache: "no-store" });
   if (response.status === 503) {
+    report.configure((await response.json().catch(() => ({}))).insightsConnectionString);
     say("Sign-in isn't set up yet",
       "Deploy infra/swa-poc-signin.bicep to register this page with Microsoft Entra, then infra/swa-poc.bicep again.");
     return null;
   }
   if (!response.ok) throw new Error(`/api/config answered ${response.status}`);
-  return response.json();
+  const config = await response.json();
+  report.configure(config.insightsConnectionString);
+  return config;
 }
 
 // The silent ways to get a token, in the order MSAL itself tries them, one at a time so the page can say which worked:
@@ -68,7 +108,7 @@ async function silentToken(pca, scopes) {
       const result = await pca.ssoSilent({ scopes });
       return [result, "hidden iframe, with your Entra session (ssoSilent)"];
     } catch (e) {
-      note("Not by a hidden iframe (ssoSilent)", failure(e));
+      note("Not by a hidden iframe (ssoSilent)", failure(e), why(e));
       return [null, null];
     }
   }
@@ -81,7 +121,7 @@ async function silentToken(pca, scopes) {
     try {
       return [await pca.acquireTokenSilent({ scopes, account, cacheLookupPolicy }), how];
     } catch (e) {
-      note(`Not by ${how}`, failure(e));
+      note(`Not by ${how}`, failure(e), why(e));
     }
   }
   return [null, null];
@@ -95,7 +135,7 @@ function rows(answer) {
 }
 
 async function readRuns(url, token) {
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  const response = await timedFetch("GET runs API", url, { headers: { Authorization: `Bearer ${token}` } });
   if (!response.ok) {
     throw new Error(`The runs API answered ${response.status}. ${RUNS_API_REFUSALS[response.status] || ""}`.trim());
   }
@@ -179,12 +219,13 @@ async function showRuns(url, token) {
   $("dashboard").hidden = false;
 }
 
+// Signs you in and shows the runs. Resolves to how the load ended, for Application Insights.
 async function main() {
   // A call that the Content Security Policy blocks fails without saying why, so the page says it.
   document.addEventListener("securitypolicyviolation", (e) =>
     note("Blocked by the Content Security Policy", `${e.blockedURI} (${e.effectiveDirective})`));
   const config = await loadConfig();
-  if (!config) return;
+  if (!config) return "not set up";
   const scopes = [config.apiScope];
   const pca = new msal.PublicClientApplication({
     auth: {
@@ -195,6 +236,16 @@ async function main() {
     // Shared by the site's tabs, and kept when a tab closes. MSAL encrypts it with a key it keeps in a session cookie,
     // so the tokens stop working when the browser session ends.
     cache: { cacheLocation: "localStorage" },
+    // MSAL's warnings and errors go to Application Insights, but for those it says hold personal data.
+    system: {
+      loggerOptions: {
+        logLevel: msal.LogLevel.Warning,
+        piiLoggingEnabled: false,
+        loggerCallback: (level, message, containsPii) => {
+          if (!containsPii) report.trace(message, level === msal.LogLevel.Error ? 3 : 2, { source: "MSAL" });
+        },
+      },
+    },
   });
   await pca.initialize();
   const forget = $("forget");
@@ -211,10 +262,16 @@ async function main() {
   if (!result) {
     const account = pca.getActiveAccount() || pca.getAllAccounts()[0];
     const button = el("button", { type: "button" }, "Sign in with Microsoft");
-    button.addEventListener("click", () => pca.acquireTokenRedirect({ scopes, account }));
+    button.addEventListener("click", () => {
+      report.event("Sign-in started", { account: account ? "known" : "none" });
+      pca.acquireTokenRedirect({ scopes, account }).catch((e) => {
+        say("Couldn't start the sign-in", failure(e));
+        report.exception(e, { step: "sign-in page (redirect)" });
+      });
+    });
     say("Sign in to see the runs", "Your browser gets them from the factory's runs API, with a token for nothing else.",
       el("p", {}, button));
-    return;
+    return "sign-in needed";
   }
   pca.setActiveAccount(result.account);
   note("Signed in as", result.account.username);
@@ -223,9 +280,21 @@ async function main() {
   note("Sign-in took", `${Math.round(performance.now() - started)} ms`);
   try {
     await showRuns(config.runsUrl, result.accessToken);
+    return "dashboard";
   } catch (e) {
     say("Couldn't read the runs", failure(e));
+    report.exception(e, { step: "runs" });
+    return "runs failed";
   }
 }
 
-main().catch((e) => say("Something went wrong", failure(e)));
+main()
+  .catch((e) => {
+    say("Something went wrong", failure(e));
+    report.exception(e, { step: "load" });
+    return "error";
+  })
+  .then(async (outcome) => {
+    report.pageView({ outcome });
+    note("Telemetry", await report.flush());
+  });
