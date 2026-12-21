@@ -405,7 +405,7 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 
 ## Steps for the owner
 
-The page and its functions are on factory-swa-mi, and the workflow deploys them from GitHub. Steps 1 and 2 were done on 2026-12-21, and step 1 is worth running once more, to become the apps' owner ([TODO.md](TODO.md)). To sign in to the page:
+The page and its functions are on factory-swa-mi, and the workflow deploys them from GitHub. Steps 1 and 2 were done on 2026-12-21. To sign in to the page:
 
 1. **Deploy the sign-in app,** which registers the page and the factory's API with Microsoft Entra, with you as their owner, and records their IDs and yours in tags on the resource group:
 
@@ -414,6 +414,8 @@ The page and its functions are on factory-swa-mi, and the workflow deploys them 
    ```
 
    In Azure Cloud Shell, run `az login` first. Cloud Shell starts out signed in as you, but through an app of its own. On 2026-12-21, the deployment failed there with `Authorization_RequestDenied`, and the same person's worked after `az login`, which signs in through the Azure CLI's app. A deployment can do only what both you and the app you signed in through may do. Microsoft says that the Azure CLI and Azure PowerShell [have the Microsoft Graph permissions it takes](https://learn.microsoft.com/graph/templates/bicep/concept-permissions-and-privileges#permissions-for-delegated-or-interactive-deployments), and doesn't mention Cloud Shell.
+
+   Deploying it again is safe: the second run that day added the owners, and left the apps' IDs as they were.
 
 2. **Deploy infra/swa-poc.bicep again, or ask Claude to.** It finds the IDs in the tags, gives factory-swa-mi the page's settings, and gives the runs API its policy.
 3. **Open the site on your phone.** Its address is in factory-swa-mi's overview in the Azure portal. The first time you sign in, Entra asks you to consent to what the page declares: calling the factory's APIs as you, and signing you in. Both apps require assignment, and Entra doesn't let anyone consent for just themselves to such an app, so tick *Consent on behalf of your organization*. The grant covers those permissions only. The apps still let in only you and Global Administrators, whom the runs API refuses.
