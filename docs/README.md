@@ -11,6 +11,7 @@ Research notes for the factory, numbered in reading order, and the source materi
 | [05-worker-pool-and-dashboard.md](05-worker-pool-and-dashboard.md) | The factory's worker in GitHub Actions, its telemetry in Log Analytics (checked against Azure's metering), its guard rails, and a phone dashboard on Container Apps behind Entra sign-in |
 | [06-static-web-apps-poc.md](06-static-web-apps-poc.md) | A proof of concept of the dashboard on Azure Static Web Apps: what the Free plan can and can't do, sign-in with MSAL in the page, and deploying it without a key, which works through an undocumented policy |
 | [07-static-web-apps-threat-model.md](07-static-web-apps-threat-model.md) | A threat model of the Static Web Apps proof of concept: its identities and how they interact, in Mermaid diagrams, the paths to your Log Analytics token, and what would close them |
+| [TODO.md](TODO.md) | What's left to do on the factory and its experiments, and who does each step |
 | [transcript_steve.txt](transcript_steve.txt) | YouTube's auto-generated transcript of the AWS talk [*See how agent swarms built AI-native sheets and slides in AWS Quick*](https://youtu.be/ZvleA7rUqzs), by Steve and Pedrum |
 
 ## Other third-party material

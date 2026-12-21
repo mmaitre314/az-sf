@@ -223,7 +223,11 @@ By STRIDE category: spoofing, tampering, repudiation, information disclosure, de
 
 In order of value for the effort:
 
-1. **Make deploys wait for you.** Put the deploy job in a GitHub environment, say `swa-poc`. Allow only main to use it, and make you its required reviewer. Then change the deployer's federated credential to `…:environment:swa-poc`. After that, neither a Claude Code session nor a new workflow on main can deploy without your click. Claude Code can't set up environments from here, so that step is yours. It can then change the workflow and the credential. This addresses threats 1 and 2.
+1. **Make deploys wait for you.** Put the deploy job in a GitHub environment, say `swa-poc`. Allow only main to use it, and make you its required reviewer. Then change the deployer's federated credential to `…:environment:swa-poc`. After that, a new workflow on main can't deploy without your click. A Claude Code session might still get past it, for two reasons:
+   - Its GitHub access acts as you. GitHub records the runs it starts as yours, so it may be able to approve them through GitHub's API. Having it try once to reject a waiting run would tell.
+   - With Owner, or even Contributor, it can point the credential back at main. Recommendation 2 watches for that.
+
+   Claude Code can't set up environments from here, so that step is yours. It can then change the workflow and the credential. This addresses threats 1 and 2.
 2. **Narrow Claude Code's service principal, and watch it.** This addresses threats 4 and 14.
    - Replace Owner with Contributor, plus Role Based Access Control Administrator limited by a condition to the roles that the templates assign. It then can't give anyone else a role. Creating the custom publisher role would be yours to do, once, like the sign-in app.
    - Contributor can still rewrite federated credentials and read the deployment token. So set activity log alerts on federated credential changes, role assignments, and `listSecrets` and `resetapikey` calls to the sites.
@@ -237,11 +241,14 @@ In order of value for the effort:
 
 You could also require pull requests on main with a ruleset, but Claude Code commits to main directly by design. The first recommendation protects the deploy without changing that.
 
+[TODO.md](TODO.md) tracks these steps and who does each.
+
 ## What isn't covered or verified
 
 - **The sign-in app isn't deployed yet.** Its behavior here comes from [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) and Microsoft's documentation: the assignment check, the consent prompt and the lifetimes weren't observed.
 - **Whose account holds Owner.** One user account holds Owner of the subscription, which is presumably yours. Its ID wasn't compared with your sign-in.
 - **GitHub's settings.** Claude Code can't read main's branch protection or the repository's Actions settings. The repository has no rulesets.
+- **Approvals.** Whether Claude Code's GitHub access can approve a run that waits for an environment's reviewer is untested.
 - **The deployment token.** Whether factory-swa-mi still takes it under the AzureAccessToken policy is untested.
 - **The functions' identity endpoint.** What it gives is untested.
 - **Out of scope:** the dashboard on Container Apps, your devices, and the security of Microsoft's and GitHub's own services.
