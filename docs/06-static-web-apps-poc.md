@@ -21,9 +21,9 @@ Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API on 2026-12
   - The built-in Entra sign-in lets in anyone with a Microsoft account. You can keep pages to people you invite to a role, but limiting the sign-in itself to your tenant needs the Standard plan, at $9 a month.
   - The built-in sign-in takes GitHub accounts too, and the Free plan has no full way to turn that off. The route that Microsoft documents for blocking a provider, which this site uses, matches the path in lower case only: `/.auth/login/GitHub` still leads to GitHub. A GitHub account would get nothing here but a page that shows who it is.
   - The built-in sign-in also gives the page no token for Azure.
-  - MSAL signs you in to your own app registration, which lets in only you, and Global Administrators, who skip its assignment check. The page then gets the runs from the runs API, a Logic App that reads Log Analytics as its own managed identity. Your token is good for that API alone, which answers with what the dashboard shows and nothing else, and only to you. A browser test runs that with the real MSAL against fakes of Entra and the runs API.
+  - MSAL signs you in to your own app registration, which lets in only you, and Global Administrators, who skip its assignment check. The page then gets the runs from the runs API, a Logic App that reads Log Analytics as its own managed identity. Your token is good for the factory's API alone, an app registration whose tokens every Logic App that serves the page takes. The runs API, the first of them, answers with what the dashboard shows and nothing else, and only to you. A browser test runs that with the real MSAL against fakes of Entra and the runs API.
 - **A Logic App serves the page's data with Entra and no key.** On the Consumption plan, it costs nothing while idle. Tested from Azure, it answered browsers' CORS preflights itself, refused calls with no token or a token for another audience, ran for a token that matched its policy, and kept its signed URL off. See [The runs API](#the-runs-api).
-- **Keep the dashboard on Container Apps.** It deploys through ARM with Entra, which is documented, and it locks out everyone but you. What's worth keeping from this proof of concept is the runs API: fixed queries behind a token that's good for nothing else. It doesn't need Static Web Apps.
+- **Keep the dashboard on Container Apps.** It deploys through ARM with Entra, which is documented, and it locks out everyone but you. What's worth keeping from this proof of concept is the runs API: fixed queries behind a token that's good for the factory's APIs and nothing else. It doesn't need Static Web Apps.
 - **Status:**
   - Two sites exist on the Free plan: factory-swa-poc, under the GitHub policy, with no files, and factory-swa-mi, under the AzureAccessToken policy, which serves the page and its three functions.
   - The page passed its checks in a local browser, with Azure mocked. On factory-swa-mi, it says that sign-in isn't set up until you deploy its sign-in app and swa-poc.bicep runs again: see [On the site](#on-the-site).
@@ -36,7 +36,7 @@ Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API on 2026-12
 | File | What it is |
 |---|---|
 | [infra/swa-poc.bicep](../infra/swa-poc.bicep) | Two Free sites in westus2: factory-swa-poc, linked to this repository, and factory-swa-mi, for the AzureAccessToken policy. Also the managed identity that factory-swa-mi trusts, which trusts this repository's runs on main in turn, and its one role: a custom role, on factory-swa-mi, that can only upload to the site and read it. The runs API, a Logic App in the resource group's region, whose managed identity reads factory-logs. And factory-swa-mi's settings, which tell the page which tenant, app and scope to use and where the runs API is, with the IDs from the sign-in app. Claude deploys it, as often as needed |
-| [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | Two app registrations that only you may use: the page's, and the runs API's, with one scope, `Runs.Read`. The page declares the permissions it asks for, `Runs.Read` and sign-in on Microsoft Graph, and the template grants none of them: you consent when you first sign in. It records the apps' IDs and your object ID in tags on the resource group, where swa-poc.bicep finds them, and changes nothing on the site. You deploy it, once, because creating an app registration takes Microsoft Graph permissions |
+| [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | Two app registrations that only you may use: the page's, and the factory API's, whose tokens every Logic App that serves the page takes, with one permission, `access_as_user`. The page declares the permissions it asks for, that one and sign-in on Microsoft Graph, and the template grants none of them: you consent when you first sign in. The page asks for the API's `.default` scope, which gets what you granted. It records the apps' IDs and your object ID in tags on the resource group, where swa-poc.bicep finds them, and changes nothing on the site. You deploy it, once, because creating an app registration takes Microsoft Graph permissions |
 | [poc/swa/site/](../poc/swa/site/) | The dashboard as a static page ([app.js](../poc/swa/site/app.js)), two pages that show the site's own sign-in and roles, and [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json): routes, roles, Microsoft's documented block on GitHub's built-in sign-in, and a strict Content Security Policy |
 | [poc/swa/test/](../poc/swa/test/) | A browser test of the page's sign-in and its call to the runs API, with the real MSAL against fakes of Entra and the runs API. [factory/checks.sh](../factory/checks.sh) runs it where Node and Playwright are installed |
 | [poc/swa/api/](../poc/swa/api/) | Three managed functions: the page's settings, who the site says you are, and what the functions run on |
@@ -58,20 +58,21 @@ On each visit, the page tries the silent ways to get a token one at a time, so t
 
 Details:
 
-- **The token is good for the runs API only.** The page asks for the runs API's one scope, `Runs.Read`. The API runs the dashboard's two queries, which are fixed in [infra/swa-poc.bicep](../infra/swa-poc.bicep), and returns the rows. So the token can't send a query of its own or read anything else. Until 2026-12-21, the page asked for `Data.Read` on Log Analytics instead, which reads every workspace your account can read. An ARM token would have worked too, since ARM allows browser calls, but it carries all of your Azure rights, which for the owner means Owner.
+- **The token is good for the factory's API only.** The page asks for the API's `.default` scope, which gets what you granted the page on it: its one permission, `access_as_user`. The runs API, its first Logic App, runs the dashboard's two queries, which are fixed in [infra/swa-poc.bicep](../infra/swa-poc.bicep), and returns the rows. So the token can't send a query of its own or read anything else. Until 2026-12-21, the page asked for `Data.Read` on Log Analytics instead, which reads every workspace your account can read. An ARM token would have worked too, since ARM allows browser calls, but it carries all of your Azure rights, which for the owner means Owner.
+- **One token for all the factory's APIs.** The page asks for `.default` rather than a permission by name, so adding a Logic App takes no change to the page, the app registrations or your consent: only the same policy on it, and its host in the page's Content Security Policy. The API keeps one permission because Entra gives a token for an API only to an app that declares a permission on it (error AADSTS650057). The other side: a token gets what all the APIs return, so each new one widens what a stolen token gets.
 - **Log Analytics takes browser calls too,** which the page relied on before the runs API. From an Azure container, the query API answered a CORS preflight with 204 and `Access-Control-Allow-Origin: *`. It allows POST and the `Authorization` and `Content-Type` headers, and its 401 answers carry the same header. That was true at both `api.loganalytics.io` and `api.loganalytics.azure.com`.
 - **MSAL 5 needs a redirect page.** Microsoft Entra sends the response to [redirect.html](../poc/swa/site/redirect.html), whose bridge script hands it to the window that asked:
   - after a redirect, it goes back to that page;
   - from a hidden iframe or a popup, it posts the response to the page.
 - **Tokens stay in the browser until it closes.** The cache is in `localStorage`, so the site's tabs share it, and MSAL encrypts it with a key kept in a session cookie. The tokens stop working when the browser session ends. "Forget my tokens in this browser" clears the cache.
-- **The page shows identifiers to anyone who loads it.** `/api/config` returns the tenant ID, the page's client ID, the runs API's scope, which contains the tenant ID, and the runs API's address. Every single-page app that uses MSAL shows the first two. None of them is a credential: the address takes a call only with a matching token. They stay out of this repository: swa-poc.bicep stores them as the site's app settings.
+- **The page shows identifiers to anyone who loads it.** `/api/config` returns the tenant ID, the page's client ID, the factory API's scope, which contains the tenant ID, and the runs API's address. Every single-page app that uses MSAL shows the first two. None of them is a credential: the address takes a call only with a matching token. They stay out of this repository: swa-poc.bicep stores them as the site's app settings.
 
 ### Tested locally
 
 [poc/swa/test/msal-runs-api.test.js](../poc/swa/test/msal-runs-api.test.js) runs the page in Chromium with the real MSAL and no Azure. A local server sends the site's files with the config file's headers, and a stand-in `/api/config`. A fake Microsoft Entra and a fake runs API answer for Entra's host and for the Logic Apps host that the Content Security Policy allows, and check what the real ones would:
 
-- **Entra:** the app's client ID, the redirect URI, PKCE with S256, codes that work once, the nonce in the ID token, the runs API's scope, and silent sign-in (`prompt=none`) only once there's a session.
-- **The runs API:** GET only, and a token that the fake Entra issued, still valid, whose `iss`, `aud`, `azp`, `scp` and `oid` match the policy, as Logic Apps checks them. Its answers carry the CORS headers that Logic Apps sent from Azure. The runs come from [dashboard/sample.json](../dashboard/sample.json).
+- **Entra:** the app's client ID, the redirect URI, PKCE with S256, codes that work once, the nonce in the ID token, the factory API's `.default` scope, and silent sign-in (`prompt=none`) only once there's a session. Its answers list the permission granted, and `.default` as asked.
+- **The runs API:** GET only, and a token that the fake Entra issued, still valid, whose `iss`, `aud`, `azp` and `oid` match the policy, as Logic Apps checks them. Its answers carry the CORS headers that Logic Apps sent from Azure. The runs come from [dashboard/sample.json](../dashboard/sample.json).
 
 It goes through each way the page gets a token:
 
@@ -82,15 +83,17 @@ It goes through each way the page gets a token:
 | A reload | Uses the access token cached in the browser, without calling Entra |
 | An Entra session | Signs in through the hidden iframe |
 | A token with less than five minutes left | Gets a new one with the refresh token |
+| Entra's answers don't list `.default` | Doesn't find its cached token, so each load gets a new one with the refresh token: one more trip to Entra |
 | The runs API takes another account's tokens only | Says that the API answered 403, and whose tokens it takes |
 | The runs API can't read Log Analytics | Says that the API answered 502, and why |
 
 It also checks that `/api/config` hands the page the four fields it reads, and answers 503 while any is missing, and that the Content Security Policy lets the page connect to the site, Entra and the runs API only.
 
-The test fails if the page asks for any scope besides `Runs.Read` on the runs API, or on a script error, a Content Security Policy violation or a request to any other host. The one console message it lets through is Chromium's warning about MSAL's own sandboxed iframe. To check that it catches mistakes, the page was broken one way at a time, and the test failed each time:
+The test fails if the page asks for any scope besides the factory API's `.default`, or on a script error, a Content Security Policy violation or a request to any other host. The one console message it lets through is Chromium's warning about MSAL's own sandboxed iframe. To check that it catches mistakes, the page was broken one way at a time, and the test failed each time:
 
 - before the runs API: a wrong scope, an extra scope, a wrong redirect URI, no Entra in `frame-src`, no Log Analytics in `connect-src`, a redirect page that doesn't hand the response back, and a token cache that doesn't outlast a reload;
-- on 2026-12-21, after it: a wrong scope, an extra scope, a call without the token, a POST, the wrong field for the API's address, no runs API in `connect-src`, and Log Analytics left in it.
+- on 2026-12-21, after it: a wrong scope, an extra scope, a call without the token, a POST, the wrong field for the API's address, no runs API in `connect-src`, and Log Analytics left in it;
+- the same day, after the switch to `.default`: the permission asked for by name, and the fake Entra's answers without `.default` where the test expects them with it, and the reverse.
 
 [factory/checks.sh](../factory/checks.sh) runs it when Node and Playwright with Chromium are installed, and skips it otherwise:
 
@@ -132,7 +135,8 @@ Deployed to factory-swa-mi on 2026-12-13, then fetched from a container in Azure
 Who may call it:
 
 - **No signed URL.** A Request trigger's URL carries a shared access signature by default: a key that lets anyone who has the URL call the workflow. The template turns signatures off with `accessControl.triggers.sasAuthenticationPolicy`, which Microsoft documents for Consumption workflows. The published resource type doesn't have the property yet, so Bicep warns about it, and the template silences that one warning. Azure kept the setting. The page calls the workflow's `accessEndpoint` plus `/triggers/manual/paths/invoke?api-version=2016-10-01`, so nothing calls `listCallbackUrl`, which returns a signed URL.
-- **An Entra policy.** Logic Apps checks the token's signature, and compares each claim in the policy as a whole string. A call runs only if all of them match: `iss` is your tenant's v2.0 issuer, `aud` is the runs API's client ID, `azp` the page's, `scp` is `Runs.Read`, and `oid` is your object ID. Until you deploy the sign-in app, the IDs are placeholders that no token matches.
+- **An Entra policy.** Logic Apps checks the token's signature, and compares each claim in the policy as a whole string. A call runs only if all of them match: `iss` is your tenant's v2.0 issuer, `aud` is the factory API's client ID, `azp` the page's, and `oid` is your object ID. Until you deploy the sign-in app, the IDs are placeholders that no token matches.
+- **Not the permissions.** The policy doesn't compare `scp`. The page asks for `.default`, so `scp` lists every permission granted on the API, and a whole-string match would fail once there are two. `azp` covers it: the page's app registration has no secret, so all of its tokens are a signed-in person's, and none is the app's own.
 - **Your object ID closes a gap.** Both app registrations require assignment, and only you are assigned, but Global Administrators skip that check. The `oid` claim keeps them out of the runs API all the same.
 - **The run history keeps no token.** Logic Apps leaves the `Authorization` header out of the trigger's outputs unless a workflow asks for it. The history does keep each answer, the runs and their costs, for 90 days by default, for anyone who can read the Logic App's runs.
 
@@ -150,6 +154,7 @@ Tested on 2026-12-21 from a container in Azure, as the agents' managed identity.
 - **The run took 3.8 seconds:** the workflow's first, with both queries and the identity's first tokens. Later runs weren't timed.
 - **It costs about nothing.** Each page load runs five built-in operations: the trigger, the scope, two HTTP calls and the response. The Consumption plan includes several thousand built-in executions free each month, per subscription, and bills each one past that.
 - **The page's Content Security Policy names the Logic App's host,** `prod-46.eastus.logic.azure.com`, rather than every Logic App. A new Logic App can get another host, and then the policy must follow.
+- **More APIs take the same token.** Another Logic App takes the page's tokens with the same policy, with no new app registration or consent. In [infra/swa-poc.bicep](../infra/swa-poc.bicep), that's `callerPolicies`, and its host goes in the page's Content Security Policy.
 
 ## Deploying without a key
 
@@ -270,7 +275,7 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 |---|---|---|
 | Deploys with | Bicep, through ARM, with Entra | The Static Web Apps client: a deployment token; under the GitHub policy, GitHub's ID token from a workflow named after the site; or under the undocumented AzureAccessToken policy, an Entra token for an identity with publish access on the site |
 | Sign-in | Easy Auth with your own app registration: only you, and Global Administrators, who skip its assignment check | MSAL in the page with your own app registration: the same, but the runs API takes only your tokens. The site's built-in sign-in would let in any Microsoft account |
-| Who reads Log Analytics | The app's managed identity, on the server | The runs API's managed identity, for a token of yours that's good for that API only |
+| Who reads Log Analytics | The app's managed identity, on the server | The runs API's managed identity, for a token of yours that's good for the factory's API only |
 | First visit after a quiet spell | About 13 seconds of cold start, from the dashboard's logs | No wait for the files. The functions weren't measured. The runs API's first run took 3.8 seconds, with both queries |
 | Cost | About $0, scaled to zero | $0 on Free, and the runs API's operations, within its free monthly allowance |
 | Code | One Python file | Static HTML and JavaScript, plus 318 KB of MSAL, and the runs API's workflow in Bicep |
@@ -278,20 +283,21 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 ## Recommendation
 
 - **Keep the dashboard on Container Apps.** Static Web Apps' strengths don't matter much for a dashboard with one viewer: a global network, preview environments and built-in sign-in for many people. Its deploys are built around a long-lived key. The keyless route that works, the AzureAccessToken policy, is undocumented and set through a preview API version, so it could change without notice, and its errors are misleading.
-- **Keep the runs API, if anything.** A Logic App that runs fixed queries as its own identity, for a token that's good for nothing else, costs about nothing and works for a page on any host. GitHub Pages, for example, deploys with GitHub's ID token and needs nothing from Azure. That's untested here, as is the round trip with your own token.
+- **Keep the runs API, if anything.** A Logic App that runs fixed queries as its own identity, for a token that's good for the factory's APIs and nothing else, costs about nothing and works for a page on any host. GitHub Pages, for example, deploys with GitHub's ID token and needs nothing from Azure. That's untested here, as is the round trip with your own token.
 
 ## Steps for the owner
 
 The page and its functions are on factory-swa-mi, and the workflow deploys them from GitHub. To sign in to the page:
 
-1. **Deploy the sign-in app,** which registers the page and the runs API with Microsoft Entra, and records their IDs and yours in tags on the resource group:
+1. **Deploy the sign-in app,** which registers the page and the factory's API with Microsoft Entra, and records their IDs and yours in tags on the resource group:
 
    ```bash
    az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" --template-file infra/swa-poc-signin.bicep
    ```
 
 2. **Deploy infra/swa-poc.bicep again, or ask Claude to.** It finds the IDs in the tags, gives factory-swa-mi the page's settings, and gives the runs API its policy.
-3. **Open the site on your phone.** Its address is in factory-swa-mi's overview in the Azure portal. The first time you sign in, Entra asks you to consent to what the page declares: reading the factory's runs, and signing you in. Both apps require assignment, and Entra doesn't let anyone consent for just themselves to such an app, so tick *Consent on behalf of your organization*. The grant covers those permissions only. The apps still let in only you and Global Administrators, whom the runs API refuses.
+3. **Open the site on your phone.** Its address is in factory-swa-mi's overview in the Azure portal. The first time you sign in, Entra asks you to consent to what the page declares: calling the factory's APIs as you, and signing you in. Both apps require assignment, and Entra doesn't let anyone consent for just themselves to such an app, so tick *Consent on behalf of your organization*. The grant covers those permissions only. The apps still let in only you and Global Administrators, whom the runs API refuses.
+4. **Reload the page.** Under *How you were signed in*, *Token from* should say *access token cached in this browser*. If it says the refresh token, Entra's answers don't list `.default`, and each load makes one more trip to Entra: tell Claude.
 
 To deploy the page again, run the workflow from the Actions tab, or with `gh workflow run swa-poc.yml`. It signs in only from main, the one branch that the identity's federated credential trusts. It reads the deployer identity's IDs from two repository secrets, so that the public log masks them, set from the repository's folder with:
 
@@ -307,7 +313,7 @@ To report the AzureAccessToken policy's misleading errors, run [the repro](../po
 
 factory-swa-poc, the GitHub policy's site, has no files and no use left unless you finish that route, which would publish its address.
 
-To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-swa-mi` static sites, the `factory-swa-poc-api` Logic App, the `factory-swa-poc-deployer` managed identity, and then the custom role `Static Web Apps publisher (<resource group>)`, under the resource group's *Access control (IAM)* > *Roles*. Deleting the Logic App leaves its role assignment on factory-logs behind, for an identity that no longer exists: delete that too. Also delete the two app registrations, *Factory dashboard (Static Web Apps proof of concept)* and *Factory runs API (Static Web Apps proof of concept)*, if you deployed them, the resource group's four `factory-swa-poc-` tags, and the two repository secrets. They cost nothing while they wait.
+To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-swa-mi` static sites, the `factory-swa-poc-api` Logic App, the `factory-swa-poc-deployer` managed identity, and then the custom role `Static Web Apps publisher (<resource group>)`, under the resource group's *Access control (IAM)* > *Roles*. Deleting the Logic App leaves its role assignment on factory-logs behind, for an identity that no longer exists: delete that too. Also delete the two app registrations, *Factory dashboard (Static Web Apps proof of concept)* and *Factory API (Static Web Apps proof of concept)*, if you deployed them, the resource group's four `factory-swa-poc-` tags, and the two repository secrets. They cost nothing while they wait.
 
 ## What isn't verified
 
@@ -315,8 +321,9 @@ The page is on factory-swa-mi, but only fetched while signed out, so none of the
 
 - the built-in sign-in and roles, and whether a GitHub sign-in through a path in another case completes;
 - the round trip to Microsoft Entra, which needs the sign-in app;
-- whether Microsoft Graph takes the runs API's identifier URI, `api://<tenant ID>/<name>`, under your tenant's app management policy;
-- whether Entra gives the page a token whose claims match the runs API's policy: version 2.0, with `azp`, `scp` and `oid` as the template expects. The policy was tested with a managed identity's token only;
+- whether Microsoft Graph takes the factory API's identifier URI, `api://<tenant ID>/<name>`, under your tenant's app management policy;
+- whether Entra gives the page a token whose claims match the runs API's policy: version 2.0, with `azp` and `oid` as the template expects. The policy was tested with a managed identity's token only;
+- whether Entra's answers list `.default` along with the permission it grants. The fake Entra's do, and only then does MSAL find the cached token on a reload. If Entra's don't, each load gets a new token with the refresh token, which the test shows still works;
 - a real query from a phone.
 
 On the deploy side:

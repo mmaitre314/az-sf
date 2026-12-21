@@ -22,7 +22,7 @@ The first two items are best done before you sign in to the page. Until you do, 
   - Nothing uses the token: the workflow deploys with the deployer's Entra token.
   - A reset makes any copy stop working, which addresses threat 3.
 - [ ] **Deploy the page's sign-in app.** You, once.
-  - It registers two apps in Microsoft Entra, the page's and the runs API's, which takes Microsoft Graph rights that Claude's service principal doesn't have. Only the person who deploys it can sign in, and the runs API takes only their tokens.
+  - It registers two apps in Microsoft Entra, the page's and the factory API's, which takes Microsoft Graph rights that Claude's service principal doesn't have. Only the person who deploys it can sign in, and the runs API takes only their tokens.
   - Azure Cloud Shell (Bash) is already signed in as you, and needs only this one file:
 
     ```bash
@@ -35,8 +35,8 @@ The first two items are best done before you sign in to the page. Until you do, 
 
   Then:
   1. Claude deploys infra/swa-poc.bicep again. Its `signInReady` output turns true once it finds the apps' IDs and yours in the resource group's tags.
-  2. You open the site on your phone and sign in. Its address is in factory-swa-mi's overview in the Azure portal. The first time, Entra asks you to consent to what the page declares: reading the factory's runs, and signing you in. Both apps require assignment, and Entra doesn't let anyone consent for just themselves to such an app, so tick *Consent on behalf of your organization*. The grant covers those permissions only.
-  3. Check that the page lists the factory's runs. That's the round trip to Entra and the runs API that the [browser test](../poc/swa/test/msal-runs-api.test.js) only fakes, and the first token of yours that the runs API sees.
+  2. You open the site on your phone and sign in. Its address is in factory-swa-mi's overview in the Azure portal. The first time, Entra asks you to consent to what the page declares: calling the factory's APIs as you, and signing you in. Both apps require assignment, and Entra doesn't let anyone consent for just themselves to such an app, so tick *Consent on behalf of your organization*. The grant covers those permissions only.
+  3. Check that the page lists the factory's runs. That's the round trip to Entra and the runs API that the [browser test](../poc/swa/test/msal-runs-api.test.js) only fakes, and the first token of yours that the runs API sees. Then reload: under *How you were signed in*, *Token from* should say *access token cached in this browser*. If it says the refresh token, tell Claude: Entra's answers don't list `.default`, and each load makes one more trip to Entra.
 - [ ] **Decide whether the proof of concept stays.** [docs/06](06-static-web-apps-poc.md) recommends keeping the dashboard on Container Apps.
   - **To keep it,** Claude cleans it up, which addresses threats 7, 9, 11 and 12:
     - it deletes factory-swa-poc, the empty site from the GitHub-policy experiment;

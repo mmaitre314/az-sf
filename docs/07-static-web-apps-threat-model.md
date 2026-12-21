@@ -2,13 +2,13 @@
 
 **Question:** Which identities can act on the dashboard's Static Web Apps proof of concept ([docs/06](06-static-web-apps-poc.md)), how do they interact, and where is it weak?
 
-Researched with Claude on 2026-12-21, from the repository and from Azure as they stood that day, and updated the same day for the runs API, which took the page's token from Log Analytics. Roles, settings and the products' behavior change, so check them before relying on this.
+Researched with Claude on 2026-12-21, from the repository and from Azure as they stood that day, and updated the same day for the runs API, which took the page's token from Log Analytics, and for the factory API whose tokens it takes. Roles, settings and the products' behavior change, so check them before relying on this.
 
 ## Short answer
 
 - **There's no secret in the design.** The page is a public client that signs in with PKCE. GitHub deploys through a federated credential. The runs API, a Logic App, takes a call only with an Entra token, has its signed URL turned off, and reads Log Analytics as its own managed identity. Nothing reads or uses the site's deployment token, which is a key.
-- **The sign-in is tight.** The two app registrations, the page's and the runs API's, let in one person, you, from your tenant only. Global Administrators skip their assignment check, but the runs API also checks your object ID. The page's token is good for the runs API alone, which answers with what the dashboard shows.
-- **The risk sits in what the site serves, and it's smaller than it was.** Any code on the site's address can get a token as you, the way the page does: MSAL keeps your tokens in the browser, for that address. That token gets the dashboard's runs and costs, and nothing else. Until 2026-12-21, it was a Log Analytics token that read every workspace your account can read. Each token lasts about an hour, and the refresh token renews it for 24 hours. So whoever can change the site's files can see what the dashboard shows, change what you see, or put a consent screen for more in front of you, the next time you open the page. That's:
+- **The sign-in is tight.** The two app registrations, the page's and the factory API's, let in one person, you, from your tenant only. Global Administrators skip their assignment check, but the runs API also checks your object ID. The page's token is good for the factory's API alone, whose one Logic App so far, the runs API, answers with what the dashboard shows.
+- **The risk sits in what the site serves, and it's smaller than it was.** Any code on the site's address can get a token as you, the way the page does: MSAL keeps your tokens in the browser, for that address. That token gets what the factory API's Logic Apps return, today the dashboard's runs and costs, and nothing else. Until 2026-12-21, it was a Log Analytics token that read every workspace your account can read. Each token lasts about an hour, and the refresh token renews it for 24 hours. So whoever can change the site's files can see what the dashboard shows, change what you see, or put a consent screen for more in front of you, the next time you open the page. That's:
   - you and Claude Code sessions, which push to main directly and can start the deploy workflow;
   - any job on main that asks for GitHub's ID token outside a GitHub environment: it signs in as the deployer, just like the deploy job;
   - Owner or Contributor on the resource group or above: you, and the service principal of Claude Code's cloud environment, which is Owner;
@@ -29,22 +29,22 @@ Researched with Claude on 2026-12-21, from the repository and from Azure as they
 
 | Asset | Why it matters |
 |---|---|
-| Your tokens | The page holds an access token for the runs API, as you, and a refresh token that renews it. They get the dashboard's data and nothing else, unless you consent to more |
+| Your tokens | The page holds an access token for the factory's API, as you, and a refresh token that renews it. They get what the API's Logic Apps return, today the dashboard's data, and nothing else, unless you consent to more |
 | What the site serves | Code on the site's address can get those tokens, and it decides what you see |
 | The runs API | Its managed identity can read all of factory-logs, and its workflow decides which queries run and whose tokens it takes |
 | The factory's run data | Runs, costs and outcomes. It's not very sensitive, but its integrity matters, because the page shows it |
 | The Azure resources | The site and its settings, the runs API, the deployer identity and what it trusts, and the role assignments |
-| Identifiers | The tenant ID, the page's client ID, and the runs API's scope and address, which `/api/config` gives anyone once sign-in is set up. They aren't credentials |
+| Identifiers | The tenant ID, the page's client ID, the factory API's scope, and the runs API's address, which `/api/config` gives anyone once sign-in is set up. They aren't credentials |
 
 ## Identities
 
 | Identity | Kind | Proves itself with | Can | Can't |
 |---|---|---|---|---|
 | You | Entra user | Your Entra sign-in | Manage everything in the subscription, as Owner. Sign in to the page and call the runs API: you're the only user the apps let in, Global Administrators aside, and the one the runs API names. Administer the repository | |
-| The page, in your browser | MSAL, as a public client | An authorization code with PKCE, as you | Call the runs API as you | Get a token for another API without a new consent screen: it asks only for `Runs.Read` and sign-in |
+| The page, in your browser | MSAL, as a public client | An authorization code with PKCE, as you | Call the factory API's Logic Apps as you, the runs API among them | Get a token for another API, or another permission, without a new consent screen: it asks only for the factory API's `.default`, which gets what you granted, and sign-in |
 | The page's app registration | Entra app registration, for a single-page app | Nothing: a public client has no secret | Let Entra issue the page tokens, for you, within what you've consented to. It declares what the page asks for, but that list doesn't stop a page from asking for more | Let anyone else in: it requires assignment, and only you are assigned. Global Administrators skip that check |
-| The runs API's app registration | Entra app registration, with one scope, `Runs.Read` | Nothing: it only names the API | Be the audience of the page's tokens for the runs API | Have tokens issued for anyone but you and Global Administrators: it requires assignment too |
-| The runs API (factory-swa-poc-api) | Logic App on the Consumption plan, with a system-assigned managed identity | Its managed identity's token, to Log Analytics. Callers prove themselves to it with an Entra token | Read factory-logs, as Log Analytics Reader, and run the dashboard's two queries for a caller whose token matches its policy: your tenant, its audience and scope, the page as the client, and your object ID | Take a call with a signed URL, which is off, or without a matching token. Read other workspaces |
+| The factory API's app registration | Entra app registration, with one permission, `access_as_user` | Nothing: it only names the API | Be the audience of the page's tokens, for every Logic App that serves the page | Have tokens issued for anyone but you and Global Administrators: it requires assignment too |
+| The runs API (factory-swa-poc-api) | Logic App on the Consumption plan, with a system-assigned managed identity | Its managed identity's token, to Log Analytics. Callers prove themselves to it with an Entra token | Read factory-logs, as Log Analytics Reader, and run the dashboard's two queries for a caller whose token matches its policy: your tenant, its audience, the page as the client, and your object ID | Take a call with a signed URL, which is off, or without a matching token. Read other workspaces |
 | factory-swa-poc-deployer | User-assigned managed identity | GitHub's ID token, through a federated credential | Upload to factory-swa-mi and read it, through a custom role on that site only | Read the deployment token, change the site's settings, or touch anything else |
 | The deploy job ([swa-poc.yml](../.github/workflows/swa-poc.yml)) | GitHub Actions job on main, started by hand | GitHub's ID token, with the subject `repo:mmaitre314@8584604/az-sf@1494268157:ref:refs/heads/main` | Sign in as the deployer | Sign in from another branch, a pull request, a fork, or a repository that takes this name later |
 | Claude Code sessions | AI agents in Anthropic's cloud | The environment's proxy, which holds Azure credentials, and your GitHub connection | Push to main, start workflows, and deploy Bicep through ARM | See the service principal's credential |
@@ -85,7 +85,7 @@ flowchart LR
 
   subgraph entra["Microsoft Entra ID: your tenant"]
     app["Page's app<br/>public client, PKCE<br/>only you assigned"]:::identity
-    apiapp["Runs API's app<br/>scope Runs.Read<br/>only you assigned"]:::identity
+    apiapp["Factory API's app<br/>one permission, access_as_user<br/>only you assigned"]:::identity
     deployer["factory-swa-poc-deployer<br/>managed identity"]:::identity
     agents["factory-agents<br/>managed identity"]:::identity
   end
@@ -103,7 +103,7 @@ flowchart LR
   app -.->|"IDs"| tag
   apiapp -.->|"IDs"| tag
   tag -.->|"the claims its policy checks"| runsapi
-  page -->|"signs in as you,<br/>for Runs.Read"| app
+  page -->|"signs in as you,<br/>for the API's .default"| app
   page -->|"files, /api/config"| site
   page -->|"GET, with your token"| runsapi
   runsapi -->|"two fixed queries,<br/>as its own identity"| logs
@@ -136,12 +136,12 @@ sequenceDiagram
   You->>Page: open the site
   Page->>Site: get the files, MSAL included, from the site only, as the CSP requires
   Page->>Site: GET /api/config
-  Site-->>Page: tenant ID, the page's client ID, the runs API's scope and address
-  Page->>Entra: authorize, with the client ID, a PKCE challenge, /redirect.html and Runs.Read
+  Site-->>Page: tenant ID, the page's client ID, the factory API's scope, the runs API's address
+  Page->>Entra: authorize, with the client ID, a PKCE challenge, /redirect.html and the API's .default
   Note over Entra: Only you are assigned to the apps, so anyone<br/>else stops here, Global Administrators aside
   Entra-->>Page: authorization code, through /redirect.html
   Page->>Entra: the code and the PKCE verifier
-  Entra-->>Page: access token for the runs API, about 1 hour<br/>refresh token, 24 hours
+  Entra-->>Page: access token for the factory's API, about 1 hour<br/>refresh token, 24 hours
   Note over Page: MSAL keeps both in localStorage,<br/>under the site's address
   Page->>Api: GET, with the access token
   Note over Api: Issuer, audience, client, scope and<br/>object ID must all match its policy
@@ -176,7 +176,7 @@ sequenceDiagram
 
 ## Paths to your token
 
-Everything that leads to new code on the site's address leads to your token. Since the runs API, that token gets only what the dashboard shows, but the same code can also ask you to consent to more. Dashed arrows are blocked or narrowed today.
+Everything that leads to new code on the site's address leads to your token. Since the runs API, that token gets only what the factory API's Logic Apps return, today what the dashboard shows, but the same code can also ask you to consent to more. Dashed arrows are blocked or narrowed today.
 
 ```mermaid
 flowchart TB
@@ -184,7 +184,7 @@ flowchart TB
   classDef step fill:#fef7e0,stroke:#b06000,color:#4a2800
   classDef entry fill:#f1f3f4,stroke:#5f6368,color:#202124
 
-  goal["A token as you for the runs API,<br/>or a consent screen that asks for more"]:::goal
+  goal["A token as you for the factory's API,<br/>or a consent screen that asks for more"]:::goal
   origin["Code running on the site's address<br/>asks MSAL for a token, as the page does"]:::step
   upload["New files on factory-swa-mi"]:::step
   inject["Script injected into the page"]:::step
@@ -216,12 +216,12 @@ By STRIDE category: spoofing, tampering, repudiation, information disclosure, de
 
 | # | Category | Threat | What's in place | Risk left |
 |---|---|---|---|---|
-| 1 | Elevation, disclosure | New code on the site takes a token as you, or asks you for more than `Runs.Read` through your own app's consent screen | Only the deployer, Owners and Contributors of the resource group or the subscription, and the deployment token can change the files. The deployer's role covers this one site. The token gets only what the dashboard shows | **Medium-low.** Nothing requires a review on main, and Claude Code sessions can push to it and start the workflow. A consent screen for anything beyond the permissions the page declares is the sign to stop |
+| 1 | Elevation, disclosure | New code on the site takes a token as you, or asks you for more than the page declares through your own app's consent screen | Only the deployer, Owners and Contributors of the resource group or the subscription, and the deployment token can change the files. The deployer's role covers this one site. The token gets only what the factory API's Logic Apps return, today what the dashboard shows | **Medium-low.** Nothing requires a review on main, and Claude Code sessions can push to it and start the workflow. A consent screen for anything beyond the permissions the page declares is the sign to stop |
 | 2 | Spoofing | A job other than swa-poc.yml signs in as the deployer | The subject names the repository by its IDs and pins main. Tokens from pull requests and forks don't match | **Medium-low.** Any job on main that asks for an ID token outside an environment matches, including a future one that a new issue starts, which anyone can open |
 | 3 | Elevation | The deployment token deploys without Entra | This project has never read it: [AGENTS.md](../AGENTS.md) forbids it. The activity log records each read | **Low-medium.** It exists and never expires, and whether the AzureAccessToken policy refuses it is untested |
 | 4 | Tampering | A Claude Code session, misled by text it reads, changes the site, the deployer's trust or the roles | The proxy keeps the credential out of the session. Owner covers one resource group only. With no Graph rights, it can't touch the sign-in app | **Medium.** As Owner, it can assign any role in the group and rewrite any federated credential |
 | 5 | Tampering | A compromised deploy client image or GitHub action | The checkout action is pinned to a commit, and the client's image to a digest, since 2026-12-21. The image gets only the deployer's token | **Low.** A new image takes a change to the workflow |
-| 6 | Spoofing | Someone else signs in to the page's app, or gets a token for the runs API | Single-tenant apps, assignment required, only you assigned, PKCE, and one exact redirect URI. Global Administrators skip the assignment check, but the runs API checks your object ID | **Low.** Another Global Administrator can sign in to the page, which then shows nothing |
+| 6 | Spoofing | Someone else signs in to the page's app, or gets a token for the factory's API | Single-tenant apps, assignment required, only you assigned, PKCE, and one exact redirect URI. Global Administrators skip the assignment check, but the runs API checks your object ID | **Low.** Another Global Administrator can sign in to the page, which then shows nothing |
 | 7 | Disclosure | The built-in sign-in lets any Microsoft or GitHub account in | Behind it there's only `me.html`, which shows visitors who they are | **Low.** The GitHub block covers the lowercase path only ([docs/06](06-static-web-apps-poc.md)) |
 | 8 | Tampering | Script injected through run data that issues feed | The page builds its HTML from text only, links only to `https://github.com/`, and its CSP allows only the site's own scripts | **Low** |
 | 9 | Disclosure | `/api/config` and `/api/platform` show identifiers and runtime facts | The IDs aren't credentials, and the runs API's address takes a call only with a matching token. `/api/config` shows none of them until all four are set | **Low** |
@@ -230,11 +230,12 @@ By STRIDE category: spoofing, tampering, repudiation, information disclosure, de
 | 12 | Spoofing | The dormant factory-swa-poc site takes a deploy from a workflow named after it | It's empty and has no settings | **Low.** Content there would get its own address, which the sign-in app doesn't accept, so it can't reach your data |
 | 13 | Denial of service | Traffic uses up the Free plan's bandwidth | The Free plan can't run up a bill | **Low.** The dashboard would go dark |
 | 14 | Repudiation | Changes go unnoticed | The ARM activity log (90 days), Entra's sign-in logs (7 days on Entra ID Free, 30 with P1) and the public Actions logs | **Medium.** Nothing alerts |
-| 15 | Disclosure | Someone takes your unlocked phone, or copies the browser's storage | Access tokens last about an hour, and get only what the dashboard shows. The refresh token lasts 24 hours, and can't renew itself past that | **Low.** It depends on how your phone is locked |
+| 15 | Disclosure | Someone takes your unlocked phone, or copies the browser's storage | Access tokens last about an hour, and get only what the factory API's Logic Apps return, today what the dashboard shows. The refresh token lasts 24 hours, and can't renew itself past that | **Low.** It depends on how your phone is locked |
 | 16 | Tampering, elevation | Someone changes the runs API: its queries, which can read anything in factory-logs, its policy, or its identity's role | Changing a Logic App takes Owner or Contributor on the resource group, who can read the workspace anyway. Its identity is Log Analytics Reader on factory-logs only | **Low-medium.** The same people as threat 4, a misled Claude Code session among them. Nothing alerts |
-| 17 | Spoofing | A call to the runs API with a signed URL, or with a token from another app, user or tenant | Signed URLs are off. The policy compares the issuer, the audience, the client app, the scope and your object ID. From Azure, no token got 401, and a token for another audience 403 | **Low** |
+| 17 | Spoofing | A call to the runs API with a signed URL, or with a token from another app, user or tenant | Signed URLs are off. The policy compares the issuer, the audience, the client app and your object ID. Not the permissions: the client app has no secret, so all its tokens are a person's. From Azure, no token got 401, and a token for another audience 403 | **Low** |
 | 18 | Denial of service | Someone calls the runs API in a loop, to run up the bill or hit its limits | Calls without a matching token are refused before the workflow runs | **Low.** Whether Logic Apps bills the refusals is unknown. Past the free allowance, each built-in operation costs a fraction of a cent |
 | 19 | Disclosure | The runs API's run history keeps each answer | It keeps no token. Reading it takes read access to the Logic App's runs | **Low.** Readers of the resource group can see the runs and costs there for 90 days |
+| 20 | Elevation, disclosure | A new Logic App behind the factory's API reads or changes more, and every token of the page can then do it too, a stolen one included | Each is a change to the Bicep, by the same people as threat 16, and takes the same policy. The page asks for `.default`, so it needs no new consent, which also means no consent screen to warn you | **Low today,** with one API, which reads. It grows with each API, and most with one that writes |
 
 ## Recommendations
 
@@ -245,9 +246,9 @@ In order of value for the effort:
    - With Owner, or even Contributor, it can point the credential back at main. Recommendation 2 watches for that.
 
    Claude Code can't set up environments from here, so that step is yours. It can then change the workflow and the credential. This addresses threats 1 and 2.
-2. **Narrow Claude Code's service principal, and watch it.** This addresses threats 4, 14 and 16.
+2. **Narrow Claude Code's service principal, and watch it.** This addresses threats 4, 14, 16 and 20.
    - Replace Owner with Contributor, plus Role Based Access Control Administrator limited by a condition to the roles that the templates assign. It then can't give anyone else a role. Creating the custom publisher role would be yours to do, once, like the sign-in app.
-   - Contributor can still rewrite federated credentials, change the runs API and read the deployment token. So set activity log alerts on federated credential changes, role assignments, changes to the runs API's workflow, and `listSecrets` and `resetapikey` calls to the sites.
+   - Contributor can still rewrite federated credentials, change the runs API and read the deployment token. So set activity log alerts on federated credential changes, role assignments, Logic Apps created or changed in the resource group, and `listSecrets` and `resetapikey` calls to the sites.
 3. **Reset the deployment token,** so that any copy stops working. The alternative, testing whether the site refuses it, means reading it once and then resetting it. This addresses threat 3.
 4. **Clean up when the proof of concept is done:**
    - delete factory-swa-poc;
@@ -262,7 +263,7 @@ You could also require pull requests on main with a ruleset, but Claude Code com
 
 ## What isn't covered or verified
 
-- **The sign-in app isn't deployed yet.** Its behavior here comes from [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) and Microsoft's documentation: the assignment check, the consent prompt, the lifetimes and the claims of your token for the runs API weren't observed. The runs API's policy was tested with a managed identity's token only.
+- **The sign-in app isn't deployed yet.** Its behavior here comes from [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) and Microsoft's documentation: the assignment check, the consent prompt, the lifetimes and the claims of your token for the factory's API weren't observed, nor whether Entra's answers list `.default`, which decides whether MSAL finds the cached token on a reload. The runs API's policy was tested with a managed identity's token only.
 - **Whether Logic Apps bills refused calls** to the runs API.
 - **Whose account holds Owner.** One user account holds Owner of the subscription, which is presumably yours. Its ID wasn't compared with your sign-in.
 - **GitHub's settings.** Claude Code can't read main's branch protection or the repository's Actions settings. The repository has no rulesets.
