@@ -62,7 +62,11 @@ jobs:
             echo "standin=$(zeros 64)$slice-$(zeros 8)-0000-0000-0000-$(zeros 15)"
           } >>"$GITHUB_OUTPUT"
 
-      # The client's image is Microsoft's, from the Static Web Apps action's Dockerfile; no pin covers it.
+      # The client's image is Microsoft's, from the Static Web Apps action's Dockerfile. It sees the deployer's
+      # token, so it's pinned to the digest that its stable tag pointed to on 2026-12-21, an image built on
+      # 2026-12-02. To move to a newer client on purpose, read the tag's digest with
+      #   docker buildx imagetools inspect mcr.microsoft.com/appsvc/staticappsclient:stable
+      # or from the "Digest:" line that docker prints when it pulls the tag, and replace CLIENT_DIGEST.
       - name: Deploy with the identity's token
         env:
           TOKEN: ${{ steps.site.outputs.token }}
@@ -70,6 +74,8 @@ jobs:
           DEFAULT_HOSTNAME: ${{ steps.site.outputs.label }}
           DEPLOYMENT_TOKEN: ${{ steps.site.outputs.standin }}
           PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT: ${{ steps.site.outputs.content }}
+          CLIENT_IMAGE: mcr.microsoft.com/appsvc/staticappsclient
+          CLIENT_DIGEST: sha256:c54976d8ae2afd77b24cb0bef15e7a24fc01ccc0b6ee2e2cfa0691e4a24518fd
         run: |
           AZURE_ACCESS_TOKEN=$(jq -nc --arg accessToken "$TOKEN" --arg tenant "$AZURE_TENANT_ID" '{$accessToken, $tenant}')
           export AZURE_ACCESS_TOKEN
@@ -78,5 +84,5 @@ jobs:
             -e APP_LOCATION=poc/swa/site -e API_LOCATION=poc/swa/api -e OUTPUT_LOCATION= \
             -e SKIP_APP_BUILD=true -e SKIP_API_BUILD=true \
             -e AZURE_ACCESS_TOKEN -e DEFAULT_HOSTNAME -e DEPLOYMENT_TOKEN -e PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT \
-            mcr.microsoft.com/appsvc/staticappsclient:stable 2>&1 |
+            "$CLIENT_IMAGE@$CLIENT_DIGEST" 2>&1 |
             sed -uE 's/[a-z]+-[a-z]+-[0-9a-f]{9}\.[0-9]+\.azurestaticapps\.net/<site>/g'

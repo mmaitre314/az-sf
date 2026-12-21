@@ -19,8 +19,7 @@ Researched with Claude on 2026-12-21, from the repository and from Azure as they
   1. Put the deploy behind a GitHub environment that needs your approval, and have the deployer trust that environment instead of main.
   2. Give Claude Code's service principal less than Owner, and get alerted on the changes that matter.
   3. Reset the deployment token.
-  4. Pin the deploy client's image.
-  5. Delete what the proof of concept no longer needs.
+  4. Delete what the proof of concept no longer needs.
 
   See [Recommendations](#recommendations).
 - **Status:** the sign-in app isn't deployed yet, because the resource group has no client ID tag. Until it is, nobody can sign in through the page, and `/api/config` answers 503.
@@ -164,7 +163,7 @@ sequenceDiagram
 
 ## Paths to your Log Analytics token
 
-Everything that leads to new code on the site's address leads to your token. The dashed arrow is blocked today.
+Everything that leads to new code on the site's address leads to your token. Dashed arrows are blocked or narrowed today.
 
 ```mermaid
 flowchart TB
@@ -194,7 +193,7 @@ flowchart TB
   session(["A Claude Code session,<br/>misled by what it reads"]):::entry --> mainrun
   session -->|"its service principal is Owner"| rgowner
   pr(["A merged pull request,<br/>such as the worker's"]):::entry --> mainrun
-  image(["The deploy client's image,<br/>pulled by a tag that can move"]):::entry -->|"sees the deployer's token"| upload
+  image(["The deploy client's image"]):::entry -.->|"sees the deployer's token,<br/>but it's pinned by digest"| upload
   issue(["Anyone who opens an issue"]):::entry -.->|"blocked: shown as text, strict CSP"| inject
 ```
 
@@ -208,7 +207,7 @@ By STRIDE category: spoofing, tampering, repudiation, information disclosure, de
 | 2 | Spoofing | A job other than swa-poc.yml signs in as the deployer | The subject names the repository by its IDs and pins main. Tokens from pull requests and forks don't match | **Medium-low.** Any job on main that asks for an ID token outside an environment matches, including a future one that a new issue starts, which anyone can open |
 | 3 | Elevation | The deployment token deploys without Entra | This project has never read it: [AGENTS.md](../AGENTS.md) forbids it. The activity log records each read | **Low-medium.** It exists and never expires, and whether the AzureAccessToken policy refuses it is untested |
 | 4 | Tampering | A Claude Code session, misled by text it reads, changes the site, the deployer's trust or the roles | The proxy keeps the credential out of the session. Owner covers one resource group only. With no Graph rights, it can't touch the sign-in app | **Medium.** As Owner, it can assign any role in the group and rewrite any federated credential |
-| 5 | Tampering | A compromised deploy client image or GitHub action | The checkout action is pinned to a commit. The image gets only the deployer's token | **Low-medium.** The image is pulled by its `stable` tag, which can move |
+| 5 | Tampering | A compromised deploy client image or GitHub action | The checkout action is pinned to a commit, and the client's image to a digest, since 2026-12-21. The image gets only the deployer's token | **Low.** A new image takes a change to the workflow |
 | 6 | Spoofing | Someone else signs in to the page's app | Single-tenant app, assignment required, only you assigned, PKCE, and one exact redirect URI | **Low** |
 | 7 | Disclosure | The built-in sign-in lets any Microsoft or GitHub account in | Behind it there's only `me.html`, which shows visitors who they are | **Low.** The GitHub block covers the lowercase path only ([docs/06](06-static-web-apps-poc.md)) |
 | 8 | Tampering | Script injected through run data that issues feed | The page builds its HTML from text only, links only to `https://github.com/`, and its CSP allows only the site's own scripts | **Low** |
@@ -229,8 +228,7 @@ In order of value for the effort:
    - Replace Owner with Contributor, plus Role Based Access Control Administrator limited by a condition to the roles that the templates assign. It then can't give anyone else a role. Creating the custom publisher role would be yours to do, once, like the sign-in app.
    - Contributor can still rewrite federated credentials and read the deployment token. So set activity log alerts on federated credential changes, role assignments, and `listSecrets` and `resetapikey` calls to the sites.
 3. **Reset the deployment token,** so that any copy stops working. The alternative, testing whether the site refuses it, means reading it once and then resetting it. This addresses threat 3.
-4. **Pin the deploy client's image by digest** in [swa-poc.yml](../.github/workflows/swa-poc.yml), and update it on purpose. This addresses threat 5.
-5. **Clean up when the proof of concept is done:**
+4. **Clean up when the proof of concept is done:**
    - delete factory-swa-poc;
    - turn off preview environments on factory-swa-mi (`stagingEnvironmentPolicy: 'Disabled'`), which nothing uses;
    - drop `/api/platform`, `me.html`, `owner.html` and their routes, which only show what the platform does.

@@ -38,7 +38,7 @@ Researched with Claude on 2026-12-13 and 2026-12-14. Prices, limits and product 
 | [poc/swa/site/](../poc/swa/site/) | The dashboard as a static page ([app.js](../poc/swa/site/app.js)), two pages that show the site's own sign-in and roles, and [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json): routes, roles, Microsoft's documented block on GitHub's built-in sign-in, and a strict Content Security Policy |
 | [poc/swa/test/](../poc/swa/test/) | A browser test of the page's sign-in to Log Analytics, with the real MSAL against fakes of Entra and Log Analytics. [factory/checks.sh](../factory/checks.sh) runs it where Node and Playwright are installed |
 | [poc/swa/api/](../poc/swa/api/) | Three managed functions: the page's settings, who the site says you are, and what the functions run on |
-| [.github/workflows/swa-poc.yml](../.github/workflows/swa-poc.yml) | The deploy to factory-swa-mi. It signs in as the deployer identity with the job's OpenID Connect token, looks up the site's address in Azure Resource Graph, and runs the client with the address's first label and a stand-in for the deployment token. You start it by hand |
+| [.github/workflows/swa-poc.yml](../.github/workflows/swa-poc.yml) | The deploy to factory-swa-mi. It signs in as the deployer identity with the job's OpenID Connect token, looks up the site's address in Azure Resource Graph, and runs the client, from Microsoft's image pinned by digest, with the address's first label and a stand-in for the deployment token. You start it by hand |
 
 The page shows the same tiles and run list as [dashboard/app.py](../dashboard/app.py), from the same two queries.
 
