@@ -24,7 +24,7 @@ Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API, the page'
   - MSAL signs you in to your own app registration, which lets in only you, and Global Administrators, who skip its assignment check. The page then gets the runs from the runs API, a Logic App that reads Log Analytics as its own managed identity. Your token is good for the factory's API alone, an app registration whose tokens every Logic App that serves the page takes. The runs API, the first of them, answers with what the dashboard shows and nothing else, and only to you. A browser test runs that with the real MSAL against fakes of Entra and the runs API.
 - **A Logic App serves the page's data with Entra and no key.** On the Consumption plan, it costs nothing while idle. Tested from Azure, it answered browsers' CORS preflights itself, refused calls with no token or a token for another audience, ran for a token that matched its policy, and kept its signed URL off. See [The runs API](#the-runs-api).
 - **The page reports what happens to Application Insights with its instrumentation key, the repository's one key.** Telemetry matters most when sign-in fails, and then the page has no token for Entra, which Microsoft's browser SDK can't use anyway. You agreed to the exception on 2026-12-21. The key only adds telemetry, to a resource of its own on a workspace of its own capped at 0.05 GB a day, so someone who copies it from the page can at worst fill that cap with made-up telemetry, which stops the page's telemetry for the rest of the day. The page never sends tokens, codes or who you are. Loaded from Azure in Chromium and WebKit, the deployed page's telemetry reached the workspace within three minutes. See [The page's telemetry](#the-pages-telemetry).
-- **Keep the dashboard on Container Apps.** It deploys through ARM with Entra, which is documented, and it locks out everyone but you. What's worth keeping from this proof of concept is the runs API: fixed queries behind a token that's good for the factory's APIs and nothing else. It doesn't need Static Web Apps.
+- **Keep the dashboard on Container Apps.** It deploys through ARM with Entra, which is documented, and it locks out everyone but you. What's worth keeping from this proof of concept is the runs API: fixed queries behind a token that's good for the factory's APIs and nothing else. It doesn't need Static Web Apps. That was the recommendation. On 2026-12-21, after trying the page, you decided otherwise: a static web app and a Logic App will replace that dashboard.
 - **Status:**
   - Two sites exist on the Free plan: factory-swa-poc, under the GitHub policy, with no files, and factory-swa-mi, under the AzureAccessToken policy, which serves the page and its three functions.
   - The page passed its checks in a local browser, with Azure mocked. On factory-swa-mi, sign-in is on since 2026-12-21. You signed in that day, from a computer, and the page showed the runs: see [On the site](#on-the-site).
@@ -32,6 +32,7 @@ Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API, the page'
   - The deployer identity has one role, from the template: a custom role on factory-swa-mi that can only upload to the site and read it. A deploy with it works. See [Deploying without a key](#deploying-without-a-key).
   - The runs API, factory-swa-poc-api, is deployed, and its policy takes only your tokens, from the page.
   - The page's Application Insights, factory-swa-poc-insights, and its workspace, factory-swa-poc-logs, are deployed, and the page sends them its telemetry.
+  - The tag [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21) keeps all of it as it was that day, before the clean-up: see [Bring it back](#bring-it-back).
 
 ## What was built
 
@@ -408,6 +409,8 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 
 ## Recommendation
 
+On 2026-12-21, after trying the page, you decided to replace the dashboard on Container Apps with a static web app and a Logic App. This was the recommendation before that. Its reasons are now risks to plan for.
+
 - **Keep the dashboard on Container Apps.** Static Web Apps' strengths don't matter much for a dashboard with one viewer: a global network, preview environments and built-in sign-in for many people. Its deploys are built around a long-lived key. The keyless route that works, the AzureAccessToken policy, is undocumented and set through a preview API version, so it could change without notice, and its errors are misleading.
 - **Keep the runs API, if anything.** A Logic App that runs fixed queries as its own identity, for a token that's good for the factory's APIs and nothing else, costs about nothing and works for a page on any host. GitHub Pages, for example, deploys with GitHub's ID token and needs nothing from Azure. That's untested here.
 
@@ -445,6 +448,32 @@ To report the AzureAccessToken policy's misleading errors, run [the repro](../po
 factory-swa-poc, the GitHub policy's site, has no files and no use left unless you finish that route, which would publish its address.
 
 To drop the proof of concept instead, delete the `factory-swa-poc` and `factory-swa-mi` static sites, the `factory-swa-poc-api` Logic App, the `factory-swa-poc-insights` Application Insights resource and its `factory-swa-poc-logs` workspace, the `factory-swa-poc-deployer` managed identity, and then the custom role `Static Web Apps publisher (<resource group>)`, under the resource group's *Access control (IAM)* > *Roles*. Deleting the Logic App leaves its role assignment on factory-logs behind, for an identity that no longer exists: delete that too. Also delete the two app registrations, *Factory dashboard (Static Web Apps proof of concept)* and *Factory API (Static Web Apps proof of concept)*, if you deployed them, the resource group's four `factory-swa-poc-` tags, and the two repository secrets. They cost nothing while they wait. Then take factory-swa-poc-insights out of the policy's `notScopes` in [infra/main.bicep](../infra/main.bicep) and deploy it, so that no Application Insights resource can take a key again.
+
+## Bring it back
+
+The tag and GitHub release [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21) keep the proof of concept as it was that day, before its clean-up: the code, the Bicep, the test and these notes, and the dashboard on Container Apps that it will replace. What was deployed that day matched the tag, except factory-swa-poc's GitHub policy, which the template can't set ([above](#the-github-policy)).
+
+Git doesn't hold the Azure resources, the two app registrations, your consent, the telemetry or the repository's secrets. To create them again:
+
+1. **Put the files back on main.** The deploy workflow can sign in from no other branch, and GitHub starts a workflow by hand only if its file is on the default branch.
+
+   ```bash
+   git fetch origin tag swa-poc-2026-12-21
+   ```
+
+   ```bash
+   git checkout swa-poc-2026-12-21 -- poc/swa infra/swa-poc.bicep infra/swa-poc-signin.bicep .github/workflows/swa-poc.yml
+   ```
+
+2. **Check the names.** If something else has taken one of the templates' names since, such as factory-swa-mi, change it in them first. Otherwise the deployment overwrites it.
+3. **Let factory-swa-poc-insights take its key.** If its exception is gone from the `deny-app-insights-keys` policy in [infra/main.bicep](../infra/main.bicep), put it back and deploy it. Without it, the policy refuses the resource: a dry run under another name showed that.
+4. **Delete the old runs API's role assignment on factory-logs,** if it's still there. The portal shows it as *Identity not found*. The template names its role assignments after the resources, so an old one makes the deployment [fail with `RoleAssignmentUpdateNotPermitted`](https://learn.microsoft.com/azure/role-based-access-control/troubleshooting#azure-role-assignments).
+5. **Deploy the templates in this order:** infra/swa-poc.bicep, then infra/swa-poc-signin.bicep, which you run yourself, then infra/swa-poc.bicep again. [Steps for the owner](#steps-for-the-owner) has the details. Entra keeps deleted app registrations for 30 days. During that time, the sign-in template [fails on their names](https://learn.microsoft.com/graph/templates/bicep/known-issues-graph-bicep) unless you restore them or delete them permanently.
+6. **Check the page's Content Security Policy,** in [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json). It names the hosts of the runs API and of Application Insights, and new resources can get others. The first is in the deployment's `runsApiUrl` output. The second is the `IngestionEndpoint` in the Application Insights resource's connection string.
+7. **Set the secret `SWA_POC_CLIENT_ID` again,** because the new deployer identity has a new client ID. Then run the workflow.
+8. **Open the site at its new address,** sign in and consent again.
+
+These steps come from how it was built and from Microsoft's documentation, and nobody has followed them from nothing yet. No snapshot covers what Microsoft may change: the AzureAccessToken policy is undocumented, and the workflow needs the deploy client that it pins.
 
 ## What isn't verified
 

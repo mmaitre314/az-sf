@@ -6,7 +6,7 @@ What's left to do on the factory and its experiments. It was gathered on 2026-12
 
 ## Static Web Apps proof of concept
 
-The first item is the one to do next. Now that you sign in to the page, whoever can change the site's files could use your sign-in to see what the dashboard shows.
+The first item is the one to do next. Now that you sign in to the page, whoever can change the site's files could use your sign-in to see what the dashboard shows. If the clean-up comes first, do it for the new dashboard instead.
 
 - [ ] **Make deploys wait for your approval.** You, then Claude. This addresses threats 1 and 2 in [docs/07](07-static-web-apps-threat-model.md#threats).
   1. You: in the repository's settings, under Environments, create `swa-poc`.
@@ -26,14 +26,14 @@ The first item is the one to do next. Now that you sign in to the page, whoever 
   - *Telemetry* says that the page's events were sent. If a content blocker stops them, the page still works.
 
   If something fails, tell Claude when.
-- [ ] **Decide whether the proof of concept stays.** [docs/06](06-static-web-apps-poc.md) recommends keeping the dashboard on Container Apps.
-  - **To keep it,** Claude cleans it up, which addresses threats 7, 9, 11 and 12:
-    - it deletes factory-swa-poc, the empty site from the GitHub-policy experiment;
-    - it turns off preview environments on factory-swa-mi;
-    - it drops `/api/platform`, `me.html`, `owner.html` and their routes, which only show what the platform does.
-  - **To drop it,** follow the end of [docs/06's steps for the owner](06-static-web-apps-poc.md#steps-for-the-owner).
-    - Claude can delete the two sites, the runs API and its role assignment, the page's Application Insights and its workspace, the deployer identity, the custom role and the resource group's tags. It then takes the Application Insights resource out of main.bicep's policy exception.
-    - You delete the two app registrations and the two repository secrets.
+- [x] **Decide whether the proof of concept stays.** You did, on 2026-12-21: a static web app and a Logic App will replace the dashboard on Container Apps.
+- [x] **Keep a snapshot of it.** Claude did, on 2026-12-21: the tag and GitHub release [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21). [docs/06](06-static-web-apps-poc.md#bring-it-back) says how to bring it back.
+- [ ] **Clean up the proof of concept's code and Azure resources.** Claude, when you say so, then you. The end of [docs/06's steps for the owner](06-static-web-apps-poc.md#steps-for-the-owner) lists what to delete.
+  - Claude can delete the two sites, the runs API and its role assignment, the page's Application Insights and its workspace, the deployer identity, the custom role and the resource group's tags. It then takes the Application Insights resource out of main.bicep's policy exception.
+  - You delete the two app registrations and the two repository secrets.
+- [ ] **Build the dashboard that replaces the one on Container Apps.** Claude, when you say so.
+  - It's best under names of its own. Otherwise, deploying the snapshot again would overwrite it. That takes one more run of a sign-in template by you, and your OK for its own Application Insights to take a key, since [AGENTS.md](../AGENTS.md) allows only the proof of concept's.
+  - It can leave out what only shows what the platform does: `/api/platform`, `me.html`, `owner.html` and their routes, and preview environments. With the clean-up, that addresses threats 7, 9, 11 and 12.
 - [ ] **Hear about a flood of the page's telemetry,** if you want to. Claude, when you say so.
   - Anyone can send telemetry with the key that the page hands out ([docs/06](06-static-web-apps-poc.md#the-pages-telemetry)). A flood fills factory-swa-poc-logs' daily cap, and the page's telemetry stops until the next day.
   - An alert rule on the workspace's `Operation` table can tell you when it stops taking data. It needs your email address, which you'd pass in when you deploy rather than keep in the repo.
