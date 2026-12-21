@@ -1,13 +1,14 @@
-// A browser test of the page's sign-in to Log Analytics, with the real MSAL and no Azure. Chromium runs
-// poc/swa/site from a local server that sends the config file's headers, while a fake Microsoft Entra and a fake Log
-// Analytics answer for login.microsoftonline.com and api.loganalytics.io. The fakes check what the real services
-// would: the app, the redirect URI, PKCE, the nonce, and a token for Log Analytics with the Data.Read scope. The runs
-// come from dashboard/sample.json. A request to any other host, a script error or a Content Security Policy
-// violation fails the test.
+// A browser test of the page's sign-in and its call to the runs API, with the real MSAL and no Azure. Chromium runs
+// poc/swa/site from a local server that sends the config file's headers, while a fake Microsoft Entra and a fake runs
+// API answer for login.microsoftonline.com and for the Logic Apps host that the Content Security Policy allows. The
+// fakes check what the real services would: Entra the app, the redirect URI, PKCE, the nonce and the scope; the runs
+// API the method and the token's claims, as its policy in infra/swa-poc.bicep does. Its answers carry the CORS headers
+// that Logic Apps sent from Azure. The runs come from dashboard/sample.json. A request to any other host, a script
+// error or a Content Security Policy violation fails the test.
 //
 // Needs Node and Playwright with Chromium. factory/checks.sh runs it when they're installed:
 //
-//   node --test poc/swa/test/msal-loganalytics.test.js
+//   node --test poc/swa/test/msal-runs-api.test.js
 "use strict";
 const { after, before, test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -19,10 +20,16 @@ const { chromium } = require("playwright");
 
 const SITE = path.resolve(__dirname, "../site");
 const SAMPLE = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../dashboard/sample.json"), "utf8"));
-// What /api/config hands the page. On Azure, the sign-in template sets them; here they're names, not real IDs.
-const CONFIG = { tenantId: "test-tenant", clientId: "test-client", workspaceId: "test-workspace" };
-const LOGS = "https://api.loganalytics.io";
-const SCOPE = `${LOGS}/Data.Read`;
+const { globalHeaders } = JSON.parse(fs.readFileSync(path.join(SITE, "staticwebapp.config.json"), "utf8"));
+const CSP = Object.fromEntries(globalHeaders["Content-Security-Policy"].split(";").map((d) => d.trim().split(/\s+/))
+  .filter(([name]) => name).map(([name, ...values]) => [name, values]));
+// The runs API's host, as deployed: the only Logic App the policy lets the page call.
+const RUNS_HOST = new URL(CSP["connect-src"].find((source) => source.endsWith(".logic.azure.com"))).hostname;
+const RUNS_URL = `https://${RUNS_HOST}/workflows/test-workflow/triggers/manual/paths/invoke?api-version=2016-10-01`;
+// The runs API's app registration. On Azure, the sign-in template creates it; here they're names, not real IDs.
+const API = { clientId: "test-api", scope: "api://test-tenant/test-api/Runs.Read" };
+// What /api/config hands the page.
+const CONFIG = { tenantId: "test-tenant", clientId: "test-client", apiScope: API.scope, runsUrl: RUNS_URL };
 const USER = { oid: "test-user", name: "Test owner", username: "test-owner" };
 // MSAL's hidden iframe has the sandbox attributes that make Chromium warn; that's MSAL's choice, not the page's.
 const EXPECTED_WARNING = /allow-scripts and allow-same-origin/;
@@ -33,14 +40,13 @@ const jwt = (claims) => [{ typ: "JWT", alg: "none" }, claims].map((p) => b64url(
 const claimsOf = (token) => JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*",
   "Access-Control-Allow-Methods": "GET, POST" };
-// MSAL adds these to every request; the page should ask for nothing else than SCOPE.
+// MSAL adds these to every request; the page should ask for nothing else than the runs API's scope.
 const SIGN_IN_SCOPES = ["openid", "profile", "offline_access"];
 const extraScopes = (scope) => scope.split(" ").filter((s) => !SIGN_IN_SCOPES.includes(s));
 
 // Serves the site like Static Web Apps would for these tests: the config file's global headers on every answer, and
 // a stand-in for /api/config.
 function serveSite(configAnswer) {
-  const { globalHeaders } = JSON.parse(fs.readFileSync(path.join(SITE, "staticwebapp.config.json"), "utf8"));
   const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json" };
   const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url, "http://localhost");
@@ -137,16 +143,17 @@ class FakeEntra {
     } else {
       return refuse("unsupported_grant_type");
     }
-    if (!p.scope.split(" ").includes(SCOPE)) return refuse("invalid_scope");
+    if (!p.scope.split(" ").includes(API.scope)) return refuse("invalid_scope");
     const now = Math.floor(Date.now() / 1000);
     const common = { iss: `https://login.microsoftonline.com/${CONFIG.tenantId}/v2.0`, tid: CONFIG.tenantId,
-      oid: USER.oid, iat: now, nbf: now, exp: now + this.lifetime, uti: crypto.randomUUID() };
-    const accessToken = jwt({ ...common, aud: LOGS, scp: "Data.Read", appid: CONFIG.clientId });
+      oid: USER.oid, iat: now, nbf: now, exp: now + this.lifetime, uti: crypto.randomUUID(), ver: "2.0" };
+    // A version 2 token for the runs API, as its app registration asks for: aud is its client ID, azp the page's.
+    const accessToken = jwt({ ...common, aud: API.clientId, azp: CONFIG.clientId, scp: "Runs.Read" });
     const refreshToken = crypto.randomUUID();
     this.accessTokens.add(accessToken);
     this.refreshTokens.add(refreshToken);
     return route.fulfill({ headers: cors, json: {
-      token_type: "Bearer", scope: SCOPE, expires_in: this.lifetime, ext_expires_in: this.lifetime,
+      token_type: "Bearer", scope: API.scope, expires_in: this.lifetime, ext_expires_in: this.lifetime,
       access_token: accessToken, refresh_token: refreshToken,
       id_token: jwt({ ...common, aud: CONFIG.clientId, sub: USER.oid, name: USER.name,
         preferred_username: USER.username, ...(nonce && { nonce }) }),
@@ -155,30 +162,47 @@ class FakeEntra {
   }
 }
 
-// The Log Analytics query API: it takes only a token that Entra issued for it with Data.Read, as the real one would.
-class FakeLogs {
-  constructor(entra, { refuse = false } = {}) {
-    Object.assign(this, { entra, refuse, queries: [] });
+// One query's answer from Log Analytics: a table of columns and rows.
+function table(rows) {
+  const names = Object.keys(rows[0]);
+  return { tables: [{ name: "PrimaryResult", columns: names.map((name) => ({ name, type: "dynamic" })),
+    rows: rows.map((row) => names.map((n) => row[n])) }] };
+}
+
+// The runs API as Logic Apps runs it. It answers any origin's preflight, and allows any origin on every answer. It
+// takes GET only, and runs the workflow only for a token Entra issued whose claims all match the policy. `user` is
+// the object ID the policy names; `broken` makes the workflow fail to read Log Analytics.
+class FakeRunsApi {
+  constructor(entra, { user = USER.oid, broken = false } = {}) {
+    Object.assign(this, { entra, user, broken, calls: [] });
   }
 
   async handle(route, url) {
     const request = route.request();
-    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    const anyOrigin = { "Access-Control-Allow-Origin": "*" };
+    if (request.method() === "OPTIONS") {
+      return route.fulfill({ headers: { ...anyOrigin, "Access-Control-Max-Age": "3600",
+        "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,PATCH,OPTIONS,HEAD",
+        "Access-Control-Allow-Headers": request.headers()["access-control-request-headers"] || "" } });
+    }
     const token = (request.headers()["authorization"] || "").replace(/^Bearer /, "");
-    const body = JSON.parse(request.postData() || "{}");
-    this.queries.push({ path: url.pathname, token, body });
+    this.calls.push({ method: request.method(), url: url.href, token });
+    const refuse = (status, code) => route.fulfill({ status, headers: anyOrigin, json: { error: { code } } });
+    if (url.href !== RUNS_URL) return refuse(404, "WorkflowNotFound");
+    if (request.method() !== "GET") return refuse(400, "TriggerRequestMethodNotValid");
+    if (!token) return refuse(401, "DirectApiAuthorizationRequired");
     const claims = this.entra.accessTokens.has(token) ? claimsOf(token) : {};
-    if (claims.aud !== LOGS || claims.scp !== "Data.Read" || claims.exp < Date.now() / 1000) {
-      return route.fulfill({ status: 401, headers: cors, json: { error: { code: "InvalidAuthenticationToken" } } });
+    const policy = { iss: `https://login.microsoftonline.com/${CONFIG.tenantId}/v2.0`, aud: API.clientId,
+      azp: CONFIG.clientId, scp: "Runs.Read", oid: this.user };
+    if (Object.entries(policy).some(([name, value]) => claims[name] !== value) || claims.exp < Date.now() / 1000) {
+      return refuse(403, "MisMatchingOAuthClaims");
     }
-    if (this.refuse || url.pathname !== `/v1/workspaces/${CONFIG.workspaceId}/query`) {
-      return route.fulfill({ status: 403, headers: cors, json: { error: { code: "InsufficientAccessError" } } });
+    if (this.broken) {
+      return route.fulfill({ status: 502, headers: anyOrigin,
+        json: { error: "The runs API couldn't read Log Analytics." } });
     }
-    const rows = body.query.includes("summarize") ? SAMPLE.totals : SAMPLE.runs;
-    const names = Object.keys(rows[0]);
-    const table = { name: "PrimaryResult", columns: names.map((name) => ({ name, type: "dynamic" })),
-      rows: rows.map((row) => names.map((n) => row[n])) };
-    return route.fulfill({ headers: cors, json: { tables: [table] } });
+    return route.fulfill({ headers: { ...anyOrigin, "Cache-Control": "no-store" },
+      json: { totals: table(SAMPLE.totals), runs: table(SAMPLE.runs) } });
   }
 }
 
@@ -198,7 +222,7 @@ after(async () => {
 
 // A browser profile of its own, whose requests off this computer go to the fakes or fail. Console errors fail the
 // test too, except those that match `expected`.
-async function open(t, entra, logs, expected = /^$/) {
+async function open(t, entra, runs, expected = /^$/) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const problems = [];
   const elsewhere = [];
@@ -206,7 +230,7 @@ async function open(t, entra, logs, expected = /^$/) {
     const url = new URL(route.request().url());
     if (url.origin === origin) return route.continue();
     if (url.hostname === "login.microsoftonline.com") return entra.handle(route, url);
-    if (url.hostname === "api.loganalytics.io") return logs.handle(route, url);
+    if (url.hostname === RUNS_HOST) return runs.handle(route, url);
     elsewhere.push(url.href);
     return route.abort();
   });
@@ -220,7 +244,7 @@ async function open(t, entra, logs, expected = /^$/) {
   t.after(async () => {
     await context.close();
     assert.deepEqual(problems, [], "script errors or Content Security Policy violations");
-    assert.deepEqual(elsewhere, [], "requests to hosts other than the site, Entra and Log Analytics");
+    assert.deepEqual(elsewhere, [], "requests to hosts other than the site, Entra and the runs API");
   });
   return page;
 }
@@ -241,24 +265,51 @@ async function settle(page) {
 
 const EXPECTED_TILES = { runs24h: "5", passed24h: "3 passed", cost24h: "$0.30", cost30d: "$0.81", tokens24h: "1.3M" };
 
-function assertReadAsTheUser(entra, logs, token) {
-  assert.ok(logs.queries.length >= 2, "the page ran its two queries");
-  for (const q of logs.queries) {
-    assert.equal(q.path, `/v1/workspaces/${CONFIG.workspaceId}/query`);
-    assert.equal(q.token, token, "each query carries the token from the sign-in");
-    assert.equal(q.body.timespan, "P30D");
-  }
+// One call to the runs API for each load of the page, with the sign-in's token, which is good for its scope only.
+function assertCalledAsTheUser(runs, token) {
+  assert.deepEqual(runs.calls, [{ method: "GET", url: RUNS_URL, token }]);
   const claims = claimsOf(token);
-  assert.equal(claims.aud, LOGS);
-  assert.equal(claims.scp, "Data.Read");
+  assert.equal(claims.aud, API.clientId);
+  assert.equal(claims.azp, CONFIG.clientId);
+  assert.equal(claims.scp, "Runs.Read");
 }
+
+test("the Content Security Policy lets the page connect to the site, Entra and the runs API only", () => {
+  assert.deepEqual(CSP["connect-src"], ["'self'", "https://login.microsoftonline.com", `https://${RUNS_HOST}`]);
+});
+
+test("/api/config hands the page the fields it reads, and nothing until all are set", async () => {
+  const config = require("../api/config/index.js");
+  const settings = { POC_TENANT_ID: CONFIG.tenantId, POC_CLIENT_ID: CONFIG.clientId, POC_API_SCOPE: CONFIG.apiScope,
+    POC_RUNS_URL: CONFIG.runsUrl };
+  const saved = Object.fromEntries(Object.keys(settings).map((name) => [name, process.env[name]]));
+  const answer = async (env) => {
+    for (const name of Object.keys(settings)) {
+      if (env[name] === undefined) delete process.env[name];
+      else process.env[name] = env[name];
+    }
+    const context = {};
+    await config(context);
+    return context.res;
+  };
+  try {
+    assert.deepEqual((await answer(settings)).body, CONFIG);
+    for (const name of Object.keys(settings)) {
+      const res = await answer({ ...settings, [name]: undefined });
+      assert.equal(res.status, 503, `without ${name}`);
+      assert.deepEqual(Object.keys(res.body), ["error"]);
+    }
+  } finally {
+    await answer(saved);
+  }
+});
 
 test("without sign-in set up, the page says so", async (t) => {
   const error = "Sign-in isn't set up yet: deploy infra/swa-poc-signin.bicep, then infra/swa-poc.bicep again.";
   configAnswer = () => [503, { error }];
   t.after(() => { configAnswer = () => [200, CONFIG]; });
   const entra = new FakeEntra(origin);
-  const page = await open(t, entra, new FakeLogs(entra), /status of 503/);
+  const page = await open(t, entra, new FakeRunsApi(entra), /status of 503/);
   await page.goto(origin + "/");
   const shown = await settle(page);
   assert.match(shown.message, /Sign-in isn't set up yet/);
@@ -267,16 +318,17 @@ test("without sign-in set up, the page says so", async (t) => {
 
 test("with no Entra session, the page tries silently, then signs in through Entra and reads the runs", async (t) => {
   const entra = new FakeEntra(origin);
-  const logs = new FakeLogs(entra);
-  const page = await open(t, entra, logs);
+  const runs = new FakeRunsApi(entra);
+  const page = await open(t, entra, runs);
   await page.goto(origin + "/");
   let shown = await settle(page);
   assert.match(shown.message, /Sign in to see the runs/);
   assert.match(shown.facts["Not by a hidden iframe (ssoSilent)"], /login_required/);
   const [silent] = entra.authorizations;
   assert.equal(silent.prompt, "none", "the first try is silent");
-  assert.deepEqual(extraScopes(silent.scope), [SCOPE], "it asks for Log Analytics with Data.Read only");
+  assert.deepEqual(extraScopes(silent.scope), [API.scope], "it asks for the runs API's one scope only");
   assert.equal(entra.grants.length, 0);
+  assert.equal(runs.calls.length, 0);
 
   // Entra sends the sign-in to redirect.html, whose bridge hands it back to the page.
   await Promise.all([page.waitForURL((url) => url.pathname === "/redirect.html"),
@@ -290,47 +342,56 @@ test("with no Entra session, the page tries silently, then signs in through Entr
   assert.equal(shown.facts["Signed in as"], USER.username);
   const interactive = entra.authorizations.at(-1);
   assert.equal(interactive.prompt, undefined, "the sign-in page can ask for credentials");
-  assert.deepEqual(extraScopes(interactive.scope), [SCOPE]);
+  assert.deepEqual(extraScopes(interactive.scope), [API.scope]);
   assert.deepEqual(entra.grants.map((g) => g.grant_type), ["authorization_code"]);
-  assertReadAsTheUser(entra, logs, [...entra.accessTokens][0]);
+  assertCalledAsTheUser(runs, [...entra.accessTokens][0]);
 
   // A reload signs in from the browser's cache: no trip to Entra.
-  logs.queries = [];
+  runs.calls = [];
   await page.reload();
   shown = await settle(page);
   assert.deepEqual(shown.tiles, EXPECTED_TILES);
   assert.equal(shown.facts["Token from"], "access token cached in this browser");
   assert.equal(entra.grants.length, 1);
-  assertReadAsTheUser(entra, logs, [...entra.accessTokens][0]);
+  assertCalledAsTheUser(runs, [...entra.accessTokens][0]);
 });
 
 test("with an Entra session, a hidden iframe signs in, and a token near its end is renewed with the refresh token",
   async (t) => {
     // MSAL renews tokens with less than five minutes left, so a two-minute one is due as soon as it arrives.
     const entra = new FakeEntra(origin, { session: true, lifetime: 120 });
-    const logs = new FakeLogs(entra);
-    const page = await open(t, entra, logs);
+    const runs = new FakeRunsApi(entra);
+    const page = await open(t, entra, runs);
     await page.goto(origin + "/");
     let shown = await settle(page);
     assert.deepEqual(shown.tiles, EXPECTED_TILES);
     assert.equal(shown.facts["Token from"], "hidden iframe, with your Entra session (ssoSilent)");
     assert.equal(entra.authorizations[0].prompt, "none");
 
-    logs.queries = [];
+    runs.calls = [];
     await page.reload();
     shown = await settle(page);
     assert.deepEqual(shown.tiles, EXPECTED_TILES);
     assert.equal(shown.facts["Token from"], "refresh token cached in this browser");
     assert.deepEqual(entra.grants.map((g) => g.grant_type), ["authorization_code", "refresh_token"]);
-    assertReadAsTheUser(entra, logs, [...entra.accessTokens][1]);
+    assertCalledAsTheUser(runs, [...entra.accessTokens][1]);
   });
 
-test("when Log Analytics refuses the token, the page says what's missing", async (t) => {
+test("when the runs API takes someone else's tokens only, the page says whose it takes", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
-  const page = await open(t, entra, new FakeLogs(entra, { refuse: true }), /status of 403/);
+  const page = await open(t, entra, new FakeRunsApi(entra, { user: "someone-else" }), /status of 403/);
   await page.goto(origin + "/");
   const shown = await settle(page);
   assert.match(shown.message, /Couldn't read the runs/);
-  assert.match(shown.message, /403/);
-  assert.match(shown.message, /read access to the factory-logs workspace/);
+  assert.match(shown.message, /The runs API answered 403/);
+  assert.match(shown.message, /account that deployed infra\/swa-poc-signin\.bicep/);
+});
+
+test("when the runs API can't read Log Analytics, the page says so", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const page = await open(t, entra, new FakeRunsApi(entra, { broken: true }), /status of 502/);
+  await page.goto(origin + "/");
+  const shown = await settle(page);
+  assert.match(shown.message, /The runs API answered 502/);
+  assert.match(shown.message, /couldn't read Log Analytics/);
 });

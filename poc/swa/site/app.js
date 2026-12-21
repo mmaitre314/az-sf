@@ -1,23 +1,13 @@
-// The factory's dashboard as a static page. It signs you in with Microsoft Entra through MSAL, then reads the runs
-// straight from Log Analytics with your own token: nothing on the server holds an identity or a secret.
-// /api/config says which Entra app, tenant and workspace to use; infra/swa-poc.bicep sets them.
+// The factory's dashboard as a static page. It signs you in with Microsoft Entra through MSAL, then gets the runs from
+// the runs API, a Logic App that reads Log Analytics as its own identity. Your token is good for that API's one scope
+// and nothing else, and nothing on the site holds an identity or a secret. /api/config says which Entra app and tenant
+// to sign in with, which scope to ask for, and where the runs API is; infra/swa-poc.bicep sets them.
 "use strict";
 
-// Read-only access to Log Analytics data, as you: the narrowest token that can read the runs.
-const SCOPES = ["https://api.loganalytics.io/Data.Read"];
-const LOGS_API = "https://api.loganalytics.io/v1/workspaces/";
-
-// The same queries as dashboard/app.py; each runs over the last 30 days.
-const DAY = "TimeGenerated > ago(1d)";
-const QUERIES = {
-  totals: `FactoryRuns_CL
-| summarize Runs24h = countif(${DAY}), Passed24h = countif(${DAY} and Outcome == 'passed'),
-    Cost24h = sumif(CostUsd, ${DAY}), Tokens24h = sumif(InputTokens + OutputTokens, ${DAY}),
-    Runs30d = count(), Cost30d = sum(CostUsd)`,
-  runs: `FactoryRuns_CL
-| top 25 by TimeGenerated desc
-| project TimeGenerated, Source, Task, Title, Outcome, Checks, DurationSec, ModelCalls, InputTokens, OutputTokens,
-    CostUsd, Url`,
+// What a refusal from the runs API means. Its queries are in infra/swa-poc.bicep.
+const RUNS_API_REFUSALS = {
+  403: "It takes only tokens of the account that deployed infra/swa-poc-signin.bicep.",
+  502: "It couldn't read Log Analytics.",
 };
 // How each outcome shows: a status color, an icon and words, so that color never carries the meaning alone.
 const OUTCOMES = {
@@ -70,11 +60,11 @@ async function loadConfig() {
 // a cached access token, the cached refresh token (good for 24 hours in a single-page app), then a hidden iframe that
 // signs in with your Microsoft Entra session cookie. Browsers that block third-party cookies, such as Safari, make the
 // iframe fail. Returns [result, how], or [null, null] when only an interactive sign-in will do.
-async function silentToken(pca) {
+async function silentToken(pca, scopes) {
   const account = pca.getActiveAccount() || pca.getAllAccounts()[0];
   if (!account) {
     try {
-      const result = await pca.ssoSilent({ scopes: SCOPES });
+      const result = await pca.ssoSilent({ scopes });
       return [result, "hidden iframe, with your Entra session (ssoSilent)"];
     } catch (e) {
       note("Not by a hidden iframe (ssoSilent)", failure(e));
@@ -88,7 +78,7 @@ async function silentToken(pca) {
   ];
   for (const [cacheLookupPolicy, how] of ways) {
     try {
-      return [await pca.acquireTokenSilent({ scopes: SCOPES, account, cacheLookupPolicy }), how];
+      return [await pca.acquireTokenSilent({ scopes, account, cacheLookupPolicy }), how];
     } catch (e) {
       note(`Not by ${how}`, failure(e));
     }
@@ -96,16 +86,20 @@ async function silentToken(pca) {
   return [null, null];
 }
 
-async function query(workspaceId, token, kql) {
-  const response = await fetch(LOGS_API + encodeURIComponent(workspaceId) + "/query", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query: kql, timespan: "P30D" }),
-  });
-  if (!response.ok) throw new Error(`Log Analytics answered ${response.status}`);
-  const table = (await response.json()).tables[0];
+// One query's answer from Log Analytics, a table of columns and rows, as one object per row.
+function rows(answer) {
+  const table = answer.tables[0];
   const names = table.columns.map((column) => column.name);
   return table.rows.map((row) => Object.fromEntries(row.map((value, i) => [names[i], value])));
+}
+
+async function readRuns(url, token) {
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) {
+    throw new Error(`The runs API answered ${response.status}. ${RUNS_API_REFUSALS[response.status] || ""}`.trim());
+  }
+  const answer = await response.json();
+  return [rows(answer.totals), rows(answer.runs)];
 }
 
 // A count for a tile: 1,284, 12.9K, 558K, 4.2M.
@@ -167,10 +161,9 @@ function runItem(run, now) {
     el("div", { class: "checks" }, `${run.Source ?? ""}${DOT}${run.Checks ?? ""}`));
 }
 
-async function showRuns(workspaceId, token) {
+async function showRuns(url, token) {
   const started = performance.now();
-  const [totals, runs] = await Promise.all([query(workspaceId, token, QUERIES.totals),
-    query(workspaceId, token, QUERIES.runs)]);
+  const [totals, runs] = await readRuns(url, token);
   note("Runs read in", `${Math.round(performance.now() - started)} ms`);
   const t = totals[0] || {};
   $("runs24h").textContent = compact(t.Runs24h);
@@ -186,8 +179,12 @@ async function showRuns(workspaceId, token) {
 }
 
 async function main() {
+  // A call that the Content Security Policy blocks fails without saying why, so the page says it.
+  document.addEventListener("securitypolicyviolation", (e) =>
+    note("Blocked by the Content Security Policy", `${e.blockedURI} (${e.effectiveDirective})`));
   const config = await loadConfig();
   if (!config) return;
+  const scopes = [config.apiScope];
   const pca = new msal.PublicClientApplication({
     auth: {
       clientId: config.clientId,
@@ -209,12 +206,12 @@ async function main() {
   const started = performance.now();
   let result = await pca.handleRedirectPromise();
   let how = "sign-in page (redirect)";
-  if (!result) [result, how] = await silentToken(pca);
+  if (!result) [result, how] = await silentToken(pca, scopes);
   if (!result) {
     const account = pca.getActiveAccount() || pca.getAllAccounts()[0];
     const button = el("button", { type: "button" }, "Sign in with Microsoft");
-    button.addEventListener("click", () => pca.acquireTokenRedirect({ scopes: SCOPES, account }));
-    say("Sign in to see the runs", "Your browser reads them from Log Analytics as you, with read-only access.",
+    button.addEventListener("click", () => pca.acquireTokenRedirect({ scopes, account }));
+    say("Sign in to see the runs", "Your browser gets them from the factory's runs API, with a token for nothing else.",
       el("p", {}, button));
     return;
   }
@@ -224,9 +221,9 @@ async function main() {
   note("Token expires", result.expiresOn ? result.expiresOn.toLocaleTimeString() : "unknown");
   note("Sign-in took", `${Math.round(performance.now() - started)} ms`);
   try {
-    await showRuns(config.workspaceId, result.accessToken);
+    await showRuns(config.runsUrl, result.accessToken);
   } catch (e) {
-    say("Couldn't read the runs", failure(e) + ". Your account needs read access to the factory-logs workspace.");
+    say("Couldn't read the runs", failure(e));
   }
 }
 

@@ -1,10 +1,11 @@
 // A proof of concept: the factory's dashboard as a static page on Azure Static Web Apps, on the Free plan.
-// The page signs you in with Microsoft Entra (MSAL) and reads the runs from your browser with your own token, so the
-// site holds no identity and no secret.
+// The page signs you in with Microsoft Entra (MSAL) and gets the runs from the runs API, a Logic App, with a token
+// that's good for nothing else. The Logic App reads Log Analytics as its own managed identity. The site holds no
+// identity and no secret.
 //
-// Claude deploys this template, as often as the infrastructure needs. The page's app registration is in
-// swa-poc-signin.bicep, which you deploy yourself, once, because creating one takes Microsoft Graph permissions. That
-// template records the app's client ID in a tag on the resource group, and this one gives the site the page's settings.
+// Claude deploys this template, as often as the infrastructure needs. The app registrations, the page's and the runs
+// API's, are in swa-poc-signin.bicep, which you deploy yourself, once, because creating them takes Microsoft Graph
+// permissions. That template records their IDs in tags on the resource group, where this one finds them.
 //
 // Getting the files there without a key is the hard part. ARM has no working upload call for Static Web Apps (its
 // zipdeploy action answers 405), so the files go up through the Static Web Apps GitHub Action
@@ -39,7 +40,7 @@ var githubSubject = 'repo:${githubNames[0]}@${githubOwnerId}/${githubNames[1]}@$
 @description('Name of the second site, which tries the AzureAccessToken deployment policy.')
 param identitySiteName string = 'factory-swa-mi'
 
-@description('Name of the factory\'s Log Analytics workspace, from main.bicep, which the page reads the runs from.')
+@description('Name of the factory\'s Log Analytics workspace, from main.bicep, which the runs API reads.')
 param workspaceName string = 'factory-logs'
 
 // The client ID of the page's app registration, which swa-poc-signin.bicep records in this tag on the resource group.
@@ -117,16 +118,198 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2025-02-01' existin
   name: workspaceName
 }
 
+// The runs API: a Logic App on the Consumption plan, which costs nothing while idle and has no server of its own to
+// start. It runs the dashboard's two queries as its own managed identity and returns the rows. So the page needs no
+// access to Log Analytics, and can't send queries of its own: a stolen token gets only what the dashboard shows.
+
+// The client ID of the API's app registration, the scope the page asks it for, and the object ID of the person who
+// deployed swa-poc-signin.bicep, also from that template's tags.
+var apiClientId = resourceGroup().?tags[?'factory-swa-poc-api-client-id'] ?? ''
+var apiScope = resourceGroup().?tags[?'factory-swa-poc-api-scope'] ?? ''
+var userObjectId = resourceGroup().?tags[?'factory-swa-poc-user-object-id'] ?? ''
+
+@description('Tests only: object ID of a managed identity whose Log Analytics tokens the runs API also accepts.')
+param testCallerObjectId string = ''
+
+// The same queries as dashboard/app.py, each over the last 30 days.
+var queries = {
+  totals: '''
+FactoryRuns_CL
+| summarize Runs24h = countif(TimeGenerated > ago(1d)),
+    Passed24h = countif(TimeGenerated > ago(1d) and Outcome == 'passed'),
+    Cost24h = sumif(CostUsd, TimeGenerated > ago(1d)),
+    Tokens24h = sumif(InputTokens + OutputTokens, TimeGenerated > ago(1d)),
+    Runs30d = count(), Cost30d = sum(CostUsd)
+'''
+  runs: '''
+FactoryRuns_CL
+| top 25 by TimeGenerated desc
+| project TimeGenerated, Source, Task, Title, Outcome, Checks, DurationSec, ModelCalls, InputTokens, OutputTokens,
+    CostUsd, Url
+'''
+}
+
+// Who may call it. Logic Apps checks the token's signature and compares each claim listed here as a whole string. The
+// token must come from this tenant's Microsoft Entra, for the API's app registration and its one scope, be asked for by
+// the page's app registration, and name you. Entra already gives tokens for the API only to people assigned to it, but
+// Global Administrators skip that check: the oid claim doesn't let them in. Until swa-poc-signin.bicep is deployed, the
+// IDs are missing, and no token matches.
+var notSetUp = 'not-set-up'
+var callerPolicies = union(
+  {
+    page: {
+      type: 'AAD'
+      claims: [
+        { name: 'iss', value: '${environment().authentication.loginEndpoint}${tenant().tenantId}/v2.0' }
+        { name: 'aud', value: empty(apiClientId) ? notSetUp : apiClientId }
+        { name: 'azp', value: empty(signInClientId) ? notSetUp : signInClientId }
+        { name: 'scp', value: empty(apiScope) ? notSetUp : last(split(apiScope, '/')) }
+        { name: 'oid', value: empty(userObjectId) ? notSetUp : userObjectId }
+      ]
+    }
+  },
+  // A managed identity's token for Log Analytics, which a test running in Azure can get without anyone signing in.
+  empty(testCallerObjectId)
+    ? {}
+    : {
+        test: {
+          type: 'AAD'
+          claims: [
+            { name: 'iss', value: 'https://sts.windows.net/${tenant().tenantId}/' }
+            { name: 'aud', value: 'https://api.loganalytics.io' }
+            { name: 'oid', value: testCallerObjectId }
+          ]
+        }
+      }
+)
+
+resource runsApi 'Microsoft.Logic/workflows@2019-05-01' = {
+  name: '${name}-api'
+  location: resourceGroup().location
+  identity: {
+    type: 'SystemAssigned'
+  }
+  properties: {
+    state: 'Enabled'
+    accessControl: {
+      triggers: {
+        // A Request trigger's address carries a signature by default, which lets anyone who has the address call it
+        // without Entra: a key. This turns it off. Microsoft documents it for Consumption workflows, but the published
+        // type doesn't have the property yet.
+        #disable-next-line BCP037
+        sasAuthenticationPolicy: {
+          state: 'Disabled'
+        }
+        openAuthenticationPolicies: {
+          policies: callerPolicies
+        }
+      }
+    }
+    definition: {
+      '$schema': 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#'
+      contentVersion: '1.0.0.0'
+      triggers: {
+        // Without the IncludeAuthorizationHeadersInOutputs option, the run history doesn't keep the caller's token.
+        manual: {
+          type: 'Request'
+          kind: 'Http'
+          inputs: {
+            method: 'GET'
+          }
+        }
+      }
+      actions: {
+        read: {
+          type: 'Scope'
+          actions: toObject(items(queries), query => query.key, query => {
+            type: 'Http'
+            inputs: {
+              method: 'POST'
+              uri: 'https://api.loganalytics.io/v1/workspaces/${workspace.properties.customerId}/query'
+              headers: {
+                'Content-Type': 'application/json'
+              }
+              body: {
+                query: query.value
+                timespan: 'P30D'
+              }
+              authentication: {
+                type: 'ManagedServiceIdentity'
+                audience: 'https://api.loganalytics.io'
+              }
+            }
+          })
+        }
+        ok: {
+          type: 'Response'
+          kind: 'Http'
+          runAfter: {
+            read: ['Succeeded']
+          }
+          inputs: {
+            statusCode: 200
+            headers: {
+              'Content-Type': 'application/json'
+              'Cache-Control': 'no-store'
+            }
+            body: {
+              totals: '@body(\'totals\')'
+              runs: '@body(\'runs\')'
+            }
+          }
+        }
+        failed: {
+          type: 'Response'
+          kind: 'Http'
+          runAfter: {
+            read: ['Failed', 'TimedOut']
+          }
+          inputs: {
+            statusCode: 502
+            headers: {
+              'Content-Type': 'application/json'
+              'Cache-Control': 'no-store'
+            }
+            body: {
+              error: 'The runs API couldn\'t read Log Analytics.'
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// Built-in role "Log Analytics Reader": read a workspace's data. The Container Apps dashboard's identity has the same.
+var logReaderRoleId = '73c42c96-874c-492b-b04d-ab87d138a893'
+
+resource runsApiReadsLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: workspace
+  name: guid(workspace.id, runsApi.id, logReaderRoleId)
+  properties: {
+    principalId: runsApi.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', logReaderRoleId)
+  }
+}
+
+// The address the page calls. With the signature off, it has none of the signature's query parameters, so nobody needs
+// listCallbackUrl, which returns a signed address. The page's Content Security Policy, in
+// poc/swa/site/staticwebapp.config.json, allows this host and no other Logic App's: a new Logic App can get another
+// host, and then the policy must follow.
+var runsApiUrl = '${runsApi.properties.accessEndpoint}/triggers/manual/paths/invoke?api-version=2016-10-01'
+
 // What the page's /api/config hands it: identifiers, not secrets, kept in the site's app settings so that none of them
 // is in the repository. Only the site's functions can read the settings, and /api/config shows none of them until all
-// three are set.
+// four are set.
 resource identitySiteSettings 'Microsoft.Web/staticSites/config@2025-03-01' = {
   parent: identitySite
   name: 'appsettings'
   properties: {
     POC_TENANT_ID: tenant().tenantId
     POC_CLIENT_ID: signInClientId
-    POC_WORKSPACE_ID: workspace.properties.customerId
+    POC_API_SCOPE: apiScope
+    POC_RUNS_URL: runsApiUrl
   }
 }
 
@@ -171,4 +354,5 @@ resource deployerPublishes 'Microsoft.Authorization/roleAssignments@2022-04-01' 
 
 output name string = site.name
 output hostname string = site.properties.defaultHostname
-output signInReady bool = !empty(signInClientId)
+output signInReady bool = !empty(signInClientId) && !empty(apiClientId) && !empty(apiScope) && !empty(userObjectId)
+output runsApiUrl string = runsApiUrl

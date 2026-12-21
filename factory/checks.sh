@@ -19,7 +19,7 @@ check() { # NAME COMMAND...: runs one check
 check "python tests" python3 -m pytest -q -p no:cacheprovider
 if node -e 'process.exit(require("fs").existsSync(require("playwright").chromium.executablePath()) ? 0 : 1)' 2>/dev/null
 then
-  check "page test poc/swa" node --test poc/swa/test/msal-loganalytics.test.js
+  check "page test poc/swa" node --test poc/swa/test/msal-runs-api.test.js
 else
   echo "skip page test poc/swa: needs Node and Playwright with Chromium"
 fi
