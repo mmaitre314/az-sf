@@ -1,7 +1,8 @@
 // The Static Web Apps proof of concept's sign-in: two app registrations in Microsoft Entra ID, which only you may use.
-// The page signs you in with the first, and asks for a token for the second, the runs API, a Logic App that
-// swa-poc.bicep deploys. Deploy this yourself, once, after swa-poc.bicep has created the site. Creating an app
-// registration takes Microsoft Graph permissions, which the service principal Claude Code deploys with doesn't have:
+// The page signs you in with the first, and asks for a token for the second, the factory's API, which every Logic App
+// that serves the page takes: the runs API first, which swa-poc.bicep deploys. Deploy this yourself, once, after
+// swa-poc.bicep has created the site. Creating an app registration takes Microsoft Graph permissions, which the service
+// principal Claude Code deploys with doesn't have:
 //
 //   az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" --template-file infra/swa-poc-signin.bicep
 //
@@ -12,7 +13,7 @@
 //
 // No secret: the page is a public client that gets tokens with PKCE.
 //
-// The page declares the permissions it asks for: Runs.Read on the runs API, and sign-in on Microsoft Graph, whose
+// The page declares the permissions it asks for: the API's one permission, and sign-in on Microsoft Graph, whose
 // openid, profile and offline_access MSAL adds to every request. Declaring them grants nothing: consent does. The
 // first time you sign in, Entra asks you to consent. Both apps require assignment, and Entra doesn't let anyone consent
 // for just themselves to an app that does, so tick "Consent on behalf of your organization": the grant covers these
@@ -38,28 +39,30 @@ resource site 'Microsoft.Web/staticSites@2025-03-01' existing = {
   name: siteName
 }
 
-// The runs API. Its one permission lets the page read what the dashboard shows, and nothing else: the Logic App runs
-// fixed queries as its own identity.
+// The factory's API: one audience for all the Logic Apps that serve the page, so that adding one takes no new app
+// registration, permission or consent. Each does only what its workflow does, as its own identity. The page asks for
+// the API's .default scope, which gets whatever was granted on it, but Entra gives a token for an API only to an app
+// that declares a permission on it. Hence one permission, for all of them.
 var apiName = 'factory-swa-poc-api-${uniqueString(resourceGroup().id)}'
 var apiUri = 'api://${tenant().tenantId}/${apiName}'
-var runsReadId = guid(resourceGroup().id, 'Runs.Read')
+var accessAsUserId = guid(resourceGroup().id, 'access_as_user')
 
 resource api 'Microsoft.Graph/applications@v1.0' = {
   uniqueName: apiName
-  displayName: 'Factory runs API (Static Web Apps proof of concept)'
+  displayName: 'Factory API (Static Web Apps proof of concept)'
   signInAudience: 'AzureADMyOrg'
   identifierUris: [apiUri]
   api: {
-    // Version 2 tokens name the app that asked for them in azp, which the Logic App checks.
+    // Version 2 tokens name the app that asked for them in azp, which the Logic Apps check.
     requestedAccessTokenVersion: 2
     oauth2PermissionScopes: [
       {
-        id: runsReadId
-        value: 'Runs.Read'
+        id: accessAsUserId
+        value: 'access_as_user'
         type: 'Admin'
         isEnabled: true
-        adminConsentDisplayName: 'Read the factory\'s runs'
-        adminConsentDescription: 'Read the factory\'s recent runs and their totals, as the dashboard shows them.'
+        adminConsentDisplayName: 'Call the factory\'s APIs as you'
+        adminConsentDescription: 'Call the factory\'s APIs as the signed-in user. Each runs a fixed workflow.'
       }
     ]
   }
@@ -87,7 +90,7 @@ resource app 'Microsoft.Graph/applications@v1.0' = {
       resourceAppId: api.appId
       resourceAccess: [
         {
-          id: runsReadId
+          id: accessAsUserId
           type: 'Scope'
         }
       ]
@@ -130,8 +133,9 @@ resource idTags 'Microsoft.Resources/tags@2024-03-01' = {
     tags: union(resourceGroup().?tags ?? {}, {
       'factory-swa-poc-client-id': app.appId
       'factory-swa-poc-api-client-id': api.appId
-      'factory-swa-poc-api-scope': '${apiUri}/Runs.Read'
-      // Your object ID: the runs API takes only your tokens, even from an admin who skips the assignment check.
+      // What the page asks for: whatever you granted it on the API, which is its one permission.
+      'factory-swa-poc-api-scope': '${apiUri}/.default'
+      // Your object ID: the Logic Apps take only your tokens, even from an admin who skips the assignment check.
       'factory-swa-poc-user-object-id': deployer().objectId
     })
   }

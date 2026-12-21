@@ -26,8 +26,10 @@ const CSP = Object.fromEntries(globalHeaders["Content-Security-Policy"].split(";
 // The runs API's host, as deployed: the only Logic App the policy lets the page call.
 const RUNS_HOST = new URL(CSP["connect-src"].find((source) => source.endsWith(".logic.azure.com"))).hostname;
 const RUNS_URL = `https://${RUNS_HOST}/workflows/test-workflow/triggers/manual/paths/invoke?api-version=2016-10-01`;
-// The runs API's app registration. On Azure, the sign-in template creates it; here they're names, not real IDs.
-const API = { clientId: "test-api", scope: "api://test-tenant/test-api/Runs.Read" };
+// The factory API's app registration. On Azure, the sign-in template creates it; here they're names, not real IDs.
+// The page asks for its .default scope, which gets what was granted on it: its one permission.
+const API = { clientId: "test-api", scope: "api://test-tenant/test-api/.default",
+  granted: "api://test-tenant/test-api/access_as_user" };
 // What /api/config hands the page.
 const CONFIG = { tenantId: "test-tenant", clientId: "test-client", apiScope: API.scope, runsUrl: RUNS_URL };
 const USER = { oid: "test-user", name: "Test owner", username: "test-owner" };
@@ -68,9 +70,10 @@ function serveSite(configAnswer) {
 
 // Microsoft Entra's side of a single-page app's sign-in: the authorization code flow with PKCE. An interactive
 // sign-in starts a session, as Entra's cookie would, and the silent kind (prompt=none) works only once there is one.
+// `listsDefault` says whether a token's answer lists .default along with the permission granted.
 class FakeEntra {
-  constructor(origin, { session = false, lifetime = 3600 } = {}) {
-    Object.assign(this, { origin, session, lifetime, codes: new Map(), refreshTokens: new Set() });
+  constructor(origin, { session = false, lifetime = 3600, listsDefault = true } = {}) {
+    Object.assign(this, { origin, session, lifetime, listsDefault, codes: new Map(), refreshTokens: new Set() });
     this.authorizations = [];
     this.grants = [];
     this.accessTokens = new Set();
@@ -147,13 +150,16 @@ class FakeEntra {
     const now = Math.floor(Date.now() / 1000);
     const common = { iss: `https://login.microsoftonline.com/${CONFIG.tenantId}/v2.0`, tid: CONFIG.tenantId,
       oid: USER.oid, iat: now, nbf: now, exp: now + this.lifetime, uti: crypto.randomUUID(), ver: "2.0" };
-    // A version 2 token for the runs API, as its app registration asks for: aud is its client ID, azp the page's.
-    const accessToken = jwt({ ...common, aud: API.clientId, azp: CONFIG.clientId, scp: "Runs.Read" });
+    // A version 2 token for the factory's API, as its app registration asks for: aud is its client ID, azp the page's,
+    // and scp the permission granted, which .default stands for.
+    const accessToken = jwt({ ...common, aud: API.clientId, azp: CONFIG.clientId, scp: API.granted.split("/").at(-1) });
     const refreshToken = crypto.randomUUID();
     this.accessTokens.add(accessToken);
     this.refreshTokens.add(refreshToken);
     return route.fulfill({ headers: cors, json: {
-      token_type: "Bearer", scope: API.scope, expires_in: this.lifetime, ext_expires_in: this.lifetime,
+      // MSAL keeps the access token under these scopes, and finds it again for a request whose scopes are all here.
+      token_type: "Bearer", scope: this.listsDefault ? `${API.granted} ${API.scope}` : API.granted,
+      expires_in: this.lifetime, ext_expires_in: this.lifetime,
       access_token: accessToken, refresh_token: refreshToken,
       id_token: jwt({ ...common, aud: CONFIG.clientId, sub: USER.oid, name: USER.name,
         preferred_username: USER.username, ...(nonce && { nonce }) }),
@@ -193,7 +199,7 @@ class FakeRunsApi {
     if (!token) return refuse(401, "DirectApiAuthorizationRequired");
     const claims = this.entra.accessTokens.has(token) ? claimsOf(token) : {};
     const policy = { iss: `https://login.microsoftonline.com/${CONFIG.tenantId}/v2.0`, aud: API.clientId,
-      azp: CONFIG.clientId, scp: "Runs.Read", oid: this.user };
+      azp: CONFIG.clientId, oid: this.user };
     if (Object.entries(policy).some(([name, value]) => claims[name] !== value) || claims.exp < Date.now() / 1000) {
       return refuse(403, "MisMatchingOAuthClaims");
     }
@@ -265,13 +271,12 @@ async function settle(page) {
 
 const EXPECTED_TILES = { runs24h: "5", passed24h: "3 passed", cost24h: "$0.30", cost30d: "$0.81", tokens24h: "1.3M" };
 
-// One call to the runs API for each load of the page, with the sign-in's token, which is good for its scope only.
+// One call to the runs API for each load of the page, with the sign-in's token, which is for the factory's API.
 function assertCalledAsTheUser(runs, token) {
   assert.deepEqual(runs.calls, [{ method: "GET", url: RUNS_URL, token }]);
   const claims = claimsOf(token);
   assert.equal(claims.aud, API.clientId);
   assert.equal(claims.azp, CONFIG.clientId);
-  assert.equal(claims.scp, "Runs.Read");
 }
 
 test("the Content Security Policy lets the page connect to the site, Entra and the runs API only", () => {
@@ -326,7 +331,7 @@ test("with no Entra session, the page tries silently, then signs in through Entr
   assert.match(shown.facts["Not by a hidden iframe (ssoSilent)"], /login_required/);
   const [silent] = entra.authorizations;
   assert.equal(silent.prompt, "none", "the first try is silent");
-  assert.deepEqual(extraScopes(silent.scope), [API.scope], "it asks for the runs API's one scope only");
+  assert.deepEqual(extraScopes(silent.scope), [API.scope], "it asks for the factory API's .default scope only");
   assert.equal(entra.grants.length, 0);
   assert.equal(runs.calls.length, 0);
 
@@ -376,6 +381,27 @@ test("with an Entra session, a hidden iframe signs in, and a token near its end 
     assert.deepEqual(entra.grants.map((g) => g.grant_type), ["authorization_code", "refresh_token"]);
     assertCalledAsTheUser(runs, [...entra.accessTokens][1]);
   });
+
+// MSAL finds a cached token again only if Entra's answer listed .default, which the page asks for. If it doesn't, each
+// load costs one more trip to Entra, but still works.
+test("when Entra's answers don't list .default, each load renews the token with the refresh token", async (t) => {
+  const entra = new FakeEntra(origin, { session: true, listsDefault: false });
+  const runs = new FakeRunsApi(entra);
+  const page = await open(t, entra, runs);
+  await page.goto(origin + "/");
+  let shown = await settle(page);
+  assert.deepEqual(shown.tiles, EXPECTED_TILES);
+  assert.equal(shown.facts["Token from"], "hidden iframe, with your Entra session (ssoSilent)");
+
+  runs.calls = [];
+  await page.reload();
+  shown = await settle(page);
+  assert.deepEqual(shown.tiles, EXPECTED_TILES);
+  assert.ok(shown.facts["Not by access token cached in this browser"], "the cached token isn't found");
+  assert.equal(shown.facts["Token from"], "refresh token cached in this browser");
+  assert.deepEqual(entra.grants.map((g) => g.grant_type), ["authorization_code", "refresh_token"]);
+  assertCalledAsTheUser(runs, [...entra.accessTokens][1]);
+});
 
 test("when the runs API takes someone else's tokens only, the page says whose it takes", async (t) => {
   const entra = new FakeEntra(origin, { session: true });

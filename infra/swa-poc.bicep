@@ -1,11 +1,11 @@
 // A proof of concept: the factory's dashboard as a static page on Azure Static Web Apps, on the Free plan.
 // The page signs you in with Microsoft Entra (MSAL) and gets the runs from the runs API, a Logic App, with a token
-// that's good for nothing else. The Logic App reads Log Analytics as its own managed identity. The site holds no
-// identity and no secret.
+// for the factory's API, which is good for the factory's Logic Apps and nothing else. The Logic App reads Log Analytics
+// as its own managed identity. The site holds no identity and no secret.
 //
-// Claude deploys this template, as often as the infrastructure needs. The app registrations, the page's and the runs
-// API's, are in swa-poc-signin.bicep, which you deploy yourself, once, because creating them takes Microsoft Graph
-// permissions. That template records their IDs in tags on the resource group, where this one finds them.
+// Claude deploys this template, as often as the infrastructure needs. The app registrations, the page's and the
+// factory API's, are in swa-poc-signin.bicep, which you deploy yourself, once, because creating them takes Microsoft
+// Graph permissions. That template records their IDs in tags on the resource group, where this one finds them.
 //
 // Getting the files there without a key is the hard part. ARM has no working upload call for Static Web Apps (its
 // zipdeploy action answers 405), so the files go up through the Static Web Apps GitHub Action
@@ -120,10 +120,12 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2025-02-01' existin
 
 // The runs API: a Logic App on the Consumption plan, which costs nothing while idle and has no server of its own to
 // start. It runs the dashboard's two queries as its own managed identity and returns the rows. So the page needs no
-// access to Log Analytics, and can't send queries of its own: a stolen token gets only what the dashboard shows.
+// access to Log Analytics, and can't send queries of its own: a stolen token gets what the factory's Logic Apps return,
+// and today that's what the dashboard shows. It's the first of them. Another takes the page's tokens with the same
+// policy, once its host is in the page's Content Security Policy.
 
-// The client ID of the API's app registration, the scope the page asks it for, and the object ID of the person who
-// deployed swa-poc-signin.bicep, also from that template's tags.
+// The client ID of the factory API's app registration, the scope the page asks for, and the object ID of the person
+// who deployed swa-poc-signin.bicep, also from that template's tags.
 var apiClientId = resourceGroup().?tags[?'factory-swa-poc-api-client-id'] ?? ''
 var apiScope = resourceGroup().?tags[?'factory-swa-poc-api-scope'] ?? ''
 var userObjectId = resourceGroup().?tags[?'factory-swa-poc-user-object-id'] ?? ''
@@ -150,10 +152,12 @@ FactoryRuns_CL
 }
 
 // Who may call it. Logic Apps checks the token's signature and compares each claim listed here as a whole string. The
-// token must come from this tenant's Microsoft Entra, for the API's app registration and its one scope, be asked for by
-// the page's app registration, and name you. Entra already gives tokens for the API only to people assigned to it, but
-// Global Administrators skip that check: the oid claim doesn't let them in. Until swa-poc-signin.bicep is deployed, the
-// IDs are missing, and no token matches.
+// token must come from this tenant's Microsoft Entra, be for the factory's API, be asked for by the page's app
+// registration, and name you. Entra already gives tokens for the API only to people assigned to it, but Global
+// Administrators skip that check: the oid claim doesn't let them in. Not scp, the permissions: the page asks for the
+// API's .default scope, so scp lists every permission granted on the API, and a whole-string match would break the day
+// one is added. azp says enough: the page's app registration has no secret, so all its tokens are a signed-in person's.
+// Until swa-poc-signin.bicep is deployed, the IDs are missing, and no token matches.
 var notSetUp = 'not-set-up'
 var callerPolicies = union(
   {
@@ -163,7 +167,6 @@ var callerPolicies = union(
         { name: 'iss', value: '${environment().authentication.loginEndpoint}${tenant().tenantId}/v2.0' }
         { name: 'aud', value: empty(apiClientId) ? notSetUp : apiClientId }
         { name: 'azp', value: empty(signInClientId) ? notSetUp : signInClientId }
-        { name: 'scp', value: empty(apiScope) ? notSetUp : last(split(apiScope, '/')) }
         { name: 'oid', value: empty(userObjectId) ? notSetUp : userObjectId }
       ]
     }

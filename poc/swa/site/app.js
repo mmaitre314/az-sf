@@ -1,7 +1,8 @@
 // The factory's dashboard as a static page. It signs you in with Microsoft Entra through MSAL, then gets the runs from
-// the runs API, a Logic App that reads Log Analytics as its own identity. Your token is good for that API's one scope
-// and nothing else, and nothing on the site holds an identity or a secret. /api/config says which Entra app and tenant
-// to sign in with, which scope to ask for, and where the runs API is; infra/swa-poc.bicep sets them.
+// the runs API, a Logic App that reads Log Analytics as its own identity. Your token is for the factory's API, whose
+// Logic Apps take it, and nothing else, and nothing on the site holds an identity or a secret. /api/config says which
+// Entra app and tenant to sign in with, which scope to ask for (the API's .default), and where the runs API is;
+// infra/swa-poc.bicep sets them.
 "use strict";
 
 // What a refusal from the runs API means. Its queries are in infra/swa-poc.bicep.
