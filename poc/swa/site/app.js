@@ -1,6 +1,6 @@
 // The factory's dashboard as a static page. It signs you in with Microsoft Entra through MSAL, then reads the runs
 // straight from Log Analytics with your own token: nothing on the server holds an identity or a secret.
-// /api/config says which Entra app, tenant and workspace to use; infra/swa-poc-signin.bicep sets them.
+// /api/config says which Entra app, tenant and workspace to use; infra/swa-poc.bicep sets them.
 "use strict";
 
 // Read-only access to Log Analytics data, as you: the narrowest token that can read the runs.
@@ -58,7 +58,8 @@ function failure(e) {
 async function loadConfig() {
   const response = await fetch("/api/config", { cache: "no-store" });
   if (response.status === 503) {
-    say("Sign-in isn't set up yet", "Deploy infra/swa-poc-signin.bicep, which registers this page with Microsoft Entra.");
+    say("Sign-in isn't set up yet",
+      "Deploy infra/swa-poc-signin.bicep to register this page with Microsoft Entra, then infra/swa-poc.bicep again.");
     return null;
   }
   if (!response.ok) throw new Error(`/api/config answered ${response.status}`);

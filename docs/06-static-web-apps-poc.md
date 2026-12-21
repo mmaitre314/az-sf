@@ -25,7 +25,7 @@ Researched with Claude on 2026-12-13 and 2026-12-14. Prices, limits and product 
 - **Keep the dashboard on Container Apps.** It deploys through ARM with Entra, which is documented, and it locks out everyone but you. What's worth keeping from this proof of concept is the pattern of reading logs from the browser with your own token. That pattern doesn't need Static Web Apps.
 - **Status:**
   - Two sites exist on the Free plan: factory-swa-poc, under the GitHub policy, with no files, and factory-swa-mi, under the AzureAccessToken policy, which serves the page and its three functions.
-  - The page passed its checks in a local browser, with Azure mocked. On factory-swa-mi, it says that sign-in isn't set up until you deploy its sign-in app: see [On the site](#on-the-site).
+  - The page passed its checks in a local browser, with Azure mocked. On factory-swa-mi, it says that sign-in isn't set up until you deploy its sign-in app and swa-poc.bicep runs again: see [On the site](#on-the-site).
   - It was deployed as the deployer identity, first from a container in Azure, then from GitHub by the workflow, which signs in as the identity with the job's OpenID Connect token: see [The AzureAccessToken policy](#the-azureaccesstoken-policy).
   - The deployer identity has one role, from the template: a custom role on factory-swa-mi that can only upload to the site and read it. A deploy with it works. See [Deploying without a key](#deploying-without-a-key).
 
@@ -33,8 +33,8 @@ Researched with Claude on 2026-12-13 and 2026-12-14. Prices, limits and product 
 
 | File | What it is |
 |---|---|
-| [infra/swa-poc.bicep](../infra/swa-poc.bicep) | Two Free sites in westus2: factory-swa-poc, linked to this repository, and factory-swa-mi, for the AzureAccessToken policy. Also the managed identity that factory-swa-mi trusts, which trusts this repository's runs on main in turn, and its one role: a custom role, on factory-swa-mi, that can only upload to the site and read it |
-| [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | The page's app registration, which only you may use, and factory-swa-mi's settings that tell the page which tenant, app and workspace to use. You deploy it, because creating an app registration takes Microsoft Graph permissions |
+| [infra/swa-poc.bicep](../infra/swa-poc.bicep) | Two Free sites in westus2: factory-swa-poc, linked to this repository, and factory-swa-mi, for the AzureAccessToken policy. Also the managed identity that factory-swa-mi trusts, which trusts this repository's runs on main in turn, and its one role: a custom role, on factory-swa-mi, that can only upload to the site and read it. And factory-swa-mi's settings, which tell the page which tenant, app and workspace to use, with the app's client ID from the sign-in app. Claude deploys it, as often as needed |
+| [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | The page's app registration, which only you may use. It records the app's client ID in a tag on the resource group, where swa-poc.bicep finds it, and changes nothing on the site. You deploy it, once, because creating an app registration takes Microsoft Graph permissions |
 | [poc/swa/site/](../poc/swa/site/) | The dashboard as a static page ([app.js](../poc/swa/site/app.js)), two pages that show the site's own sign-in and roles, and [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json): routes, roles, Microsoft's documented block on GitHub's built-in sign-in, and a strict Content Security Policy |
 | [poc/swa/test/](../poc/swa/test/) | A browser test of the page's sign-in to Log Analytics, with the real MSAL against fakes of Entra and Log Analytics. [factory/checks.sh](../factory/checks.sh) runs it where Node and Playwright are installed |
 | [poc/swa/api/](../poc/swa/api/) | Three managed functions: the page's settings, who the site says you are, and what the functions run on |
@@ -97,7 +97,7 @@ The fakes can't show that the real Entra and Log Analytics take the same request
 Deployed to factory-swa-mi on 2026-12-13, then fetched from a container in Azure, signed out:
 
 - **Files and headers:** the page and MSAL's script come back with 200, with the Content Security Policy from [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json).
-- **Functions:** all three answer, on Node 22.24 in westus2. `/api/config` answers 503 with "Sign-in isn't set up yet" until the sign-in template gives the site its settings, so that's what the page shows. `/api/me` shows no one signed in.
+- **Functions:** all three answer, on Node 22.24 in westus2. `/api/config` answers 503 with "Sign-in isn't set up yet" until the site's settings have the sign-in app's client ID, which swa-poc.bicep adds once the app exists, so that's what the page shows. `/api/me` shows no one signed in.
 - **Routes:** `/me.html` and `/owner.html` send a signed-out visitor to the built-in sign-in, `/.auth/login/aad`, through the config's 401 override.
 - **GitHub's built-in sign-in is blocked in lower case only.** With the route that Microsoft documents, `{"route": "/.auth/login/github", "statusCode": 404}`:
   - `/.auth/login/github` answers 404, with or without a query string or a trailing slash, with doubled slashes, and with letters percent-encoded. Right after the deploy, one of these still went to GitHub; a minute later, none did.
@@ -246,13 +246,14 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 
 The page and its functions are on factory-swa-mi, and the workflow deploys them from GitHub. To sign in to the page:
 
-1. **Deploy the sign-in app,** which registers the page with Microsoft Entra and gives factory-swa-mi the page's settings:
+1. **Deploy the sign-in app,** which registers the page with Microsoft Entra and records the app's client ID in a tag on the resource group:
 
    ```bash
    az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" --template-file infra/swa-poc-signin.bicep
    ```
 
-2. **Open the site on your phone.** Its address is in factory-swa-mi's overview in the Azure portal. The first time you sign in, Entra asks you to let the app read Log Analytics data as you.
+2. **Deploy infra/swa-poc.bicep again, or ask Claude to.** It finds the client ID in the tag and gives factory-swa-mi the page's settings.
+3. **Open the site on your phone.** Its address is in factory-swa-mi's overview in the Azure portal. The first time you sign in, Entra asks you to let the app read Log Analytics data as you.
 
 To deploy the page again, run the workflow from the Actions tab, or with `gh workflow run swa-poc.yml`. It signs in only from main, the one branch that the identity's federated credential trusts. It reads the deployer identity's IDs from two repository secrets, so that the public log masks them, set from the repository's folder with:
 

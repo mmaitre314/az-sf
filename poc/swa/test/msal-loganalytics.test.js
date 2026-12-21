@@ -254,7 +254,8 @@ function assertReadAsTheUser(entra, logs, token) {
 }
 
 test("without sign-in set up, the page says so", async (t) => {
-  configAnswer = () => [503, { error: "Sign-in isn't set up yet: deploy infra/swa-poc-signin.bicep." }];
+  const error = "Sign-in isn't set up yet: deploy infra/swa-poc-signin.bicep, then infra/swa-poc.bicep again.";
+  configAnswer = () => [503, { error }];
   t.after(() => { configAnswer = () => [200, CONFIG]; });
   const entra = new FakeEntra(origin);
   const page = await open(t, entra, new FakeLogs(entra), /status of 503/);

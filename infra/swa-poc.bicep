@@ -1,6 +1,10 @@
 // A proof of concept: the factory's dashboard as a static page on Azure Static Web Apps, on the Free plan.
 // The page signs you in with Microsoft Entra (MSAL) and reads the runs from your browser with your own token, so the
-// site holds no identity and no secret. Sign-in needs swa-poc-signin.bicep, which you deploy yourself.
+// site holds no identity and no secret.
+//
+// Claude deploys this template, as often as the infrastructure needs. The page's app registration is in
+// swa-poc-signin.bicep, which you deploy yourself, once, because creating one takes Microsoft Graph permissions. That
+// template records the app's client ID in a tag on the resource group, and this one gives the site the page's settings.
 //
 // Getting the files there without a key is the hard part. ARM has no working upload call for Static Web Apps (its
 // zipdeploy action answers 405), so the files go up through the Static Web Apps GitHub Action
@@ -34,6 +38,13 @@ var githubSubject = 'repo:${githubNames[0]}@${githubOwnerId}/${githubNames[1]}@$
 
 @description('Name of the second site, which tries the AzureAccessToken deployment policy.')
 param identitySiteName string = 'factory-swa-mi'
+
+@description('Name of the factory\'s Log Analytics workspace, from main.bicep, which the page reads the runs from.')
+param workspaceName string = 'factory-logs'
+
+// The client ID of the page's app registration, which swa-poc-signin.bicep records in this tag on the resource group.
+// Empty until you deploy that template: the page then says that sign-in isn't set up.
+var signInClientId = resourceGroup().?tags[?'factory-swa-poc-client-id'] ?? ''
 
 resource site 'Microsoft.Web/staticSites@2025-03-01' = {
   name: name
@@ -102,6 +113,23 @@ resource identitySite 'Microsoft.Web/staticSites@2026-03-01-preview' = {
   }
 }
 
+resource workspace 'Microsoft.OperationalInsights/workspaces@2025-02-01' existing = {
+  name: workspaceName
+}
+
+// What the page's /api/config hands it: identifiers, not secrets, kept in the site's app settings so that none of them
+// is in the repository. Only the site's functions can read the settings, and /api/config shows none of them until all
+// three are set.
+resource identitySiteSettings 'Microsoft.Web/staticSites/config@2025-03-01' = {
+  parent: identitySite
+  name: 'appsettings'
+  properties: {
+    POC_TENANT_ID: tenant().tenantId
+    POC_CLIENT_ID: signInClientId
+    POC_WORKSPACE_ID: workspace.properties.customerId
+  }
+}
+
 // The policy lets the identity upload only with Microsoft.Web/staticSites/publish/action on the site. Without it, the
 // server answers "No matching Static Web App was found". No built-in role narrower than Contributor has it, and
 // Contributor would also let the identity read and reset the deployment token, change the site or delete it. So this
@@ -143,3 +171,4 @@ resource deployerPublishes 'Microsoft.Authorization/roleAssignments@2022-04-01' 
 
 output name string = site.name
 output hostname string = site.properties.defaultHostname
+output signInReady bool = !empty(signInClientId)
