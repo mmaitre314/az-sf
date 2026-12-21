@@ -6,10 +6,13 @@
 //
 //   az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" --template-file infra/swa-poc-signin.bicep
 //
+// In Azure Cloud Shell, run az login first. Without it, the deployment fails there with Authorization_RequestDenied,
+// whatever your role: Cloud Shell starts out signed in through an app of its own, not the Azure CLI's.
+//
 // It changes nothing on the site. It reads the site's address, for the page's redirect URI, and records the apps' IDs
 // and yours in tags on the resource group. swa-poc.bicep, which Claude deploys, finds them there: it gives the site the
 // page's settings and the runs API its policy, so nothing is copied by hand. Deploy swa-poc.bicep again afterwards to
-// turn sign-in on. Deploy this one again only if the site's address changes, which takes a new site.
+// turn sign-in on. Deploy this one again only when this file changes, or the site's address, which takes a new site.
 //
 // No secret: the page is a public client that gets tokens with PKCE.
 //
@@ -31,6 +34,14 @@ var defaultAccessRoleId = '00000000-0000-0000-0000-000000000000'
 var microsoftGraphAppId = '00000003-0000-0000-c000-000000000000'
 var signInScopes = ['openid', 'profile', 'offline_access']
 
+// You, whoever deploys this, own both apps: their registrations and their service principals. Entra doesn't make
+// administrators the owners of the apps they create, so without this, an administrator's would have none. Any other
+// owners you add stay when this is deployed again. The extension's next version, 1.1.0, in preview, takes
+// { id: ... } objects here instead of IDs.
+var owners = {
+  relationships: [deployer().objectId]
+}
+
 resource microsoftGraph 'Microsoft.Graph/servicePrincipals@v1.0' existing = {
   appId: microsoftGraphAppId
 }
@@ -50,6 +61,7 @@ var accessAsUserId = guid(resourceGroup().id, 'access_as_user')
 resource api 'Microsoft.Graph/applications@v1.0' = {
   uniqueName: apiName
   displayName: 'Factory API (Static Web Apps proof of concept)'
+  owners: owners
   signInAudience: 'AzureADMyOrg'
   identifierUris: [apiUri]
   api: {
@@ -70,6 +82,7 @@ resource api 'Microsoft.Graph/applications@v1.0' = {
 
 resource apiPrincipal 'Microsoft.Graph/servicePrincipals@v1.0' = {
   appId: api.appId
+  owners: owners
   appRoleAssignmentRequired: true
 }
 
@@ -77,6 +90,7 @@ resource apiPrincipal 'Microsoft.Graph/servicePrincipals@v1.0' = {
 resource app 'Microsoft.Graph/applications@v1.0' = {
   uniqueName: 'factory-swa-poc-${uniqueString(resourceGroup().id)}'
   displayName: 'Factory dashboard (Static Web Apps proof of concept)'
+  owners: owners
   signInAudience: 'AzureADMyOrg'
   // A single-page app: Entra sends the sign-in back to this page, which hands it to MSAL in the window that asked.
   spa: {
@@ -109,10 +123,11 @@ resource app 'Microsoft.Graph/applications@v1.0' = {
 
 resource principal 'Microsoft.Graph/servicePrincipals@v1.0' = {
   appId: app.appId
+  owners: owners
   appRoleAssignmentRequired: true
 }
 
-// You, whoever deploys this, are the one person the apps let in.
+// You're also the one person the apps let in.
 resource deployerMaySignIn 'Microsoft.Graph/appRoleAssignedTo@v1.0' = {
   appRoleId: defaultAccessRoleId
   principalId: deployer().objectId

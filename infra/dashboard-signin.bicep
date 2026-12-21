@@ -4,6 +4,8 @@
 //
 //   az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" --template-file infra/dashboard-signin.bicep
 //
+// In Azure Cloud Shell, run az login first, as swa-poc-signin.bicep explains.
+//
 // It records the app's client ID in a tag on the resource group, where main.bicep finds it, so nothing is copied by
 // hand. Deploy main.bicep again afterwards to turn sign-in on.
 // No secret: the app only lets the dashboard ask for ID tokens, which are all a sign-in needs.
@@ -15,6 +17,12 @@ param dashboardName string = 'factory-dashboard'
 // The default app role. When an app requires assignments, only people assigned a role on it can sign in.
 var defaultAccessRoleId = '00000000-0000-0000-0000-000000000000'
 
+// You, whoever deploys this, own the app: its registration and its service principal. swa-poc-signin.bicep says why
+// Entra may not do it by itself.
+var owners = {
+  relationships: [deployer().objectId]
+}
+
 resource dashboard 'Microsoft.App/containerApps@2026-07-01' existing = {
   name: dashboardName
 }
@@ -22,6 +30,7 @@ resource dashboard 'Microsoft.App/containerApps@2026-07-01' existing = {
 resource app 'Microsoft.Graph/applications@v1.0' = {
   uniqueName: 'factory-dashboard-${uniqueString(resourceGroup().id)}'
   displayName: 'Factory dashboard'
+  owners: owners
   signInAudience: 'AzureADMyOrg'
   web: {
     redirectUris: [
@@ -35,10 +44,11 @@ resource app 'Microsoft.Graph/applications@v1.0' = {
 
 resource principal 'Microsoft.Graph/servicePrincipals@v1.0' = {
   appId: app.appId
+  owners: owners
   appRoleAssignmentRequired: true
 }
 
-// You, whoever deploys this, are the one person the app lets in.
+// You're also the one person the app lets in.
 resource deployerMaySignIn 'Microsoft.Graph/appRoleAssignedTo@v1.0' = {
   appRoleId: defaultAccessRoleId
   principalId: deployer().objectId
