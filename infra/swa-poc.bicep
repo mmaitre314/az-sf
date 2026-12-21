@@ -309,7 +309,8 @@ var runsApiUrl = '${runsApi.properties.accessEndpoint}/triggers/manual/paths/inv
 // rule of no keys, which main.bicep's policy names. Anyone who loads the page can read the key. It writes telemetry to
 // this resource and does nothing else: reading it takes a Microsoft Entra role. What a stranger with the key can do is
 // send made-up telemetry, so the resource writes to a workspace of its own with a small daily cap. A flood fills that
-// cap and stops the page's telemetry for the rest of the day, at a few cents, and leaves the factory's workspace alone.
+// cap and stops the page's telemetry for the rest of the day, for about ten cents, and leaves the factory's workspace
+// alone.
 @description('Most telemetry the page\'s workspace takes in per day, in GB, as a string. A page load sends a few KB.')
 param telemetryCapGb string = '0.05'
 

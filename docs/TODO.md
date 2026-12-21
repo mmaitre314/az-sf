@@ -37,14 +37,19 @@ The first two items are best done before you sign in to the page. Until you do, 
   1. Claude deploys infra/swa-poc.bicep again. Its `signInReady` output turns true once it finds the apps' IDs and yours in the resource group's tags.
   2. You open the site on your phone and sign in. Its address is in factory-swa-mi's overview in the Azure portal. The first time, Entra asks you to consent to what the page declares: calling the factory's APIs as you, and signing you in. Both apps require assignment, and Entra doesn't let anyone consent for just themselves to such an app, so tick *Consent on behalf of your organization*. The grant covers those permissions only.
   3. Check that the page lists the factory's runs. That's the round trip to Entra and the runs API that the [browser test](../poc/swa/test/msal-runs-api.test.js) only fakes, and the first token of yours that the runs API sees. Then reload: under *How you were signed in*, *Token from* should say *access token cached in this browser*. If it says the refresh token, tell Claude: Entra's answers don't list `.default`, and each load makes one more trip to Entra.
+  4. Claude reads what your sign-in sent to factory-swa-poc-logs. It checks that the steps and any errors arrived, and that nothing that should stay in the page did, such as your name or email address in one of Entra's messages. Only the signed-out page's telemetry has been seen so far.
 - [ ] **Decide whether the proof of concept stays.** [docs/06](06-static-web-apps-poc.md) recommends keeping the dashboard on Container Apps.
   - **To keep it,** Claude cleans it up, which addresses threats 7, 9, 11 and 12:
     - it deletes factory-swa-poc, the empty site from the GitHub-policy experiment;
     - it turns off preview environments on factory-swa-mi;
     - it drops `/api/platform`, `me.html`, `owner.html` and their routes, which only show what the platform does.
   - **To drop it,** follow the end of [docs/06's steps for the owner](06-static-web-apps-poc.md#steps-for-the-owner).
-    - Claude can delete the two sites, the runs API and its role assignment, the deployer identity, the custom role and the resource group's tags.
+    - Claude can delete the two sites, the runs API and its role assignment, the page's Application Insights and its workspace, the deployer identity, the custom role and the resource group's tags. It then takes the Application Insights resource out of main.bicep's policy exception.
     - You delete the two app registrations and the two repository secrets.
+- [ ] **Hear about a flood of the page's telemetry,** if you want to. Claude, when you say so.
+  - Anyone can send telemetry with the key that the page hands out ([docs/06](06-static-web-apps-poc.md#the-pages-telemetry)). A flood fills factory-swa-poc-logs' daily cap, and the page's telemetry stops until the next day.
+  - An alert rule on the workspace's `Operation` table can tell you when it stops taking data. It needs your email address, which you'd pass in when you deploy rather than keep in the repo.
+  - If a flood comes back day after day, Claude replaces the Application Insights resource, which gives it a new key. That's threat 22 in [docs/07](07-static-web-apps-threat-model.md#threats).
 - [ ] **Report two Static Web Apps problems to Microsoft,** if you want them fixed. You.
   - The AzureAccessToken policy's misleading errors. On a computer with the Azure CLI, run [the repro](../poc/swa/repro-azure-access-token-500.sh) from the repository's folder, and send Microsoft its output:
 
@@ -73,14 +78,14 @@ The first two items are best done before you sign in to the page. Until you do, 
     Claude can write them in Bicep, with your email address passed in when you deploy rather than kept in the repo. Deploy them yourself to another resource group, so Claude's service principal can't remove them.
 - [ ] **Move the last two key-blocking policies up to the subscription.** You.
   - The policies that deny keys on AI Services, AI Search and storage accounts are on the subscription already, where Claude's service principal can't remove them. The ones for Log Analytics workspaces and Application Insights are only on the resource group.
-  - First check that no workspace or Application Insights resource elsewhere in the subscription still takes data sent with a key. The policies would block changes to it.
+  - First check that no workspace or Application Insights resource elsewhere in the subscription still takes data sent with a key. The policies would block changes to it. The exception is the page's Application Insights, factory-swa-poc-insights, which the second command leaves out, as main.bicep does.
 
     ```bash
     az policy assignment create --name deny-log-keys --display-name "Deny shared keys on Log Analytics workspaces" --policy e15effd4-2278-4c65-a0da-4d6f6d1890e2 --params '{"effect":{"value":"Deny"}}' --scope "/subscriptions/$AZURE_SUBSCRIPTION_ID"
     ```
 
     ```bash
-    az policy assignment create --name deny-app-insights-keys --display-name "Deny instrumentation key ingestion on Application Insights" --policy 199d5677-e4d9-4264-9465-efe1839c06bd --params '{"effect":{"value":"Deny"}}' --scope "/subscriptions/$AZURE_SUBSCRIPTION_ID"
+    az policy assignment create --name deny-app-insights-keys --display-name "Deny instrumentation key ingestion on Application Insights" --policy 199d5677-e4d9-4264-9465-efe1839c06bd --params '{"effect":{"value":"Deny"}}' --scope "/subscriptions/$AZURE_SUBSCRIPTION_ID" --not-scopes "/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/<resource-group>/providers/Microsoft.Insights/components/factory-swa-poc-insights"
     ```
 
 - [ ] **Check what Claude can't see from here.** You:

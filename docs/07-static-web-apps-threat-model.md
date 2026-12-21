@@ -2,11 +2,11 @@
 
 **Question:** Which identities can act on the dashboard's Static Web Apps proof of concept ([docs/06](06-static-web-apps-poc.md)), how do they interact, and where is it weak?
 
-Researched with Claude on 2026-12-21, from the repository and from Azure as they stood that day, and updated the same day for the runs API, which took the page's token from Log Analytics, and for the factory API whose tokens it takes. Roles, settings and the products' behavior change, so check them before relying on this.
+Researched with Claude on 2026-12-21, from the repository and from Azure as they stood that day, and updated the same day for the runs API, which took the page's token from Log Analytics, for the factory API whose tokens it takes, and for the page's telemetry, which Application Insights takes with a key. Roles, settings and the products' behavior change, so check them before relying on this.
 
 ## Short answer
 
-- **There's no secret in the design.** The page is a public client that signs in with PKCE. GitHub deploys through a federated credential. The runs API, a Logic App, takes a call only with an Entra token, has its signed URL turned off, and reads Log Analytics as its own managed identity. Nothing reads or uses the site's deployment token, which is a key.
+- **There's no secret in the design, and one public key.** The page is a public client that signs in with PKCE. GitHub deploys through a federated credential. The runs API, a Logic App, takes a call only with an Entra token, has its signed URL turned off, and reads Log Analytics as its own managed identity. Nothing reads or uses the site's deployment token, which is a key. The page sends its telemetry with Application Insights' instrumentation key, which anyone who loads the page can read, so that it can report a sign-in that failed.
 - **The sign-in is tight.** The two app registrations, the page's and the factory API's, let in one person, you, from your tenant only. Global Administrators skip their assignment check, but the runs API also checks your object ID. The page's token is good for the factory's API alone, whose one Logic App so far, the runs API, answers with what the dashboard shows.
 - **The risk sits in what the site serves, and it's smaller than it was.** Any code on the site's address can get a token as you, the way the page does: MSAL keeps your tokens in the browser, for that address. That token gets what the factory API's Logic Apps return, today the dashboard's runs and costs, and nothing else. Until 2026-12-21, it was a Log Analytics token that read every workspace your account can read. Each token lasts about an hour, and the refresh token renews it for 24 hours. So whoever can change the site's files can see what the dashboard shows, change what you see, or put a consent screen for more in front of you, the next time you open the page. That's:
   - you and Claude Code sessions, which push to main directly and can start the deploy workflow;
@@ -16,6 +16,7 @@ Researched with Claude on 2026-12-21, from the repository and from Azure as they
 - **The built-in sign-in leads to nothing.** Any Microsoft account can sign in through `/.auth`, and so can GitHub accounts, through a path in another case, but that only shows them who they are. The page doesn't use it.
 - **Data from issues can't run in the page.** Run titles come from issues, which anyone can open, but the page shows them as text and links only to GitHub, under a strict Content Security Policy.
 - **The runs API is new to protect.** Whoever can change the Logic App, Owners and Contributors of the resource group, can change its queries, which can read anything in factory-logs, or whom it lets in. They can read the workspace anyway.
+- **Anyone can write to the page's telemetry, and no one but you can read it.** The key adds telemetry to factory-swa-poc-insights and does nothing else. A stranger can send made-up telemetry, to mislead whoever looks into a problem or to fill the workspace's daily cap of 0.05 GB, which stops the page's telemetry for the day and leaves factory-logs alone. The page sends no tokens, codes or personal details. See threats 21 to 24.
 - **What would help most:**
   1. Put the deploy behind a GitHub environment that needs your approval, and have the deployer trust that environment instead of main.
   2. Give Claude Code's service principal less than Owner, and get alerted on the changes that matter.
@@ -34,7 +35,8 @@ Researched with Claude on 2026-12-21, from the repository and from Azure as they
 | The runs API | Its managed identity can read all of factory-logs, and its workflow decides which queries run and whose tokens it takes |
 | The factory's run data | Runs, costs and outcomes. It's not very sensitive, but its integrity matters, because the page shows it |
 | The Azure resources | The site and its settings, the runs API, the deployer identity and what it trusts, and the role assignments |
-| Identifiers | The tenant ID, the page's client ID, the factory API's scope, and the runs API's address, which `/api/config` gives anyone once sign-in is set up. They aren't credentials |
+| The page's telemetry | What happens when you use the page, sign-in above all, in factory-swa-poc-logs. Its value is in being true: Claude reads it to look into problems |
+| Identifiers | The tenant ID, the page's client ID, the factory API's scope, and the runs API's address, which `/api/config` gives anyone once sign-in is set up. They aren't credentials. And the connection string of the page's Application Insights, which `/api/config` gives anyone all the time: its instrumentation key writes telemetry |
 
 ## Identities
 
@@ -50,7 +52,8 @@ Researched with Claude on 2026-12-21, from the repository and from Azure as they
 | Claude Code sessions | AI agents in Anthropic's cloud | The environment's proxy, which holds Azure credentials, and your GitHub connection | Push to main, start workflows, and deploy Bicep through ARM | See the service principal's credential |
 | Claude Code's service principal | Entra service principal | A credential that only the proxy holds | Everything in the resource group, as Owner, and read model quotas | Create app registrations (it has no Microsoft Graph rights), or change anything outside the resource group |
 | factory-agents | User-assigned managed identity | GitHub's ID token, for jobs in the `factory` environment | Call the models, and write runs to Log Analytics through the data collection rule | Read Log Analytics, or deploy the site |
-| Visitors | Anyone | Nothing, or any Microsoft or GitHub account through `/.auth` | Load the files, call the functions, see what `me.html` says about themselves, and reach the runs API's address | See your data: the runs API refuses them |
+| factory-swa-poc-insights | Application Insights, which writes to factory-swa-poc-logs, a workspace of its own | Nothing: it has no identity. Callers prove nothing but the instrumentation key, which `/api/config` hands out | Take telemetry from anyone with the key, up to the workspace's daily cap | Give the key's holder anything back: reading the telemetry takes an Entra role |
+| Visitors | Anyone | Nothing, or any Microsoft or GitHub account through `/.auth` | Load the files, call the functions, see what `me.html` says about themselves, reach the runs API's address, and send telemetry with the key | See your data: the runs API refuses them. Read the telemetry |
 | Static Web Apps' built-in sign-in | Microsoft's own multi-tenant app | | Sign in any Microsoft account, and GitHub accounts | Give the page a token for anything |
 
 ## How they interact
@@ -94,6 +97,8 @@ flowchart LR
     site["factory-swa-mi<br/>files, functions, settings,<br/>deployment token"]:::resource
     runsapi["factory-swa-poc-api<br/>Logic App, managed identity"]:::resource
     logs["Log Analytics<br/>factory-logs"]:::resource
+    insights["factory-swa-poc-insights<br/>Application Insights, takes its key"]:::resource
+    pagelogs["Log Analytics<br/>factory-swa-poc-logs, capped"]:::resource
     tag["Tags with the apps'<br/>IDs and yours"]:::resource
   end
 
@@ -107,8 +112,11 @@ flowchart LR
   page -->|"files, /api/config"| site
   page -->|"GET, with your token"| runsapi
   runsapi -->|"two fixed queries,<br/>as its own identity"| logs
+  page -->|"telemetry, with the key"| insights
+  insights -->|"writes"| pagelogs
   visitor -->|"files, /api/*, /.auth"| site
   visitor -->|"refused without your token"| runsapi
+  visitor -->|"made-up telemetry, with the key"| insights
   claude -->|"push"| main
   claude -->|"start"| deployjob
   claude -->|"Azure calls"| proxy
@@ -136,7 +144,7 @@ sequenceDiagram
   You->>Page: open the site
   Page->>Site: get the files, MSAL included, from the site only, as the CSP requires
   Page->>Site: GET /api/config
-  Site-->>Page: tenant ID, the page's client ID, the factory API's scope, the runs API's address
+  Site-->>Page: tenant ID, the page's client ID, the factory API's scope, the runs API's address,<br/>and where to send telemetry, with Application Insights' key
   Page->>Entra: authorize, with the client ID, a PKCE challenge, /redirect.html and the API's .default
   Note over Entra: Only you are assigned to the apps, so anyone<br/>else stops here, Global Administrators aside
   Entra-->>Page: authorization code, through /redirect.html
@@ -149,6 +157,7 @@ sequenceDiagram
   Logs-->>Api: runs and costs
   Api-->>Page: both answers
   Page->>You: tiles and run list, built as text
+  Note over Page: Throughout, telemetry goes to Application Insights<br/>with its key, without tokens, codes or your name
 ```
 
 Deploying the page:
@@ -236,6 +245,10 @@ By STRIDE category: spoofing, tampering, repudiation, information disclosure, de
 | 18 | Denial of service | Someone calls the runs API in a loop, to run up the bill or hit its limits | Calls without a matching token are refused before the workflow runs | **Low.** Whether Logic Apps bills the refusals is unknown. Past the free allowance, each built-in operation costs a fraction of a cent |
 | 19 | Disclosure | The runs API's run history keeps each answer | It keeps no token. Reading it takes read access to the Logic App's runs | **Low.** Readers of the resource group can see the runs and costs there for 90 days |
 | 20 | Elevation, disclosure | A new Logic App behind the factory's API reads or changes more, and every token of the page can then do it too, a stolen one included | Each is a change to the Bicep, by the same people as threat 16, and takes the same policy. The page asks for `.default`, so it needs no new consent, which also means no consent screen to warn you | **Low today,** with one API, which reads. It grows with each API, and most with one that writes |
+| 21 | Spoofing, tampering | Someone sends made-up telemetry with the key, to hide a problem or invent one, or to put instructions in front of the agent that reads it | The key writes to the page's resource only. Application Insights adds the browser and the city from the request itself, and keeps no IP address. [docs/06](06-static-web-apps-poc.md) says to treat the telemetry as claims, never as instructions, and to check what matters in Entra's sign-in logs | **Medium-low.** Nothing tells your loads from someone else's: the session and user IDs are random, and a stranger can send any. A misled agent reading it is threat 4 |
+| 22 | Denial of service | Someone floods Application Insights with the key, to run up the bill or blind the telemetry | A workspace of its own with a daily cap of 0.05 GB, which resets at 21:00 UTC, so a flood stops only the page's telemetry, for the rest of the day. Both workspaces' caps add up to 4.65 GB a month, under Log Analytics' free 5 GB if nothing else in the billing account uses it. The page sends 100 events a load at most | **Low.** Microsoft says the cap isn't exact, and lets more through when data comes in fast: how much more is unknown, and billed. A flood repeated day after day blinds the telemetry until the resource is replaced, which gives it a new key |
+| 23 | Disclosure | The telemetry carries your tokens, codes or personal details to a place more people can read | The page never sends tokens, codes, the query or fragment of a URL, your name, username or object ID. It replaces what looks like a token or an email address, and MSAL's messages go only if MSAL says that they hold none. The browser test fails if a code, token or verifier that the fake Entra issued, or your name, reaches the fake Application Insights. Reading the telemetry takes an Entra role | **Low.** A new kind of secret could slip past the patterns. Readers of the resource group can read the telemetry, and they can do more already |
+| 24 | Disclosure | Script injected into the page sends what it can read to a host that the Content Security Policy allows | `script-src 'self'` keeps out script that isn't the site's own, and the page builds its HTML from text. The policy's connect-src allows only the hosts that the page calls | **Low,** as threat 8. Two of the allowed hosts serve others too: the Logic Apps host runs other people's Logic Apps, and the Application Insights host takes telemetry for other people's resources, with their keys. So connect-src can't stop data from leaving: keeping script out is what counts |
 
 ## Recommendations
 
@@ -256,6 +269,7 @@ In order of value for the effort:
    - drop `/api/platform`, `me.html`, `owner.html` and their routes, which only show what the platform does.
 
    This addresses threats 7, 9, 11 and 12.
+5. **Replace the page's Application Insights resource if someone floods it,** day after day: delete it and deploy swa-poc.bicep again, which gives it a new key. If its ingestion host changes, so must the page's Content Security Policy. This addresses threat 22.
 
 You could also require pull requests on main with a ruleset, but Claude Code commits to main directly by design. The first recommendation protects the deploy without changing that.
 
@@ -265,6 +279,7 @@ You could also require pull requests on main with a ruleset, but Claude Code com
 
 - **The sign-in app isn't deployed yet.** Its behavior here comes from [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) and Microsoft's documentation: the assignment check, the consent prompt, the lifetimes and the claims of your token for the factory's API weren't observed, nor whether Entra's answers list `.default`, which decides whether MSAL finds the cached token on a reload. The runs API's policy was tested with a managed identity's token only.
 - **Whether Logic Apps bills refused calls** to the runs API.
+- **How far past its cap a flood of telemetry gets.** The cap was never reached.
 - **Whose account holds Owner.** One user account holds Owner of the subscription, which is presumably yours. Its ID wasn't compared with your sign-in.
 - **GitHub's settings.** Claude Code can't read main's branch protection or the repository's Actions settings. The repository has no rulesets.
 - **Approvals.** Whether Claude Code's GitHub access can approve a run that waits for an environment's reviewer is untested.
