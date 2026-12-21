@@ -33,9 +33,11 @@ The first two items are best done before you sign in to the page. Until you do, 
     az deployment group create --resource-group <resource-group> --template-file swa-poc-signin.bicep
     ```
 
+  - If the deploy can't find the Log Analytics API's service principal, your tenant has none yet: add it with `az ad sp create --id ca7f3f0b-7d91-482c-8e09-c5d840d0eac5`, then deploy again.
+
   Then:
   1. Claude deploys infra/swa-poc.bicep again. Its `signInReady` output turns true once it finds the app's client ID in the resource group's tag.
-  2. You open the site on your phone and sign in. Its address is in factory-swa-mi's overview in the Azure portal. The first time, Entra asks you to let the app read Log Analytics data as you.
+  2. You open the site on your phone and sign in. Its address is in factory-swa-mi's overview in the Azure portal. The first time, Entra asks you to consent to what the app declares: reading Log Analytics data as you, and signing you in. The app requires assignment, so only an admin can consent. Leave *Consent on behalf of your organization* unticked, so that the grant covers only you.
   3. Check that the page lists the factory's runs. That's the round trip to Entra and Log Analytics that the [browser test](../poc/swa/test/msal-loganalytics.test.js) only fakes.
 - [ ] **Decide whether the proof of concept stays.** [docs/06](06-static-web-apps-poc.md) recommends keeping the dashboard on Container Apps.
   - **To keep it,** Claude cleans it up, which addresses threats 7, 9, 11 and 12:

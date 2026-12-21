@@ -34,7 +34,7 @@ Researched with Claude on 2026-12-13 and 2026-12-14. Prices, limits and product 
 | File | What it is |
 |---|---|
 | [infra/swa-poc.bicep](../infra/swa-poc.bicep) | Two Free sites in westus2: factory-swa-poc, linked to this repository, and factory-swa-mi, for the AzureAccessToken policy. Also the managed identity that factory-swa-mi trusts, which trusts this repository's runs on main in turn, and its one role: a custom role, on factory-swa-mi, that can only upload to the site and read it. And factory-swa-mi's settings, which tell the page which tenant, app and workspace to use, with the app's client ID from the sign-in app. Claude deploys it, as often as needed |
-| [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | The page's app registration, which only you may use. It records the app's client ID in a tag on the resource group, where swa-poc.bicep finds it, and changes nothing on the site. You deploy it, once, because creating an app registration takes Microsoft Graph permissions |
+| [infra/swa-poc-signin.bicep](../infra/swa-poc-signin.bicep) | The page's app registration, which only you may use. It declares the permissions the page asks for, `Data.Read` on Log Analytics and sign-in on Microsoft Graph, and grants none of them: you consent when you first sign in. It records the app's client ID in a tag on the resource group, where swa-poc.bicep finds it, and changes nothing on the site. You deploy it, once, because creating an app registration takes Microsoft Graph permissions |
 | [poc/swa/site/](../poc/swa/site/) | The dashboard as a static page ([app.js](../poc/swa/site/app.js)), two pages that show the site's own sign-in and roles, and [staticwebapp.config.json](../poc/swa/site/staticwebapp.config.json): routes, roles, Microsoft's documented block on GitHub's built-in sign-in, and a strict Content Security Policy |
 | [poc/swa/test/](../poc/swa/test/) | A browser test of the page's sign-in to Log Analytics, with the real MSAL against fakes of Entra and Log Analytics. [factory/checks.sh](../factory/checks.sh) runs it where Node and Playwright are installed |
 | [poc/swa/api/](../poc/swa/api/) | Three managed functions: the page's settings, who the site says you are, and what the functions run on |
@@ -252,8 +252,10 @@ The page and its functions are on factory-swa-mi, and the workflow deploys them 
    az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" --template-file infra/swa-poc-signin.bicep
    ```
 
+   If the deploy can't find the Log Analytics API's service principal, your tenant has none yet: add it with `az ad sp create --id ca7f3f0b-7d91-482c-8e09-c5d840d0eac5`, then deploy again.
+
 2. **Deploy infra/swa-poc.bicep again, or ask Claude to.** It finds the client ID in the tag and gives factory-swa-mi the page's settings.
-3. **Open the site on your phone.** Its address is in factory-swa-mi's overview in the Azure portal. The first time you sign in, Entra asks you to let the app read Log Analytics data as you.
+3. **Open the site on your phone.** Its address is in factory-swa-mi's overview in the Azure portal. The first time you sign in, Entra asks you to consent to what the app declares: reading Log Analytics data as you, and signing you in. The app requires assignment, so only an admin can consent. Leave *Consent on behalf of your organization* unticked, so that the grant covers only you.
 
 To deploy the page again, run the workflow from the Actions tab, or with `gh workflow run swa-poc.yml`. It signs in only from main, the one branch that the identity's federated credential trusts. It reads the deployer identity's IDs from two repository secrets, so that the public log masks them, set from the repository's folder with:
 
