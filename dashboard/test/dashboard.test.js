@@ -1,6 +1,6 @@
 // A browser test of the dashboard: how the page signs you in, reads the runs, shows them and reports what happened, with
 // the real MSAL and no Azure. Chromium runs dashboard/site from a local server that sends the config file's headers, and
-// the stand-ins in fakes.js answer for Microsoft Entra, the runs API and Application Insights.
+// the stand-ins in fakes.js answer for Microsoft Entra, the dashboard's API and Application Insights.
 //
 // Needs Node and Playwright with Chromium. factory/checks.sh runs it when they're installed:
 //
@@ -9,8 +9,8 @@
 const { after, before, test } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
-const { API, CONFIG, CSP, DEPLOYED_INSIGHTS_HOST, INSIGHTS, RUNS_HOST, RUNS_URL, SAMPLE, SETTINGS, SITE_CONFIG, USER,
-  FakeEntra, FakeInsights, FakeRunsApi, answerConfig, claimsOf, extraScopes, jwt, look, openPage, settle,
+const { API, API_HOST, API_URL, CONFIG, CSP, INSIGHTS, INSIGHTS_HOST, SAMPLE, SETTINGS, SITE_CONFIG, USER,
+  FakeDashboardApi, FakeEntra, FakeInsights, answerConfig, claimsOf, extraScopes, jwt, look, openPage, settle,
   start } = require("./fakes.js");
 
 let site, origin;
@@ -30,28 +30,27 @@ function answerInstead(t, answer) {
 }
 
 // A page of its own, closed and checked when the test ends: see openPage in fakes.js.
-async function open(t, entra, runs, options) {
-  const { page, check } = await openPage(site, { entra, runs, ...options });
+async function open(t, entra, api, options) {
+  const { page, check } = await openPage(site, { entra, api, ...options });
   t.after(check);
   return page;
 }
 
 const EXPECTED_TILES = { runs24h: "5", passed24h: "3 passed", cost24h: "$0.30", cost30d: "$0.81", tokens24h: "1.3M" };
 
-// One call to the runs API for each load of the page, with the sign-in's token, which is for the factory's API.
-function assertCalledAsTheUser(runs, token) {
-  assert.deepEqual(runs.calls, [{ method: "GET", url: RUNS_URL, token }]);
+// One call to the dashboard's API for each load of the page, with the sign-in's token, which is for the factory's API.
+function assertCalledAsTheUser(api, token) {
+  assert.deepEqual(api.calls, [{ method: "GET", url: API_URL, token }]);
   const claims = claimsOf(token);
   assert.equal(claims.aud, API.clientId);
   assert.equal(claims.azp, CONFIG.clientId);
 }
 
-test("the site blocks its built-in sign-ins, and lets the page connect to Entra and the runs API only", () => {
+test("the site blocks its built-in sign-ins, and lets the page call only Entra, its API and Application Insights", () => {
   assert.deepEqual(SITE_CONFIG.routes, ["aad", "github"].map((provider) =>
     ({ route: `/.auth/login/${provider}`, statusCode: 404 })));
-  assert.deepEqual(CSP["connect-src"], ["'self'", "https://login.microsoftonline.com", `https://${RUNS_HOST}`,
-    // Once the repository's owner allows its key: see dashboardTelemetry in infra/main.bicep.
-    ...(DEPLOYED_INSIGHTS_HOST ? [`https://${DEPLOYED_INSIGHTS_HOST}`] : [])]);
+  assert.deepEqual(CSP["connect-src"], ["'self'", "https://login.microsoftonline.com", `https://${API_HOST}`,
+    `https://${INSIGHTS_HOST}`]);
   assert.deepEqual(CSP["script-src"], ["'self'"]);
 });
 
@@ -76,7 +75,7 @@ test("without sign-in set up, the page says so, and tells Application Insights",
   answerInstead(t, () => answerConfig({ ...SETTINGS, DASHBOARD_CLIENT_ID: "" }));
   const entra = new FakeEntra(origin);
   const insights = new FakeInsights();
-  const page = await open(t, entra, new FakeRunsApi(entra), { expected: /status of 503/, insights });
+  const page = await open(t, entra, new FakeDashboardApi(entra), { expected: /status of 503/, insights });
   await page.goto(origin + "/");
   const { message } = await settle(page);
   assert.match(message, /Sign-in isn't set up yet/);
@@ -89,8 +88,8 @@ test("without sign-in set up, the page says so, and tells Application Insights",
 
 test("with no Entra session, the page tries silently, then signs in through Entra and reads the runs", async (t) => {
   const entra = new FakeEntra(origin);
-  const runs = new FakeRunsApi(entra);
-  const page = await open(t, entra, runs);
+  const api = new FakeDashboardApi(entra);
+  const page = await open(t, entra, api);
   await page.goto(origin + "/");
   let shown = await settle(page);
   assert.match(shown.message, /Sign in to see the runs/);
@@ -99,7 +98,7 @@ test("with no Entra session, the page tries silently, then signs in through Entr
   assert.equal(silent.prompt, "none", "the first try is silent");
   assert.deepEqual(extraScopes(silent.scope), [API.scope], "it asks for the factory API's .default scope only");
   assert.equal(entra.grants.length, 0);
-  assert.equal(runs.calls.length, 0);
+  assert.equal(api.calls.length, 0);
 
   // Entra sends the sign-in to redirect.html, whose bridge hands it back to the page.
   await Promise.all([page.waitForURL((url) => url.pathname === "/redirect.html"),
@@ -115,76 +114,76 @@ test("with no Entra session, the page tries silently, then signs in through Entr
   assert.equal(interactive.prompt, undefined, "the sign-in page can ask for credentials");
   assert.deepEqual(extraScopes(interactive.scope), [API.scope]);
   assert.deepEqual(entra.grants.map((g) => g.grant_type), ["authorization_code"]);
-  assertCalledAsTheUser(runs, [...entra.accessTokens][0]);
+  assertCalledAsTheUser(api, [...entra.accessTokens][0]);
 
   // A reload signs in from the browser's cache: no trip to Entra.
-  runs.calls = [];
+  api.calls = [];
   await page.reload();
   shown = await settle(page);
   assert.deepEqual(shown.tiles, EXPECTED_TILES);
   assert.equal(shown.facts["Token from"], "access token cached in this browser");
   assert.equal(entra.grants.length, 1);
-  assertCalledAsTheUser(runs, [...entra.accessTokens][0]);
+  assertCalledAsTheUser(api, [...entra.accessTokens][0]);
 });
 
 test("with an Entra session, a hidden iframe signs in, and a token near its end is renewed with the refresh token",
   async (t) => {
     // MSAL renews tokens with less than five minutes left, so a two-minute one is due as soon as it arrives.
     const entra = new FakeEntra(origin, { session: true, lifetime: 120 });
-    const runs = new FakeRunsApi(entra);
-    const page = await open(t, entra, runs);
+    const api = new FakeDashboardApi(entra);
+    const page = await open(t, entra, api);
     await page.goto(origin + "/");
     let shown = await settle(page);
     assert.deepEqual(shown.tiles, EXPECTED_TILES);
     assert.equal(shown.facts["Token from"], "hidden iframe, with your Entra session (ssoSilent)");
     assert.equal(entra.authorizations[0].prompt, "none");
 
-    runs.calls = [];
+    api.calls = [];
     await page.reload();
     shown = await settle(page);
     assert.deepEqual(shown.tiles, EXPECTED_TILES);
     assert.equal(shown.facts["Token from"], "refresh token cached in this browser");
     assert.deepEqual(entra.grants.map((g) => g.grant_type), ["authorization_code", "refresh_token"]);
-    assertCalledAsTheUser(runs, [...entra.accessTokens][1]);
+    assertCalledAsTheUser(api, [...entra.accessTokens][1]);
   });
 
 // MSAL finds a cached token again only if Entra's answer listed .default, which the page asks for. If it doesn't, each
 // load costs one more trip to Entra, but still works.
 test("when Entra's answers don't list .default, each load renews the token with the refresh token", async (t) => {
   const entra = new FakeEntra(origin, { session: true, listsDefault: false });
-  const runs = new FakeRunsApi(entra);
-  const page = await open(t, entra, runs);
+  const api = new FakeDashboardApi(entra);
+  const page = await open(t, entra, api);
   await page.goto(origin + "/");
   let shown = await settle(page);
   assert.deepEqual(shown.tiles, EXPECTED_TILES);
   assert.equal(shown.facts["Token from"], "hidden iframe, with your Entra session (ssoSilent)");
 
-  runs.calls = [];
+  api.calls = [];
   await page.reload();
   shown = await settle(page);
   assert.deepEqual(shown.tiles, EXPECTED_TILES);
   assert.ok(shown.facts["Not by access token cached in this browser"], "the cached token isn't found");
   assert.equal(shown.facts["Token from"], "refresh token cached in this browser");
   assert.deepEqual(entra.grants.map((g) => g.grant_type), ["authorization_code", "refresh_token"]);
-  assertCalledAsTheUser(runs, [...entra.accessTokens][1]);
+  assertCalledAsTheUser(api, [...entra.accessTokens][1]);
 });
 
-test("when the runs API takes someone else's tokens only, the page says whose it takes", async (t) => {
+test("when the API takes someone else's tokens only, the page says whose it takes", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
-  const page = await open(t, entra, new FakeRunsApi(entra, { user: "someone-else" }), { expected: /status of 403/ });
+  const page = await open(t, entra, new FakeDashboardApi(entra, { user: "someone-else" }), { expected: /status of 403/ });
   await page.goto(origin + "/");
   const shown = await settle(page);
   assert.match(shown.message, /Couldn't read the runs/);
-  assert.match(shown.message, /The runs API answered 403/);
+  assert.match(shown.message, /The dashboard's API answered 403/);
   assert.match(shown.message, /account that deployed infra\/dashboard-signin\.bicep/);
 });
 
-test("when the runs API can't read Log Analytics, the page says so", async (t) => {
+test("when the API can't read Log Analytics, the page says so", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
-  const page = await open(t, entra, new FakeRunsApi(entra, { broken: true }), { expected: /status of 502/ });
+  const page = await open(t, entra, new FakeDashboardApi(entra, { broken: true }), { expected: /status of 502/ });
   await page.goto(origin + "/");
   const shown = await settle(page);
-  assert.match(shown.message, /The runs API answered 502/);
+  assert.match(shown.message, /The dashboard's API answered 502/);
   assert.match(shown.message, /couldn't read Log Analytics/);
 });
 
@@ -203,7 +202,7 @@ const UTC = { timezoneId: "UTC" };
 
 test("a run shows what it worked on, how it ended in words, how long ago, for how long and at what cost", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
-  const page = await open(t, entra, new FakeRunsApi(entra), UTC);
+  const page = await open(t, entra, new FakeDashboardApi(entra), UTC);
   await page.clock.setFixedTime(NOW);
   await page.goto(origin + "/");
   await settle(page);
@@ -234,7 +233,7 @@ test("what issues wrote shows as text, and a link that isn't GitHub's shows as n
     Checks: "<b>bold</b>", DurationSec: 1, ModelCalls: 1, CostUsd: 0 };
   const urls = ["javascript:alert(1)", "https://github.com.example.org/x", "http://github.com/x", 7, null];
   const entra = new FakeEntra(origin, { session: true });
-  const page = await open(t, entra, new FakeRunsApi(entra, { runs: urls.map((Url) => ({ ...run, Url })) }));
+  const page = await open(t, entra, new FakeDashboardApi(entra, { runs: urls.map((Url) => ({ ...run, Url })) }));
   await page.goto(origin + "/");
   assert.equal((await settle(page)).runs, urls.length);
   assert.equal(await page.locator("#runs :is(script, img, i, u, b, a)").count(), 0);
@@ -247,7 +246,7 @@ test("what issues wrote shows as text, and a link that isn't GitHub's shows as n
 test("without runs, the page says so", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
   const totals = [{ Runs24h: 0, Passed24h: 0, Cost24h: 0, Tokens24h: 0, Runs30d: 0, Cost30d: 0 }];
-  const page = await open(t, entra, new FakeRunsApi(entra, { totals, runs: [] }));
+  const page = await open(t, entra, new FakeDashboardApi(entra, { totals, runs: [] }));
   await page.goto(origin + "/");
   assert.deepEqual((await settle(page)).tiles,
     { runs24h: "0", passed24h: "0 passed", cost24h: "$0", cost30d: "$0", tokens24h: "0" });
@@ -256,7 +255,7 @@ test("without runs, the page says so", async (t) => {
 
 test("numbers, costs, durations and ages fit a phone", async (t) => {
   const entra = new FakeEntra(origin);
-  const page = await open(t, entra, new FakeRunsApi(entra));
+  const page = await open(t, entra, new FakeDashboardApi(entra));
   await page.goto(origin + "/");
   await settle(page);
   const shows = (name, values) => page.evaluate(([f, inputs]) => {
@@ -285,15 +284,15 @@ test("numbers, costs, durations and ages fit a phone", async (t) => {
 
 // The runs that the page keeps in the browser.
 const keptRuns = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("factory.dashboard.runs")));
-// Loads the page while the runs API takes its time. Returns what the page shows until it answers, and a function that has
-// it answer.
-async function loadSlowly(page, runs, load = () => page.reload()) {
+// Loads the page while the API takes its time. Returns what the page shows until it answers, and a function that has it
+// answer.
+async function loadSlowly(page, api, load = () => page.reload()) {
   let answer;
-  runs.ready = new Promise((resolve) => { answer = resolve; });
-  const called = runs.calls.length + 1;
+  api.ready = new Promise((resolve) => { answer = resolve; });
+  const called = api.calls.length + 1;
   await load();
-  for (let i = 0; i < 200 && runs.calls.length < called; i++) await page.waitForTimeout(20);
-  assert.equal(runs.calls.length, called, "the page asks for new runs");
+  for (let i = 0; i < 200 && api.calls.length < called; i++) await page.waitForTimeout(20);
+  assert.equal(api.calls.length, called, "the page asks for new runs");
   return [await look(page), answer];
 }
 // The names of the entries in which MSAL keeps tokens, in localStorage.
@@ -303,8 +302,8 @@ const plain = (text) => text.replace(/\s/g, " "); // Chromium puts a narrow spac
 
 test("while new runs load, the page shows the last ones and when they were read, for a day", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
-  const runs = new FakeRunsApi(entra);
-  const page = await open(t, entra, runs, { ...UTC, expected: /status of 502/ });
+  const api = new FakeDashboardApi(entra);
+  const page = await open(t, entra, api, { ...UTC, expected: /status of 502/ });
   await page.clock.setFixedTime(NOW);
   await page.goto(origin + "/");
   let shown = await settle(page);
@@ -313,9 +312,9 @@ test("while new runs load, the page shows the last ones and when they were read,
 
   // Two hours later, with one more run to come: the last ones show at once, then the new ones.
   await page.clock.setFixedTime(NOW + 2 * HOUR);
-  runs.totals = [{ ...SAMPLE.totals[0], Runs24h: 6 }];
+  api.totals = [{ ...SAMPLE.totals[0], Runs24h: 6 }];
   let answer;
-  [shown, answer] = await loadSlowly(page, runs);
+  [shown, answer] = await loadSlowly(page, api);
   assert.deepEqual([plain(shown.age), shown.message, shown.runs], ["As of 3:00 AM · updating…", null, 6]);
   assert.deepEqual(shown.tiles, EXPECTED_TILES);
   assert.match(await page.locator("#runs .meta").first().textContent(), /2 h ago/, "ages count from now");
@@ -323,19 +322,19 @@ test("while new runs load, the page shows the last ones and when they were read,
   shown = await settle(page);
   assert.deepEqual([plain(shown.age), shown.tiles.runs24h], ["As of 5:00 AM", "6"]);
 
-  // The next day, when the runs API can't read Log Analytics: the last ones stay, under what went wrong.
+  // The next day, when the API can't read Log Analytics: the last ones stay, under what went wrong.
   await page.clock.setFixedTime(NOW + 25 * HOUR);
-  runs.broken = true;
+  api.broken = true;
   await page.reload();
   shown = await settle(page);
   assert.equal(plain(shown.age), "As of Sun 5:00 AM · couldn't update");
-  assert.match(shown.message, /The runs API answered 502/);
+  assert.match(shown.message, /The dashboard's API answered 502/);
   assert.equal(shown.tiles.runs24h, "6");
 
   // A day after they were read, they're gone.
   await page.clock.setFixedTime(NOW + 26 * HOUR + 1);
-  runs.broken = false;
-  [shown, answer] = await loadSlowly(page, runs);
+  api.broken = false;
+  [shown, answer] = await loadSlowly(page, api);
   assert.deepEqual([shown.message, shown.tiles], ["Loading…", null]);
   assert.equal(await keptRuns(page), null);
   answer();
@@ -346,8 +345,8 @@ test("while new runs load, the page shows the last ones and when they were read,
 test("the last runs show to the account that read them only, and go when it has to sign in again, or with its tokens",
   async (t) => {
     const entra = new FakeEntra(origin, { session: true });
-    const runs = new FakeRunsApi(entra);
-    const page = await open(t, entra, runs);
+    const api = new FakeDashboardApi(entra);
+    const page = await open(t, entra, api);
     await page.goto(origin + "/");
     await settle(page);
     for (const change of [{ account: "someone-else" }, { time: Date.now() + HOUR }, { runs: null }]) {
@@ -355,7 +354,7 @@ test("the last runs show to the account that read them only, and go when it has 
         const kept = JSON.parse(localStorage.getItem("factory.dashboard.runs"));
         localStorage.setItem("factory.dashboard.runs", JSON.stringify({ ...kept, ...changed }));
       }, change);
-      const [shown, answer] = await loadSlowly(page, runs);
+      const [shown, answer] = await loadSlowly(page, api);
       assert.deepEqual([shown.message, shown.tiles], ["Loading…", null], JSON.stringify(change));
       answer();
       assert.deepEqual((await settle(page)).tiles, EXPECTED_TILES);
@@ -377,7 +376,7 @@ test("the last runs show to the account that read them only, and go when it has 
     shown = await signInThroughEntra(page);
     assert.deepEqual(shown.tiles, EXPECTED_TILES);
     let answer;
-    [shown, answer] = await loadSlowly(page, runs, forget);
+    [shown, answer] = await loadSlowly(page, api, forget);
     assert.deepEqual([shown.message, shown.tiles, await keptRuns(page)], ["Loading…", null, null]);
     answer();
     await settle(page);
@@ -395,7 +394,7 @@ test("each load tells Application Insights its steps, its calls and how it ended
   async (t) => {
     const entra = new FakeEntra(origin);
     const insights = new FakeInsights();
-    const page = await open(t, entra, new FakeRunsApi(entra), { insights });
+    const page = await open(t, entra, new FakeDashboardApi(entra), { insights });
     await page.goto(origin + "/");
     let shown = await settle(page);
     assert.match(shown.facts.Telemetry, /^\d+ events sent to Application Insights$/);
@@ -438,9 +437,9 @@ test("each load tells Application Insights its steps, its calls and how it ended
 
     // Its calls, without their queries.
     const config = ["GET /api/config", "200", true, `${origin}/api/config`, new URL(origin).host];
-    const runs = ["GET runs API", "200", true, RUNS_URL.split("?")[0], RUNS_HOST];
+    const read = ["GET dashboard API", "200", true, API_URL.split("?")[0], API_HOST];
     assert.deepEqual(insights.of("RemoteDependency").map((call) => [call.name, call.resultCode, call.success,
-      call.data, call.target]), [config, config, runs, config, runs]);
+      call.data, call.target]), [config, config, read, config, read]);
     assert.deepEqual(insights.of("Exception"), []);
     assert.ok(insights.requests.every((r) => r.events <= 50 && r.bytes <= 64 * 1024), "requests of 50 events, 64 KB");
   });
@@ -452,7 +451,7 @@ test("a sign-in that Entra refuses reaches Application Insights with Entra's err
         "exist in tenant 'Test' and cannot access the application 'test-client' in that tenant.",
       error_uri: "https://login.microsoftonline.com/error?code=50020" } });
     const insights = new FakeInsights();
-    const page = await open(t, entra, new FakeRunsApi(entra), { insights });
+    const page = await open(t, entra, new FakeDashboardApi(entra), { insights });
     await page.goto(origin + "/");
     await settle(page);
     const shown = await signInThroughEntra(page);
@@ -469,7 +468,7 @@ test("what a load couldn't send goes with the next: without /api/config, or with
   answerInstead(t, () => ({ status: 500, body: { error: "test" } }));
   const entra = new FakeEntra(origin);
   const insights = new FakeInsights();
-  const page = await open(t, entra, new FakeRunsApi(entra),
+  const page = await open(t, entra, new FakeDashboardApi(entra),
     { expected: /status of 500|ERR_INTERNET_DISCONNECTED/, insights });
   await page.goto(origin + "/");
   let shown = await settle(page);
@@ -503,7 +502,7 @@ test("what a load couldn't send goes with the next: without /api/config, or with
 test("if something such as a content blocker stops telemetry.js, the page works without it", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
   const insights = new FakeInsights();
-  const page = await open(t, entra, new FakeRunsApi(entra), { expected: /ERR_BLOCKED_BY_CLIENT/, insights });
+  const page = await open(t, entra, new FakeDashboardApi(entra), { expected: /ERR_BLOCKED_BY_CLIENT/, insights });
   await page.route("**/telemetry.js", (route) => route.abort("blockedbyclient"));
   await page.goto(origin + "/");
   const shown = await settle(page);
@@ -516,7 +515,7 @@ test("what Application Insights refuses goes, and isn't sent again", async (t) =
   const entra = new FakeEntra(origin, { session: true });
   const insights = new FakeInsights();
   insights.refuse = 400;
-  const page = await open(t, entra, new FakeRunsApi(entra), { expected: /status of 400/, insights });
+  const page = await open(t, entra, new FakeDashboardApi(entra), { expected: /status of 400/, insights });
   await page.goto(origin + "/");
   let shown = await settle(page);
   assert.equal(shown.facts.Telemetry, "dropped: Application Insights answered 400, Invalid instrumentation key");
@@ -530,7 +529,7 @@ test("without Application Insights, the page works and keeps nothing for later",
   answerInstead(t, () => answerConfig({ ...SETTINGS, DASHBOARD_INSIGHTS_CONNECTION_STRING: "" }));
   const entra = new FakeEntra(origin, { session: true });
   const insights = new FakeInsights();
-  const page = await open(t, entra, new FakeRunsApi(entra), { insights });
+  const page = await open(t, entra, new FakeDashboardApi(entra), { insights });
   await page.goto(origin + "/");
   const shown = await settle(page);
   assert.deepEqual(shown.tiles, EXPECTED_TILES);
@@ -544,7 +543,7 @@ test("without Application Insights, the page works and keeps nothing for later",
 test("a load sends 100 events at most, in requests of 50 at most", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
   const insights = new FakeInsights();
-  const page = await open(t, entra, new FakeRunsApi(entra), { insights });
+  const page = await open(t, entra, new FakeDashboardApi(entra), { insights });
   await page.goto(origin + "/");
   await settle(page);
   const status = await page.evaluate(() => {
@@ -557,11 +556,11 @@ test("a load sends 100 events at most, in requests of 50 at most", async (t) => 
 });
 
 test("a call that the Content Security Policy blocks reaches Application Insights, with where it went", async (t) => {
-  const moved = RUNS_URL.replace(RUNS_HOST, "prod-99.westus2.logic.azure.com");
-  answerInstead(t, () => answerConfig({ ...SETTINGS, DASHBOARD_RUNS_URL: moved }));
+  const moved = API_URL.replace(API_HOST, "prod-99.westus2.logic.azure.com");
+  answerInstead(t, () => answerConfig({ ...SETTINGS, DASHBOARD_API_URL: moved }));
   const entra = new FakeEntra(origin, { session: true });
   const insights = new FakeInsights();
-  const page = await open(t, entra, new FakeRunsApi(entra),
+  const page = await open(t, entra, new FakeDashboardApi(entra),
     { expected: /Content Security Policy|Failed to fetch|Fetch API cannot load/, insights });
   await page.goto(origin + "/");
   const shown = await settle(page);
@@ -569,7 +568,7 @@ test("a call that the Content Security Policy blocks reaches Application Insight
   assert.deepEqual(insights.of("Message").filter((m) => m.properties.source === "Content Security Policy")
     .map((m) => m.message), [`Blocked by the Content Security Policy: ${moved.split("?")[0]} (connect-src)`]);
   assert.deepEqual(insights.of("RemoteDependency").map((call) => [call.name, call.resultCode, call.success]),
-    [["GET /api/config", "200", true], ["GET runs API", "0", false]]);
+    [["GET /api/config", "200", true], ["GET dashboard API", "0", false]]);
   assert.deepEqual(insights.of("Pageview").map((view) => view.properties.outcome), ["runs failed"]);
 });
 
@@ -577,7 +576,7 @@ test("what looks like a token, an email address or a sign-in response's fields n
   async (t) => {
     const entra = new FakeEntra(origin, { session: true });
     const insights = new FakeInsights();
-    const page = await open(t, entra, new FakeRunsApi(entra), { insights });
+    const page = await open(t, entra, new FakeDashboardApi(entra), { insights });
     await page.goto(origin + "/");
     await settle(page);
     const token = jwt({ sub: USER.oid });
@@ -596,7 +595,7 @@ test("a sign-in response that redirect.html can't hand back reaches Application 
   async (t) => {
     const entra = new FakeEntra(origin);
     const insights = new FakeInsights();
-    const page = await open(t, entra, new FakeRunsApi(entra), { insights });
+    const page = await open(t, entra, new FakeDashboardApi(entra), { insights });
     const code = crypto.randomUUID();
     entra.issued.push(code);
     await page.goto(`${origin}/redirect.html?code=${code}&state=unknown`);

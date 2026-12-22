@@ -1,8 +1,8 @@
 // The dashboard's sign-in: two app registrations in Microsoft Entra ID, which only you may use. The page signs you in with
 // the first, and asks for a token for the second, the factory's API, which every Logic App that serves the page takes:
-// the runs API first, which dashboard.bicep deploys. Deploy this yourself, once, after main.bicep has created the site.
-// Creating an app registration takes Microsoft Graph permissions, which the service principal Claude Code deploys with
-// doesn't have:
+// the dashboard's API today, which dashboard.bicep deploys. Deploy this yourself, once, after main.bicep has created the
+// site. Creating an app registration takes Microsoft Graph permissions, which the service principal Claude Code deploys
+// with doesn't have:
 //
 //   az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" --template-file infra/dashboard-signin.bicep
 //
@@ -11,8 +11,8 @@
 //
 // It changes nothing on the site. It reads the site's address, for the page's redirect URI, and records the apps' IDs
 // and yours in tags on the resource group. dashboard.bicep finds them there: it gives the site the page's settings and
-// the runs API its policy, so nothing is copied by hand. Deploy main.bicep again afterwards, or ask Claude to, to turn
-// sign-in on. Deploy this one again only when this file changes, or the site's address, which takes a new site.
+// the dashboard's API its policy, so nothing is copied by hand. Deploy main.bicep again afterwards, or ask Claude to, to
+// turn sign-in on. Deploy this one again only when this file changes, or the site's address, which takes a new site.
 //
 // No secret: the page is a public client that gets tokens with PKCE.
 //
@@ -28,7 +28,7 @@ extension 'br:mcr.microsoft.com/bicep/extensions/microsoftgraph/v1.0:1.0.0'
 param siteName string = 'factory-dashboard'
 
 // The default app role. When an app requires assignments, only people assigned a role on it can sign in or get tokens
-// for it. Global Administrators are the exception, which is why the runs API also checks who you are.
+// for it. Global Administrators are the exception, which is why the dashboard's API also checks who you are.
 var defaultAccessRoleId = '00000000-0000-0000-0000-000000000000'
 
 var microsoftGraphAppId = '00000003-0000-0000-c000-000000000000'

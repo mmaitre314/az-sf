@@ -2,14 +2,14 @@
 //
 //   node dashboard/test/preview.js dashboard.png [dark]
 "use strict";
-const { FakeEntra, FakeRunsApi, openPage, settle, start } = require("./fakes.js");
+const { FakeDashboardApi, FakeEntra, openPage, settle, start } = require("./fakes.js");
 
 async function main([file, scheme = "light"]) {
   if (!file) throw new Error("usage: node dashboard/test/preview.js <file.png> [light|dark]");
   const site = await start();
   try {
     const entra = new FakeEntra(site.origin, { session: true });
-    const { page, check } = await openPage(site, { entra, runs: new FakeRunsApi(entra), colorScheme: scheme,
+    const { page, check } = await openPage(site, { entra, api: new FakeDashboardApi(entra), colorScheme: scheme,
       deviceScaleFactor: 2 });
     await page.goto(site.origin);
     await settle(page);

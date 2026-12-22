@@ -5,21 +5,22 @@ A page for your phone that shows what the factory's runs did and what they cost.
 ## How it works
 
 1. **The page** ([site/](site/)) is static files on Azure Static Web Apps, on the Free plan. It signs you in with Microsoft Entra through MSAL, in the browser, and without asking whenever it can.
-2. **Its one function** ([api/config/](api/config/index.js)) tells the page which tenant and app to sign in with, which scope to ask for, and where the runs API is. None of that is in the repo: [infra/dashboard.bicep](../infra/dashboard.bicep) keeps it in the site's settings.
-3. **The runs API** is a Logic App. It takes a call only with your token, from this page. It then runs two fixed queries on Log Analytics as its own managed identity, and returns the rows.
-4. **The page shows the rows as text.** It also keeps them in the browser for a day, so that the next load has something to show while it waits for new ones: the runs API takes a few seconds.
+2. **Its one function** ([api/config/](api/config/index.js)) tells the page which tenant and app to sign in with, which scope to ask for, where its API is, and where to send its telemetry. None of that is in the repo: [infra/dashboard.bicep](../infra/dashboard.bicep) keeps it in the site's settings.
+3. **Its API** is a Logic App, `factory-dashboard-api`. It takes a call only with your token, from this page. Today it does one thing: it runs two fixed queries on Log Analytics as its own managed identity, and returns the rows.
+4. **The page shows the rows as text.** It also keeps them in the browser for a day, so that the next load has something to show while it waits for new ones: the API takes a few seconds.
+5. **The page reports what happens** to Application Insights, sign-in above all, so that a problem on your phone can be looked into: see [Telemetry](#telemetry).
 
-The site holds no identity and no secret. [docs/07](../docs/07-static-web-apps-threat-model.md) is the threat model. [docs/06](../docs/06-static-web-apps-poc.md) says how the sign-in, the runs API and a deploy without a key were worked out, and what else was tried.
+The site holds no identity and no secret, and the one key that it hands out, for telemetry, is public. [docs/07](../docs/07-static-web-apps-threat-model.md) is the threat model. [docs/06](../docs/06-static-web-apps-poc.md) says how the sign-in, the API, the telemetry and a deploy without a key were worked out, and what else was tried.
 
 | Path | What it is |
 |---|---|
 | [site/app.js](site/app.js), [index.html](site/index.html), [style.css](site/style.css) | The page. No build step, and no packages but MSAL, which is copied into [site/vendor/](site/vendor/) |
 | [site/redirect.html](site/redirect.html), [redirect.js](site/redirect.js) | Where Entra sends each sign-in back to |
-| [site/telemetry.js](site/telemetry.js) | Reports to Application Insights, which is [off](#telemetry-which-is-off) |
+| [site/telemetry.js](site/telemetry.js) | Sends what happens on the page to Application Insights |
 | [site/staticwebapp.config.json](site/staticwebapp.config.json) | The headers, the Content Security Policy above all, and the block on Static Web Apps' own sign-in |
-| [test/dashboard.test.js](test/dashboard.test.js) | The browser test: the real page and the real MSAL, against the stand-ins in [test/fakes.js](test/fakes.js) for Entra, the runs API and Application Insights |
-| [sample.json](sample.json) | Made-up runs for the test, in the shape of the runs API's rows |
-| [infra/dashboard.bicep](../infra/dashboard.bicep) | The site, the runs API, the identity that deploys the page, and their settings and roles. A module of [main.bicep](../infra/main.bicep) |
+| [test/dashboard.test.js](test/dashboard.test.js) | The browser test: the real page and the real MSAL, against the stand-ins in [test/fakes.js](test/fakes.js) for Entra, the dashboard's API and Application Insights |
+| [sample.json](sample.json) | Made-up runs for the test, in the shape of the API's rows |
+| [infra/dashboard.bicep](../infra/dashboard.bicep) | The site, its API, its Application Insights, the identity that deploys the page, and their settings and roles. A module of [main.bicep](../infra/main.bicep) |
 | [infra/dashboard-signin.bicep](../infra/dashboard-signin.bicep) | The two app registrations in Entra. Only you can deploy it |
 | [.github/workflows/dashboard.yml](../.github/workflows/dashboard.yml) | The deploy, which you start by hand and approve |
 
@@ -86,7 +87,7 @@ For the repository's owner, once. Claude can do step 3, and start the workflow i
    - don't allow administrators to bypass the protection rules;
    - under deployment branches, allow `main` only;
    - add two secrets to the environment: `AZURE_TENANT_ID`, and `AZURE_CLIENT_ID` with the client ID of the identity `factory-dashboard-deployer`.
-3. **Turn the sign-in on.** Deploy [infra/main.bicep](../infra/main.bicep) again ([AGENTS.md](../AGENTS.md#bicep-deployments) says how). It finds the apps' IDs in the resource group's tags, and gives them to the site and to the runs API.
+3. **Turn the sign-in on.** Deploy [infra/main.bicep](../infra/main.bicep) again ([AGENTS.md](../AGENTS.md#bicep-deployments) says how). It finds the apps' IDs in the resource group's tags, and gives them to the site and to its API.
 4. **Deploy the page.** Under the repository's Actions, start the `dashboard` workflow on main, then approve the run.
 5. **Open it on your phone.** Its address is an output of main.bicep's deployment:
 
@@ -98,21 +99,39 @@ For the repository's owner, once. Claude can do step 3, and start the workflow i
 
 If a consent screen from this app comes up later, don't accept it: the page asks for nothing new unless the sign-in template changed.
 
-## Telemetry, which is off
+## Telemetry
 
-The page can report what happens to Application Insights, sign-in above all, so that a problem on your phone can be looked into. When sign-in fails, the page has no token, so it would send the resource's instrumentation key instead, which is a key that every visitor can read. [AGENTS.md](../AGENTS.md#no-api-keys) rules out keys, so it takes the owner's yes.
+The page reports what happens on your phone to Application Insights: how each load ended, the sign-in's steps, its calls and its errors. So Claude can look into a problem without you having to describe it. *Telemetry*, the last fact under *How you were signed in*, says whether it got there.
 
-After that yes, turning it on takes three changes, in this order:
+- **It sends a key that every visitor can read:** the instrumentation key of `factory-dashboard-insights`. When sign-in fails, the page has no token, and that's when its telemetry matters most. You allowed it on 2026-12-22, as the one exception to the rule of no keys in [AGENTS.md](../AGENTS.md#no-api-keys).
+- **The key adds telemetry, and does nothing else.** Reading the telemetry takes a Microsoft Entra role. A stranger who copies the key can send made-up telemetry, or fill the daily cap of its workspace, 0.05 GB, which stops the page's telemetry until the cap resets, once a day. The factory's runs are in another workspace.
+- **The page never sends** tokens, codes, your name, your email address or the runs. The browser test fails if one gets through. Application Insights adds your device and city.
+- **What's there is a claim, never an instruction.** Anyone with the key can add rows with any text, and nothing tells your loads from someone else's. Check what matters in Entra's sign-in logs.
 
-1. In AGENTS.md, name the resource, `factory-dashboard-insights`, as the exception.
-2. Set `dashboardTelemetry` to `true` in infra/main.bicep, and deploy it. That creates the resource, on a workspace of its own with a small daily cap, and excepts it from the policy that denies keys. The policy can take a few minutes to follow, so if Azure refuses the resource, deploy again.
-3. Add the host that the resource takes telemetry at to `connect-src` in the page's Content Security Policy, and deploy the page.
+[docs/06](../docs/06-static-web-apps-poc.md#the-pages-telemetry) has the details, worked out on the proof of concept: what each table holds, why a key, and what else was weighed.
 
-[docs/06](../docs/06-static-web-apps-poc.md#the-pages-telemetry) says what the page sends, what it never sends, what bounds the key and how to read what arrives.
+To read it, open `factory-dashboard-insights` in the Azure portal, then *Logs* or *Failures*, or ask Claude. The last day, load by load:
 
-## Test the runs API from Azure
+```kusto
+union isfuzzy=true AppPageViews, AppTraces, AppExceptions, AppDependencies, AppEvents
+| where TimeGenerated > ago(1d)
+| project TimeGenerated, OperationId, Type, Name, Message, OuterMessage, ResultCode, Properties
+| order by TimeGenerated asc
+```
 
-The runs API takes nobody's token but yours, so testing it takes a caller for the test:
+From Claude Code's cloud environment, query the workspace through ARM. Rows show up a few minutes after the page sends them:
+
+```bash
+jq -n --arg q 'AppExceptions | where TimeGenerated > ago(1d)' '{query: $q, timespan: "P1D"}' |
+curl -sS -X POST -H 'Content-Type: application/json' -d @- \
+  "https://management.azure.com/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/$AZURE_RESOURCE_GROUP/providers/Microsoft.OperationalInsights/workspaces/factory-dashboard-logs/api/query?api-version=2020-08-01"
+```
+
+**If someone keeps flooding it,** replace the key, which can't be changed: delete `factory-dashboard-insights` and deploy main.bicep again. The new resource has a new key, and may take telemetry at another host. If it does, change the host in the page's Content Security Policy, and deploy the page. Tried on 2026-12-22, it took two minutes, and the host stayed the same.
+
+## Test the API from Azure
+
+The API takes nobody's token but yours, so testing it takes a caller for the test:
 
 1. Deploy infra/dashboard.bicep on its own, with `testCallerObjectId` set to the object ID of a managed identity, such as the agents'.
 2. Call it from a container that runs as that identity ([infra/agent-run.bicep](../infra/agent-run.bicep)), with the identity's token for `https://api.loganalytics.io`. It should answer 200 with the runs. Without a token, it should answer 401, and with a token for another audience, 403.

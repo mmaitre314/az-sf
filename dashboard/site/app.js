@@ -1,18 +1,18 @@
-// The factory's dashboard, a static page. It signs you in with Microsoft Entra through MSAL, then gets the runs from
-// the runs API, a Logic App that reads Log Analytics as its own identity. Your token is for the factory's API, whose
+// The factory's dashboard, a static page. It signs you in with Microsoft Entra through MSAL, then gets the runs from the
+// dashboard's API, a Logic App that reads Log Analytics as its own identity. Your token is for the factory's API, whose
 // Logic Apps take it, and nothing else, and nothing on the site holds an identity or a secret. /api/config says which
-// Entra app and tenant to sign in with, which scope to ask for (the API's .default), and where the runs API is;
-// infra/dashboard.bicep sets them.
+// Entra app and tenant to sign in with, which scope to ask for (the factory API's .default), and where the dashboard's
+// API is; infra/dashboard.bicep sets them.
 //
-// The runs API takes a few seconds, so the page keeps the runs it read last in the browser, and shows them meanwhile.
+// The API takes a few seconds, so the page keeps the runs it read last in the browser, and shows them meanwhile.
 //
 // What happens goes to telemetry.js, sign-in above all: each fact under "How you were signed in" but your name, MSAL's
 // warnings, the calls the page makes, its errors, and how each load ended. It sends them to Application Insights if
 // /api/config names a resource.
 "use strict";
 
-// What a refusal from the runs API means. Its queries are in infra/dashboard.bicep.
-const RUNS_API_REFUSALS = {
+// What a refusal from the dashboard's API means. Its queries are in infra/dashboard.bicep.
+const API_REFUSALS = {
   403: "It takes only tokens of the account that deployed infra/dashboard-signin.bicep.",
   502: "It couldn't read Log Analytics.",
 };
@@ -138,9 +138,9 @@ function rows(answer) {
 }
 
 async function readRuns(url, token) {
-  const response = await timedFetch("GET runs API", url, { headers: { Authorization: `Bearer ${token}` } });
+  const response = await timedFetch("GET dashboard API", url, { headers: { Authorization: `Bearer ${token}` } });
   if (!response.ok) {
-    throw new Error(`The runs API answered ${response.status}. ${RUNS_API_REFUSALS[response.status] || ""}`.trim());
+    throw new Error(`The dashboard's API answered ${response.status}. ${API_REFUSALS[response.status] || ""}`.trim());
   }
   const answer = await response.json();
   return { totals: rows(answer.totals), runs: rows(answer.runs) };
@@ -237,7 +237,7 @@ function keepRuns(read) {
   try {
     localStorage.setItem(LAST_RUNS, JSON.stringify(read));
   } catch {
-    // Storage is full or blocked: the next load has nothing to show until the runs API answers.
+    // Storage is full or blocked: the next load has nothing to show until the API answers.
   }
 }
 
@@ -317,7 +317,7 @@ async function main() {
         report.exception(e, { step: "sign-in page (redirect)" });
       });
     });
-    say("Sign in to see the runs", "Your browser gets them from the factory's runs API, with a token for nothing else.",
+    say("Sign in to see the runs", "Your browser gets them from the dashboard's API, with a token for nothing else.",
       el("p", {}, button));
     return "sign-in needed";
   }
@@ -330,7 +330,7 @@ async function main() {
   const last = showLastRuns(account);
   const asked = performance.now();
   try {
-    const read = { ...await readRuns(config.runsUrl, result.accessToken), account, time: Date.now() };
+    const read = { ...await readRuns(config.apiUrl, result.accessToken), account, time: Date.now() };
     note("Runs read in", `${Math.round(performance.now() - asked)} ms`);
     showRuns(read);
     keepRuns(read);

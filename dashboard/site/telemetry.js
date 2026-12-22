@@ -1,11 +1,10 @@
 // The page's telemetry, so that what goes wrong when you use it can be looked into, sign-in above all: page views, the
-// sign-in's steps, calls to /api/config and the runs API, script errors and Content Security Policy violations. They go
-// to Application Insights as the envelopes Microsoft's browser SDK sends, without its weight or its cookies.
+// sign-in's steps, calls to /api/config and the dashboard's API, script errors and Content Security Policy violations.
+// They go to Application Insights as the envelopes Microsoft's browser SDK sends, without its weight or its cookies.
 //
-// It sends nothing unless /api/config names an Application Insights resource, which takes an exception to the
-// repository's rule of no keys: infra/dashboard.bicep says why. No token is needed: the page sends the resource's
-// instrumentation key, so that a browser that can't sign in can still say why. docs/06-static-web-apps-poc.md says how
-// to read what arrives.
+// No token is needed: the page sends the instrumentation key of the resource that /api/config names, so that a browser
+// that can't sign in can still say why. That's the one exception to the repository's rule of no keys:
+// infra/dashboard.bicep says what bounds it, and dashboard/README.md how to read what arrives.
 //
 // What it never sends: tokens, authorization codes, the query or fragment of any URL, which can carry them, your name
 // or email address, or the runs. It removes whatever looks like a token or an email address from every text it sends.

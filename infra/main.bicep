@@ -37,11 +37,6 @@ var githubSubject = 'repo:${githubNames[0]}@${githubOwnerId}/${githubNames[1]}@$
 @description('GitHub environment of the worker\'s jobs. Only jobs in that environment can sign in as the agents\' identity.')
 param githubEnvironment string = 'factory'
 
-// Off until the repository's owner allows it: AGENTS.md rules out keys, and this takes one. Turning it on excepts the
-// one resource from the policy below, which can take a few minutes to apply, so a first deployment may be refused.
-@description('Whether the dashboard page reports to an Application Insights resource of its own, with that resource\'s instrumentation key: see dashboard.bicep.')
-param dashboardTelemetry bool = false
-
 var accountName = '${namePrefix}-${uniqueString(resourceGroup().id)}'
 
 // Built-in role "Cognitive Services OpenAI User": call deployed models, with no access to keys.
@@ -78,16 +73,15 @@ var keyPolicies = [
   }
   {
     // "Application Insights components should block non-Azure Active Directory based ingestion." Except the dashboard
-    // page's, if dashboardTelemetry is on: its telemetry matters most when sign-in fails, and then the page has no token,
-    // so it sends the instrumentation key. That key only writes, to a resource of its own on a workspace of its own with
-    // a small daily cap: see dashboard.bicep. Any other component stays keyless.
+    // page's: its telemetry matters most when sign-in fails, and then the page has no token, so it sends the
+    // instrumentation key. That key only writes, to a resource of its own on a workspace of its own with a small daily
+    // cap: see dashboard.bicep. Any other component stays keyless. A change to the exception can take Azure a few minutes
+    // to apply. If it refuses the component meanwhile, deploy again.
     name: 'deny-app-insights-keys'
     displayName: 'Deny instrumentation key ingestion on Application Insights'
     definitionId: '199d5677-e4d9-4264-9465-efe1839c06bd'
     message: 'Ingestion with the instrumentation key alone isn\'t allowed here. Set DisableLocalAuth to true and send telemetry with Microsoft Entra ID.'
-    notScopes: dashboardTelemetry
-      ? [resourceId('Microsoft.Insights/components', '${namePrefix}-dashboard-insights')]
-      : []
+    notScopes: [resourceId('Microsoft.Insights/components', '${namePrefix}-dashboard-insights')]
   }
 ]
 
@@ -220,7 +214,6 @@ module dashboard 'dashboard.bicep' = {
     namePrefix: namePrefix
     workspaceName: telemetry.outputs.workspaceName
     githubSubject: githubSubject
-    telemetry: dashboardTelemetry
   }
 }
 
@@ -237,4 +230,4 @@ output dashboardName string = dashboard.outputs.siteName
 output dashboardUrl string = dashboard.outputs.url
 output dashboardDeployerName string = dashboard.outputs.deployerName
 output dashboardSignInReady bool = dashboard.outputs.signInReady
-output runsApiUrl string = dashboard.outputs.runsApiUrl
+output dashboardApiUrl string = dashboard.outputs.apiUrl

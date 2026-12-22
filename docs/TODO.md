@@ -13,9 +13,8 @@ The first four come next, in this order. [dashboard/README.md](../dashboard/READ
 - [ ] **Turn the sign-in on, and deploy the page.** Claude, when you say that the first two are done: steps 3 and 4. You approve the run. Claude has already uploaded the page once from Azure, to check it, so until then the site says that sign-in isn't set up.
 - [ ] **Sign in from your phone.** You: step 5.
 - [ ] **Try to reject a waiting deploy through GitHub's API.** Claude, once. Its GitHub access acts as you, and can read which runs wait for you. If it can reject one, it can approve one, and the approval doesn't stop a Claude session ([docs/07](07-static-web-apps-threat-model.md#recommendations)).
-- [ ] **Decide whether the page may send telemetry with a key.** You. It's off, since [AGENTS.md](../AGENTS.md#no-api-keys) allows no key. Without it, Claude can't look into a sign-in that fails on your phone.
-  - If you allow it, Claude turns it on ([how](../dashboard/README.md#telemetry-which-is-off)). [docs/07](07-static-web-apps-threat-model.md#if-you-turn-the-telemetry-on) says what that opens up.
-  - Anyone could then flood it with the key that the page hands out. An alert on the workspace's `Operation` table can tell you when its daily cap is reached. It needs your email address, which you'd pass in when you deploy rather than keep in the repo.
+- [x] **Turn on the page's telemetry.** Done on 2026-12-22, once you allowed its key. [dashboard/README.md](../dashboard/README.md#telemetry) says what bounds the key and how to read what arrives.
+- [ ] **Get an email when the telemetry's daily cap is reached.** Optional, and Claude can write it. Anyone can flood the telemetry with the key that the page hands out, and an alert on the workspace's `Operation` table can tell you. It needs your email address, which you'd pass in when you deploy rather than keep in the repo.
 - [ ] **Delete the repository's secrets `SWA_POC_CLIENT_ID` and `AZURE_TENANT_ID`.** You, once GitHub is set up: the environments have their own.
 - [ ] **Decide whether changes to the page start their own deploy.** You start the workflow by hand today. It could start on each push to main that changes the page, and still wait for your approval.
 - [x] **Retire the proof of concept and the dashboard on Container Apps.** Done on 2026-12-21. The tag [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21) keeps both, and [docs/06](06-static-web-apps-poc.md#bring-it-back) says how to bring the proof of concept back.
@@ -59,10 +58,10 @@ The first four come next, in this order. [dashboard/README.md](../dashboard/READ
     ```
 
     ```bash
-    az policy assignment create --name deny-app-insights-keys --display-name "Deny instrumentation key ingestion on Application Insights" --policy 199d5677-e4d9-4264-9465-efe1839c06bd --params '{"effect":{"value":"Deny"}}' --scope "/subscriptions/$AZURE_SUBSCRIPTION_ID"
+    az policy assignment create --name deny-app-insights-keys --display-name "Deny instrumentation key ingestion on Application Insights" --policy 199d5677-e4d9-4264-9465-efe1839c06bd --params '{"effect":{"value":"Deny"}}' --scope "/subscriptions/$AZURE_SUBSCRIPTION_ID" --not-scopes "/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/$AZURE_RESOURCE_GROUP/providers/Microsoft.Insights/components/factory-dashboard-insights"
     ```
 
-  - If you allow the page's telemetry, the second policy has to leave out its resource, as main.bicep then does: add `--not-scopes` with the resource ID of `factory-dashboard-insights`.
+  - The second one leaves out the dashboard page's Application Insights, as main.bicep does.
 - [ ] **Check what Claude can't see from here.** You:
   - main's branch protection, and the repository's Actions settings;
   - that the fine-grained GitHub token you made on 2026-12-13, to switch the proof of concept's deploy policy, is deleted, unless it has expired.

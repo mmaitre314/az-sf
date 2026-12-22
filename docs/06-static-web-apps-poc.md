@@ -4,7 +4,7 @@
 
 Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API, the page's telemetry and its sign-in app on 2026-12-21. Prices, limits and product features change, so check them before relying on them.
 
-**The proof of concept is gone.** On 2026-12-21, the factory's [dashboard](../dashboard/README.md) replaced it, under names of its own, and its Azure resources and files were deleted. The dashboard signs in, gets its runs and deploys the same way, so what this note found still holds for it. Two things differ: its deploys wait for your approval, and its telemetry is off. The names and settings here are the proof of concept's, and links to its files go to the tag [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21), which keeps them: see [Bring it back](#bring-it-back).
+**The proof of concept is gone.** On 2026-12-21, the factory's [dashboard](../dashboard/README.md) replaced it, under names of its own, and its Azure resources and files were deleted. The dashboard signs in, gets its runs, reports problems and deploys the same way, so what this note found still holds for it. One thing differs: its deploys wait for your approval. What this note calls the runs API is `factory-dashboard-api` there. The names and settings here are the proof of concept's, and links to its files go to the tag [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21), which keeps them: see [Bring it back](#bring-it-back).
 
 ## Short answer
 
@@ -201,7 +201,7 @@ The page reports what happens on your phone to Application Insights, so that Cla
 ### Why a key
 
 - **Telemetry matters most when sign-in fails, and then the page has no token.** Sending to Application Insights with Microsoft Entra takes a token, which only a signed-in page can get, and Microsoft lists its JavaScript SDK among those that can't send with Entra at all. So the page sends what that SDK sends: the resource's instrumentation key.
-- **You agreed to it on 2026-12-21,** as the one exception to the rule of no keys in [AGENTS.md](../AGENTS.md), for this resource only. The resource is deleted, and the exception went with it.
+- **You agreed to it on 2026-12-21,** as the one exception to the rule of no keys in [AGENTS.md](../AGENTS.md), for this resource only. The resource is deleted, and the exception went with it. You allowed another on 2026-12-22, for the dashboard's own.
 - **Microsoft treats the key as public.** "Ikey unique identifiers aren't security tokens or security keys." Its FAQ advises a separate Application Insights resource for browser telemetry, because there the connection string "is visible to users and can't be treated as a secret", and anyone who has it can send "spoofed, irrelevant, or high-volume telemetry".
 - **Two ways without a key were weighed:**
   - A relay: a Logic App that took the page's token for the factory API and wrote to Application Insights as its own managed identity. It was built and tested, then removed, because it needs the token that a failed sign-in doesn't have.

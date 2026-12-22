@@ -1,17 +1,17 @@
-// The factory's dashboard: a static page on Azure Static Web Apps, on the Free plan, and the Logic App that serves its
-// data. The page (dashboard/site) signs you in with Microsoft Entra through MSAL, and gets the runs from the runs API
-// with a token for the factory's API, which is good for the factory's Logic Apps and nothing else. The Logic App reads
-// Log Analytics as its own managed identity. The site holds no identity and no secret.
+// The factory's dashboard: a static page on Azure Static Web Apps, on the Free plan, and its API, a Logic App. The page
+// (dashboard/site) signs you in with Microsoft Entra through MSAL, and gets its data from the API with a token that's
+// good for the factory's Logic Apps and nothing else. The API reads Log Analytics as its own managed identity. The site
+// holds no identity and no secret.
 //
 // A module of main.bicep. The app registrations, the page's and the factory API's, are in dashboard-signin.bicep, which
 // you deploy yourself, once, because creating them takes Microsoft Graph permissions. That template records their IDs in
 // tags on the resource group, where this one finds them. Until then, the page says that sign-in isn't set up, and the
-// runs API takes nobody's tokens.
+// API takes nobody's tokens.
 //
 // ARM can't upload the page's files, so .github/workflows/dashboard.yml does, as the deployer identity below and without
 // a key. docs/06-static-web-apps-poc.md says how that was found, and what else was tried.
 
-@description('Region of the runs API, the deployer identity and the page\'s telemetry.')
+@description('Region of the API, the deployer identity and the page\'s telemetry.')
 param location string = resourceGroup().location
 
 // Static Web Apps offers only these regions, and serves the files from a global network whichever you pick.
@@ -31,13 +31,10 @@ param githubSubject string
 @description('GitHub environment of the job that deploys the page. Only that environment\'s jobs can sign in as the deployer identity, so what the environment requires, such as your approval, guards the page.')
 param githubEnvironment string = 'dashboard'
 
-@description('Whether the page reports to Application Insights, which takes a key: see insights below. main.bicep\'s policy has to allow it first.')
-param telemetry bool = false
-
 @description('Most telemetry the page\'s workspace takes in per day, in GB, as a string. A page load sends a few KB.')
 param telemetryCapGb string = '0.05'
 
-@description('Tests only: object ID of a managed identity whose Log Analytics tokens the runs API also accepts.')
+@description('Tests only: object ID of a managed identity whose Log Analytics tokens the API also accepts.')
 param testCallerObjectId string = ''
 
 // What dashboard-signin.bicep records: the client IDs of the page's app registration and of the factory API's, the scope
@@ -52,11 +49,11 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2025-02-01' existin
   name: workspaceName
 }
 
-// The runs API: a Logic App on the Consumption plan, which costs nothing while idle and has no server of its own to
-// start. It runs the dashboard's two queries as its own managed identity and returns the rows. So the page needs no
-// access to Log Analytics, and can't send queries of its own: a stolen token gets what the factory's Logic Apps return,
-// and today that's what the dashboard shows. It's the first of them. Another takes the page's tokens with the same
-// policy, once its host is in the page's Content Security Policy.
+// The dashboard's API: a Logic App on the Consumption plan, which costs nothing while idle and has no server of its own
+// to start. Today it runs the dashboard's two queries as its own managed identity and returns the rows. So the page needs
+// no access to Log Analytics, and can't send queries of its own: a stolen token gets what the factory's Logic Apps
+// return, and that's what the dashboard shows. What else the page comes to need can go here, or in another Logic App with
+// the same policy, once its host is in the page's Content Security Policy.
 
 // The dashboard's queries, each over the last 30 days. dashboard/sample.json has rows in their shape.
 var queries = {
@@ -111,8 +108,8 @@ var callerPolicies = union(
       }
 )
 
-resource runsApi 'Microsoft.Logic/workflows@2019-05-01' = {
-  name: '${namePrefix}-runs-api'
+resource api 'Microsoft.Logic/workflows@2019-05-01' = {
+  name: '${namePrefix}-dashboard-api'
   location: location
   identity: {
     type: 'SystemAssigned'
@@ -199,7 +196,7 @@ resource runsApi 'Microsoft.Logic/workflows@2019-05-01' = {
               'Cache-Control': 'no-store'
             }
             body: {
-              error: 'The runs API couldn\'t read Log Analytics.'
+              error: 'The dashboard\'s API couldn\'t read Log Analytics.'
             }
           }
         }
@@ -211,11 +208,11 @@ resource runsApi 'Microsoft.Logic/workflows@2019-05-01' = {
 // Built-in role "Log Analytics Reader": read a workspace's data.
 var logReaderRoleId = '73c42c96-874c-492b-b04d-ab87d138a893'
 
-resource runsApiReadsLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+resource apiReadsLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: workspace
-  name: guid(workspace.id, runsApi.id, logReaderRoleId)
+  name: guid(workspace.id, api.id, logReaderRoleId)
   properties: {
-    principalId: runsApi.identity.principalId
+    principalId: api.identity.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', logReaderRoleId)
   }
@@ -225,7 +222,7 @@ resource runsApiReadsLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' =
 // listCallbackUrl, which returns a signed address. The page's Content Security Policy, in
 // dashboard/site/staticwebapp.config.json, allows this host and no other Logic App's: a new Logic App can get another
 // host, and then the policy must follow.
-var runsApiUrl = '${runsApi.properties.accessEndpoint}/triggers/manual/paths/invoke?api-version=2016-10-01'
+var apiUrl = '${api.properties.accessEndpoint}/triggers/manual/paths/invoke?api-version=2016-10-01'
 
 // The identity that uploads the page's files. The deploy job signs in as it with its OpenID Connect token, so no secret
 // is involved. GitHub puts the environment in the token's subject only for jobs that run in it, once the environment's
@@ -272,7 +269,7 @@ resource site 'Microsoft.Web/staticSites@2026-03-01-preview' = {
 // What the page's /api/config hands it: identifiers, not secrets, kept in the site's app settings so that none of them
 // is in the repository. Only the site's function can read the settings, and it shows none of the sign-in ones until all
 // four are set. The connection string names the Application Insights resource and where it takes telemetry, with the
-// instrumentation key, which the page shows anyone anyway. It's empty while the page sends no telemetry.
+// instrumentation key, which the page shows anyone anyway.
 resource siteSettings 'Microsoft.Web/staticSites/config@2025-03-01' = {
   parent: site
   name: 'appsettings'
@@ -280,8 +277,8 @@ resource siteSettings 'Microsoft.Web/staticSites/config@2025-03-01' = {
     DASHBOARD_TENANT_ID: tenant().tenantId
     DASHBOARD_CLIENT_ID: pageClientId
     DASHBOARD_API_SCOPE: apiScope
-    DASHBOARD_RUNS_URL: runsApiUrl
-    DASHBOARD_INSIGHTS_CONNECTION_STRING: telemetry ? insights!.properties.ConnectionString : ''
+    DASHBOARD_API_URL: apiUrl
+    DASHBOARD_INSIGHTS_CONNECTION_STRING: insights.properties.ConnectionString
   }
 }
 
@@ -323,12 +320,12 @@ resource deployerPublishes 'Microsoft.Authorization/roleAssignments@2022-04-01' 
 
 // The page's telemetry, so that what goes wrong on your phone can be looked into, sign-in above all. When sign-in fails,
 // the page has no token, so it can't send telemetry with Microsoft Entra: it sends Application Insights' instrumentation
-// key, as Microsoft's browser SDK does. That takes an exception to the repository's rule of no keys, and in main.bicep's
-// policy, so it's off unless `telemetry` is set. Anyone who loads the page can read the key. It writes telemetry to this
-// resource and does nothing else: reading it takes a Microsoft Entra role. What a stranger with the key can do is send
-// made-up telemetry, so the resource writes to a workspace of its own with a small daily cap. A flood fills that cap and
-// stops the page's telemetry for the rest of the day, for about ten cents, and leaves the factory's workspace alone.
-resource pageLogs 'Microsoft.OperationalInsights/workspaces@2025-02-01' = if (telemetry) {
+// key, as Microsoft's browser SDK does. That's the one exception to the repository's rule of no keys, which AGENTS.md
+// names, and to main.bicep's policy. Anyone who loads the page can read the key. It writes telemetry to this resource and
+// does nothing else: reading it takes a Microsoft Entra role. What a stranger with the key can do is send made-up
+// telemetry, so the resource writes to a workspace of its own with a small daily cap. A flood fills that cap and stops
+// the page's telemetry for the rest of the day, for about ten cents, and leaves the factory's workspace alone.
+resource pageLogs 'Microsoft.OperationalInsights/workspaces@2025-02-01' = {
   name: '${namePrefix}-dashboard-logs'
   location: location
   properties: {
@@ -349,7 +346,7 @@ resource pageLogs 'Microsoft.OperationalInsights/workspaces@2025-02-01' = if (te
   }
 }
 
-resource insights 'Microsoft.Insights/components@2020-02-02' = if (telemetry) {
+resource insights 'Microsoft.Insights/components@2020-02-02' = {
   name: '${namePrefix}-dashboard-insights'
   location: location
   kind: 'web'
@@ -368,4 +365,4 @@ output siteName string = site.name
 output url string = 'https://${site.properties.defaultHostname}'
 output deployerName string = deployer.name
 output signInReady bool = !empty(pageClientId) && !empty(apiClientId) && !empty(apiScope) && !empty(userObjectId)
-output runsApiUrl string = runsApiUrl
+output apiUrl string = apiUrl

@@ -1,6 +1,6 @@
 // What the page's browser test needs in place of Azure: a server for the site, and stand-ins for Microsoft Entra, the
-// runs API and Application Insights. They check what the real services would: Entra the app, the redirect URI, PKCE, the
-// nonce and the scope; the runs API the method and the token's claims, as its policy in infra/dashboard.bicep does;
+// dashboard's API and Application Insights. They check what the real services would: Entra the app, the redirect URI,
+// PKCE, the nonce and the scope; the API the method and the token's claims, as its policy in infra/dashboard.bicep does;
 // Application Insights the instrumentation key. Their answers carry the CORS headers that the real services sent from
 // Azure. /api/config is the site's own function, run here, and the runs come from dashboard/sample.json.
 //
@@ -22,20 +22,13 @@ const SCHEMA = JSON.parse(fs.readFileSync(path.join(__dirname, "envelopes.schema
 const SITE_CONFIG = JSON.parse(fs.readFileSync(path.join(SITE, "staticwebapp.config.json"), "utf8"));
 const CSP = Object.fromEntries(SITE_CONFIG.globalHeaders["Content-Security-Policy"].split(";")
   .map((d) => d.trim().split(/\s+/)).filter(([name]) => name).map(([name, ...values]) => [name, values]));
-// The hosts the policy lets the page call, as deployed: the runs API's Logic App, and the page's Application Insights if
-// it has one. If it doesn't, the policy names no host for it, and the pages here get a policy that also allows this one.
+// The hosts the policy lets the page call, as deployed: the dashboard's API, a Logic App, and Application Insights.
 const allowedHost = (suffix) => CSP["connect-src"].map((source) => source.replace("https://", ""))
   .find((host) => host.endsWith(suffix));
-const RUNS_HOST = allowedHost(".logic.azure.com");
-const DEPLOYED_INSIGHTS_HOST = allowedHost(".applicationinsights.azure.com");
-const INSIGHTS_HOST = DEPLOYED_INSIGHTS_HOST ?? "test.in.applicationinsights.azure.com";
-const HEADERS = { ...SITE_CONFIG.globalHeaders };
-if (!DEPLOYED_INSIGHTS_HOST) {
-  HEADERS["Content-Security-Policy"] = HEADERS["Content-Security-Policy"].replace(/connect-src [^;]*/,
-    `$& https://${INSIGHTS_HOST}`);
-}
+const API_HOST = allowedHost(".logic.azure.com");
+const INSIGHTS_HOST = allowedHost(".in.applicationinsights.azure.com");
 
-const RUNS_URL = `https://${RUNS_HOST}/workflows/test-workflow/triggers/manual/paths/invoke?api-version=2016-10-01`;
+const API_URL = `https://${API_HOST}/workflows/test-workflow/triggers/manual/paths/invoke?api-version=2016-10-01`;
 // The page's Application Insights, in the format of its connection string, which infra/dashboard.bicep hands the site.
 const INSIGHTS = { key: "test-key", connectionString: `InstrumentationKey=test-key;IngestionEndpoint=https://` +
   `${INSIGHTS_HOST}/;LiveEndpoint=https://westus2.livediagnostics.monitor.azure.com/;ApplicationId=test-app` };
@@ -44,10 +37,10 @@ const INSIGHTS = { key: "test-key", connectionString: `InstrumentationKey=test-k
 const API = { clientId: "test-api", scope: "api://test-tenant/test-api/.default",
   granted: "api://test-tenant/test-api/access_as_user" };
 // What /api/config hands the page, and the app settings that it reads that from, as infra/dashboard.bicep sets them.
-const CONFIG = { tenantId: "test-tenant", clientId: "test-client", apiScope: API.scope, runsUrl: RUNS_URL,
+const CONFIG = { tenantId: "test-tenant", clientId: "test-client", apiScope: API.scope, apiUrl: API_URL,
   insightsConnectionString: INSIGHTS.connectionString };
 const SETTINGS = { DASHBOARD_TENANT_ID: CONFIG.tenantId, DASHBOARD_CLIENT_ID: CONFIG.clientId,
-  DASHBOARD_API_SCOPE: CONFIG.apiScope, DASHBOARD_RUNS_URL: CONFIG.runsUrl,
+  DASHBOARD_API_SCOPE: CONFIG.apiScope, DASHBOARD_API_URL: CONFIG.apiUrl,
   DASHBOARD_INSIGHTS_CONNECTION_STRING: CONFIG.insightsConnectionString };
 // You. Your username is an email address, as in Entra, which the page must never send to Application Insights.
 const USER = { oid: "test-user", name: "Test owner", username: "test-owner@example.com" };
@@ -60,7 +53,7 @@ const jwt = (claims) => [{ typ: "JWT", alg: "none" }, claims].map((p) => b64url(
 const claimsOf = (token) => JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*",
   "Access-Control-Allow-Methods": "GET, POST" };
-// MSAL adds these to every request; the page should ask for nothing else than the runs API's scope.
+// MSAL adds these to every request; the page should ask for nothing else than the factory API's scope.
 const SIGN_IN_SCOPES = ["openid", "profile", "offline_access"];
 const extraScopes = (scope) => scope.split(" ").filter((s) => !SIGN_IN_SCOPES.includes(s));
 
@@ -115,10 +108,11 @@ function serveSite(config) {
     }
     const file = path.join(SITE, pathname === "/" ? "index.html" : pathname);
     if (!file.startsWith(SITE + path.sep) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
-      res.writeHead(404, HEADERS);
+      res.writeHead(404, SITE_CONFIG.globalHeaders);
       return res.end();
     }
-    res.writeHead(200, { ...HEADERS, "Content-Type": types[path.extname(file)] || "application/octet-stream" });
+    res.writeHead(200, { ...SITE_CONFIG.globalHeaders,
+      "Content-Type": types[path.extname(file)] || "application/octet-stream" });
     fs.createReadStream(file).pipe(res);
   });
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
@@ -238,11 +232,11 @@ function table(rows, sample) {
     rows: rows.map((row) => names.map((n) => row[n])) }] };
 }
 
-// The runs API as Logic Apps runs it. It answers any origin's preflight, and allows any origin on every answer. It
+// The dashboard's API as Logic Apps runs it. It answers any origin's preflight, and allows any origin on every answer. It
 // takes GET only, and runs the workflow only for a token Entra issued whose claims all match the policy. `user` is
 // the object ID the policy names; `broken` makes the workflow fail to read Log Analytics; `ready` is a promise that its
 // answers wait for; `totals` and `runs` are the rows it reads.
-class FakeRunsApi {
+class FakeDashboardApi {
   constructor(entra, { user = USER.oid, broken = false, ready = null, totals = SAMPLE.totals, runs = SAMPLE.runs } = {}) {
     Object.assign(this, { entra, user, broken, ready, totals, runs, calls: [] });
   }
@@ -258,7 +252,7 @@ class FakeRunsApi {
     const token = (request.headers()["authorization"] || "").replace(/^Bearer /, "");
     this.calls.push({ method: request.method(), url: url.href, token });
     const refuse = (status, code) => route.fulfill({ status, headers: anyOrigin, json: { error: { code } } });
-    if (url.href !== RUNS_URL) return refuse(404, "WorkflowNotFound");
+    if (url.href !== API_URL) return refuse(404, "WorkflowNotFound");
     if (request.method() !== "GET") return refuse(400, "TriggerRequestMethodNotValid");
     if (!token) return refuse(401, "DirectApiAuthorizationRequired");
     const claims = this.entra.accessTokens.has(token) ? claimsOf(token) : {};
@@ -270,7 +264,7 @@ class FakeRunsApi {
     await this.ready;
     if (this.broken) {
       return route.fulfill({ status: 502, headers: anyOrigin,
-        json: { error: "The runs API couldn't read Log Analytics." } });
+        json: { error: "The dashboard's API couldn't read Log Analytics." } });
     }
     return route.fulfill({ headers: { ...anyOrigin, "Cache-Control": "no-store" },
       json: { totals: table(this.totals, SAMPLE.totals), runs: table(this.runs, SAMPLE.runs) } });
@@ -367,7 +361,7 @@ const insightsOf = new WeakMap(); // each page's fake Application Insights, for 
 
 // A page in a browser profile of its own, whose requests off this computer go to the fakes or fail. `check` closes it,
 // and fails if anything went wrong. Console errors count, except those that match `expected`.
-async function openPage({ browser, origin }, { entra, runs, insights = new FakeInsights(), expected = /^$/, ...options }) {
+async function openPage({ browser, origin }, { entra, api, insights = new FakeInsights(), expected = /^$/, ...options }) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, ...options });
   await context.addInitScript(keepBeacons);
   const problems = [];
@@ -376,7 +370,7 @@ async function openPage({ browser, origin }, { entra, runs, insights = new FakeI
     const url = new URL(route.request().url());
     if (url.origin === origin) return route.continue();
     if (url.hostname === "login.microsoftonline.com") return entra.handle(route, url);
-    if (url.hostname === RUNS_HOST) return runs.handle(route, url);
+    if (url.hostname === API_HOST) return api.handle(route, url);
     if (url.hostname === INSIGHTS_HOST) return insights.handle(route, url);
     elsewhere.push(url.href);
     return route.abort();
@@ -392,7 +386,7 @@ async function openPage({ browser, origin }, { entra, runs, insights = new FakeI
   async function check() {
     await context.close();
     assert.deepEqual(problems, [], "script errors or Content Security Policy violations");
-    assert.deepEqual(elsewhere, [], "requests to hosts other than the site, Entra, the runs API and App Insights");
+    assert.deepEqual(elsewhere, [], "requests to hosts other than the site, Entra, the API and App Insights");
     assert.deepEqual(insights.problems, [], "telemetry unlike test/envelopes.schema.json, or without the page's key");
     assertNothingSecret(insights, entra);
   }
@@ -424,5 +418,5 @@ async function settle(page) {
   return look(page);
 }
 
-module.exports = { API, CONFIG, CSP, DEPLOYED_INSIGHTS_HOST, INSIGHTS, RUNS_HOST, RUNS_URL, SAMPLE, SETTINGS, SITE_CONFIG,
-  USER, FakeEntra, FakeInsights, FakeRunsApi, answerConfig, claimsOf, extraScopes, jwt, look, openPage, settle, start };
+module.exports = { API, API_HOST, API_URL, CONFIG, CSP, INSIGHTS, INSIGHTS_HOST, SAMPLE, SETTINGS, SITE_CONFIG, USER,
+  FakeDashboardApi, FakeEntra, FakeInsights, answerConfig, claimsOf, extraScopes, jwt, look, openPage, settle, start };

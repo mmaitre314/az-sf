@@ -124,8 +124,9 @@ Not yet tested: a live run in GitHub Actions. It needs the one-time setup below.
 [dashboard/README.md](../dashboard/README.md) says how it works, how to change it and how to set it up. [docs/07](07-static-web-apps-threat-model.md) is its threat model.
 
 - **The page is static,** on Azure Static Web Apps, so there's no server to wait for. It shows the runs in the last 24 hours, spend over 24 hours and 30 days, tokens, and the 25 latest runs with their outcomes.
-- **Its data comes from the runs API,** a Logic App that runs two fixed queries on Log Analytics as its own managed identity. That takes a few seconds, so the page shows the runs it read last in the meantime.
-- **Sign-in is MSAL in the page,** with two app registrations that let in only you, and no secret. The token that the page gets is good for the runs API and nothing else.
+- **Its data comes from its API,** a Logic App that runs two fixed queries on Log Analytics as its own managed identity. That takes a few seconds, so the page shows the runs it read last in the meantime.
+- **Sign-in is MSAL in the page,** with two app registrations that let in only you, and no secret. The token that the page gets is good for that API and nothing else.
+- **It reports problems to Application Insights,** sign-in above all, with a key that every visitor can read. The key adds telemetry and does nothing else. It's the one exception to the repository's rule of no keys.
 - **What issues wrote shows as text.** The page never parses it as HTML, links only to github.com, and has a strict Content Security Policy.
 - **It deploys without a key.** main.bicep deploys the site and the Logic App. A GitHub workflow uploads the page as a managed identity, once you approve the run.
 - **It costs about nothing.** The site is on the Free plan. Each visit runs five of the Logic App's operations, and the first few thousand a month are free. Queries on the workspace's tables are free.
