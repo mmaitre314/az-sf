@@ -25,5 +25,28 @@
      "Title": "Retry the shim's token command when it fails", "Outcome": "timeout",
      "Checks": "failed: python tests", "DurationSec": 1800, "ModelCalls": 200, "InputTokens": 1800000,
      "OutputTokens": 80000, "CostUsd": 0.3180, "Url": "https://github.com/mmaitre314/az-sf/actions/runs/998"}
+  ],
+  "issues": [
+    {
+      "title": "Issue needs work",
+      "html_url": "https://github.com/mmaitre314/az-sf/issues/200",
+      "labels": [{ "name": "factory:needs-work" }]
+    },
+    {
+      "title": "PR issue open",
+      "html_url": "https://github.com/mmaitre314/az-sf/issues/201",
+      "labels": [{ "name": "factory:pr-open" }]
+    },
+    {
+      "title": "Pull request title",
+      "html_url": "https://github.com/mmaitre314/az-sf/pull/123",
+      "labels": [{ "name": "factory:pr-open" }],
+      "pull_request": {}
+    },
+    {
+      "title": "Other issue",
+      "html_url": "https://github.com/mmaitre314/az-sf/issues/202",
+      "labels": [{ "name": "enhancement" }]
+    }
   ]
 }

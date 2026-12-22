@@ -248,6 +248,40 @@ class FakeEntra {
   }
 }
 
+// A fake GitHub API that returns a list of issues. It records each request in `calls` and can be configured
+// to answer with a given status (default 200). The response contains only the fields the page uses.
+class FakeGitHub {
+  constructor({ issues = SAMPLE.issues, status = 200 } = {}) {
+    Object.assign(this, { issues, status, calls: [] });
+  }
+
+  async handle(route, url) {
+    const request = route.request();
+    const anyOrigin = { "Access-Control-Allow-Origin": "*" };
+    // Simple CORS preflight handling.
+    if (request.method() === "OPTIONS") {
+      return route.fulfill({
+        status: 204,
+        headers: {
+          ...anyOrigin,
+          "Access-Control-Max-Age": "3600",
+          "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,PATCH,OPTIONS,HEAD",
+          "Access-Control-Allow-Headers": request.headers()["access-control-request-headers"] || "",
+        },
+      });
+    }
+    this.calls.push({ method: request.method(), url: url.href });
+    if (this.status !== 200) {
+      return route.fulfill({ status: this.status, headers: anyOrigin, json: {} });
+    }
+    // Only GET is expected for the issue board.
+    if (request.method() !== "GET") {
+      return route.fulfill({ status: 405, headers: anyOrigin, json: {} });
+    }
+    return route.fulfill({ status: 200, headers: anyOrigin, json: this.issues });
+  }
+}
+
 // One query's answer from Log Analytics: a table of columns and rows. The columns are the sample's.
 function table(rows, sample) {
   const names = Object.keys(sample[0]);
@@ -388,7 +422,7 @@ const insightsOf = new WeakMap(); // the fake Application Insights of each profi
 // and fails if anything went wrong. Console errors count, except those that match `expected`. `app` opens it in a
 // window like an installed app's, in all of Chromium: the part of it that Playwright runs otherwise installs nothing.
 async function openPage({ browser, origin },
-  { entra, api, insights = new FakeInsights(), expected = /^$/, app = false, ...options }) {
+  { entra, api, insights = new FakeInsights(), github = new FakeGitHub(), expected = /^$/, app = false, ...options }) {
   const looks = { viewport: { width: 390, height: 844 }, ...options };
   const context = app
     ? await chromium.launchPersistentContext("", { channel: "chromium",
@@ -404,6 +438,7 @@ async function openPage({ browser, origin },
     if (url.hostname === "login.microsoftonline.com") return entra.handle(route, url);
     if (url.hostname === API_HOST) return api.handle(route, url);
     if (url.hostname === INSIGHTS_HOST) return insights.handle(route, url);
+    if (url.hostname === "api.github.com") return github.handle(route, url);
     elsewhere.push(url.href);
     return route.abort();
   });
@@ -455,5 +490,5 @@ async function settle(page) {
 }
 
 module.exports = { API, API_HOST, API_URL, CONFIG, CSP, INSIGHTS, INSIGHTS_HOST, SAMPLE, SETTINGS, SITE, SITE_CONFIG,
-  USER, FakeDashboardApi, FakeEntra, FakeInsights, answerConfig, claimsOf, extraScopes, jwt, look, openPage, settle,
+  USER, FakeDashboardApi, FakeEntra, FakeInsights, FakeGitHub, answerConfig, claimsOf, extraScopes, jwt, look, openPage, settle,
   start };
