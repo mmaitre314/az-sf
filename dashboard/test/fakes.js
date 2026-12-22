@@ -449,5 +449,6 @@ async function settle(page) {
   return look(page);
 }
 
-module.exports = { API, API_HOST, API_URL, CONFIG, CSP, INSIGHTS, INSIGHTS_HOST, SAMPLE, SETTINGS, SITE_CONFIG, USER,
-  FakeDashboardApi, FakeEntra, FakeInsights, answerConfig, claimsOf, extraScopes, jwt, look, openPage, settle, start };
+module.exports = { API, API_HOST, API_URL, CONFIG, CSP, INSIGHTS, INSIGHTS_HOST, SAMPLE, SETTINGS, SITE, SITE_CONFIG,
+  USER, FakeDashboardApi, FakeEntra, FakeInsights, answerConfig, claimsOf, extraScopes, jwt, look, openPage, settle,
+  start };

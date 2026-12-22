@@ -9,7 +9,9 @@
 const { after, before, test } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
-const { API, API_HOST, API_URL, CONFIG, CSP, INSIGHTS, INSIGHTS_HOST, SAMPLE, SETTINGS, SITE_CONFIG, USER,
+const fs = require("node:fs");
+const path = require("node:path");
+const { API, API_HOST, API_URL, CONFIG, CSP, INSIGHTS, INSIGHTS_HOST, SAMPLE, SETTINGS, SITE, SITE_CONFIG, USER,
   FakeDashboardApi, FakeEntra, FakeInsights, answerConfig, claimsOf, extraScopes, jwt, look, openPage, settle,
   start } = require("./fakes.js");
 
@@ -77,15 +79,26 @@ test("browsers can install the page as an app, with its name and icons", async (
   assert.deepEqual([name, opens, display], ["Factory", "/", "standalone"]);
   assert.deepEqual(icons.map((icon) => `${icon.sizes} ${icon.purpose ?? "any"}`),
     ["192x192 any", "512x512 any", "512x512 maskable"], "the icons that Chrome asks for, and one that Android can cut");
-  // Browsers ask for favicon.ico by themselves on any page that names no icon, such as redirect.html. Playwright stops
-  // every request for it, but not one with a query.
+  // The page names favicon.ico for tabs, with the sizes of the pictures in it. Browsers ask for that file by themselves
+  // too, on any page that names no icon, such as redirect.html.
+  const linked = await page.locator('link[rel="icon"]').evaluateAll((links) =>
+    links.map((link) => ({ src: link.getAttribute("href"), sizes: link.sizes.value })));
+  const ico = fs.readFileSync(path.join(SITE, "favicon.ico"));
+  const held = Array.from({ length: ico.readUInt16LE(4) }, (_, i) => `${ico[6 + 16 * i]}x${ico[7 + 16 * i]}`);
+  assert.deepEqual(linked[0], { src: "/favicon.ico", sizes: held.join(" ") });
+
+  // Each picture named is there, as large as it says, and icons/ holds no other, such as an older look. Playwright
+  // stops every request for favicon.ico, but not one with a query.
+  const named = [...linked, ...icons];
   const sizes = await page.evaluate((files) => Promise.all(files.map(async (file) => {
     const image = new Image();
     image.src = `${file}?`;
     await image.decode();
     return `${image.naturalWidth}x${image.naturalHeight}`;
-  })), ["/favicon.ico", ...icons.map((icon) => icon.src)]);
-  assert.deepEqual(sizes, ["48x48", ...icons.map((icon) => icon.sizes)]);
+  })), named.map((icon) => icon.src));
+  assert.deepEqual(sizes, named.map((icon) => icon.sizes.split(" ").at(-1)));
+  const inIcons = named.map((icon) => icon.src).filter((src) => src !== "/favicon.ico").map((src) => path.basename(src));
+  assert.deepEqual(fs.readdirSync(path.join(SITE, "icons")).sort(), [...new Set(inIcons)].sort());
 });
 
 // Telemetry's connection string comes even when sign-in isn't set up: that's when the page has the most to report.

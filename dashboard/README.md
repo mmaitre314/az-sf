@@ -42,7 +42,7 @@ node dashboard/test/preview.js dashboard.png dark
 
 - **Show what issues wrote as text only.** A run's title is its issue's. `el()` in app.js turns strings into text, and `safeUrl()` keeps links on GitHub.
 - **Keep scripts and styles in files.** The Content Security Policy refuses inline ones, files from anywhere but the site, and calls to any host that it doesn't name.
-- **To change the icons,** edit the drawing in [icons.js](icons.js), run `node dashboard/icons.js`, and commit the pictures that it writes. Give the ones in icons/ new names each time, in icons.js, manifest.json and index.html: Chrome [looks at an installed app's icons again](https://developer.chrome.com/blog/improvements-to-web-app-updates) only when manifest.json gives them other addresses.
+- **To change the icons,** edit the drawings and their `NAME` in [icons.js](icons.js), run `node dashboard/icons.js`, put the new name in manifest.json and index.html, and delete the old pictures. The name has to change because Chrome [looks at an installed app's icons again](https://developer.chrome.com/blog/improvements-to-web-app-updates) only when their addresses do.
 - **To show more of a run,** add the column to the query in infra/dashboard.bicep and to sample.json.
 - **To deploy,** push to main. A change to [site/](site/) or [api/](api/) deploys itself, in about a minute, and nothing asks you first. A change to infra/dashboard.bicep takes a deployment of main.bicep instead.
 
