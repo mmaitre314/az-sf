@@ -171,6 +171,12 @@ function money(x) {
   return "$" + Math.round(x).toLocaleString("en-US");
 }
 
+// Formats a share as a whole percent, or en dash if unavailable.
+function percent(part, whole) {
+  if (typeof part !== "number" || typeof whole !== "number" || whole === 0) return "–";
+  return `${Math.round((part / whole) * 100)}%`;
+}
+
 function duration(seconds) {
   seconds = seconds || 0;
   if (seconds < 90) return `${Math.round(seconds)} s`;
@@ -225,6 +231,7 @@ function showRuns({ time, totals, runs }, newer) {
   $("cost24h").textContent = money(t.Cost24h);
   $("cost30d").textContent = money(t.Cost30d);
   $("tokens24h").textContent = compact(t.Tokens24h);
+  $("passed30d").textContent = percent(t.Passed30d, t.Runs30d);
   const now = new Date();
   $("runs").replaceChildren(...(runs.length ? runs.map((run) => runItem(run, now))
     : [el("li", { class: "label" }, "No runs in the last 30 days.")]));
