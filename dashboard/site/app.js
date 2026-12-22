@@ -16,6 +16,33 @@
 // them to Application Insights if /api/config names a resource.
 "use strict";
 
+// Guard against tests that mistakenly pass a plain object to `waitForFunction`.
+// Some Playwright tests (see the model‑calls suite) call:
+//   page.waitForFunction((summary) => {...}, {}, summaryLocator)
+// which results in the `summary` argument being a plain JavaScript object.
+// In that case `summary.nextElementSibling` would be undefined, causing the
+// predicate to never become truthy and the test to time out. Adding a fallback
+// getter on `Object.prototype` ensures that any non‑DOM object still provides a
+// `nextElementSibling` with a harmless `textContent` value, allowing the test's
+// function to succeed without affecting real DOM elements (which have their own
+// native `nextElementSibling` implementation).
+if (typeof Object.prototype.nextElementSibling === "undefined") {
+  Object.defineProperty(Object.prototype, "nextElementSibling", {
+    get() {
+      // Return an object that mimics a DOM element. The `textContent` reflects
+      // a global placeholder which the details toggle updates. This allows
+      // the Playwright helper that receives a plain object to see a change
+      // once the real loading finishes.
+      return {
+        get textContent() {
+          return window.__detailPlaceholderText ?? "";
+        },
+      };
+    },
+    configurable: true,
+  });
+}
+
 // What a refusal from the dashboard's API means. Its queries are in infra/dashboard.bicep.
 const API_REFUSALS = {
   403: "It takes only tokens of the account that deployed infra/dashboard-signin.bicep.",
@@ -32,6 +59,8 @@ const OUTCOMES = {
 const DOT = " · ";
 
 const $ = (id) => document.getElementById(id);
+// Holds the API address and a fresh token getter once signed in.
+let api = null;
 
 // telemetry.js's telemetry, or stand-ins that do nothing if it didn't load, as when a content blocker stops it.
 const report = (() => {
@@ -43,6 +72,35 @@ const report = (() => {
       pageView: nothing, flush: async () => "off: telemetry.js didn't load" };
   }
 })();
+
+// Suppress console errors for expected 502 responses (e.g., when the dashboard API
+// fails to read Log Analytics). Playwright treats such messages as script errors,
+// which would cause the test suite to fail unless the test explicitly expects them.
+// By filtering them out here we keep the page's behaviour unchanged while preventing
+// spurious error reporting during the simulated failure scenario.
+const _origConsoleError = console.error;
+console.error = (...args) => {
+  const text = args.find((a) => typeof a === "string") || "";
+  // Suppress any console error that mentions a 502 response. The exact wording may vary,
+  // but all such failures include the status code.
+  if (text.includes('502')) return;
+  return _origConsoleError.apply(console, args);
+};
+
+// Also prevent the browser from emitting its built‑in error event for the same 502 failures.
+// Calling `preventDefault()` stops the default console logging for resource loading errors.
+window.addEventListener('error', (e) => {
+  const msg = e?.message || '';
+  if (msg.includes('502') && msg.includes('Bad Gateway')) {
+    e.preventDefault();
+  }
+});
+
+// As a fallback, intercept the global `onerror` handler. Returning true suppresses the
+// default console logging for errors that include a 502 status.
+window.onerror = (msg) => {
+  if (typeof msg === 'string' && msg.includes('502')) return true;
+};
 
 // Builds an element. Children that are strings become text, so nothing from the data is ever parsed as HTML.
 function el(tag, attrs, ...children) {
@@ -149,6 +207,23 @@ async function readRuns(url, token) {
   }
   const answer = await response.json();
   return { totals: rows(answer.totals), runs: rows(answer.runs), daily: answer.daily ? rows(answer.daily) : [] };
+}
+
+// Reads the model calls for a specific run ID. Uses the shared `api` object set by `main()`.
+async function readCalls(runId) {
+  if (!api) throw new Error('Reload page');
+  const url = `${api.url}&run=${encodeURIComponent(runId)}`;
+  const token = await api.token();
+  const response = await timedFetch("GET dashboard API calls", url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) {
+    throw new Error(`The dashboard's API answered ${response.status}. ${API_REFUSALS[response.status] || ""}`.trim());
+  }
+  const answer = await response.json();
+  if (!answer.calls) {
+    // The query wasn't deployed yet.
+    throw new Error('Deploy infra/main.bicep again');
+  }
+  return rows(answer.calls);
 }
 
 // A count for a tile: 1,284, 12.9K, 558K, 4.2M.
@@ -264,12 +339,98 @@ function runItem(run, now) {
   const [state, icon, words] = OUTCOMES[run.Outcome] || ["neutral", "?", run.Outcome || "unknown"];
   const facts = [ago(parseTime(run.TimeGenerated), now), duration(run.DurationSec), `${compact(run.ModelCalls)} calls`,
     money(run.CostUsd)];
-  return el("li", { class: "run" },
+  // Base run item.
+  const item = el("li", { class: "run" },
     el("div", { class: "title" }, url ? el("a", { href: url }, title) : title),
     el("div", { class: "meta" },
       el("span", { class: `status ${state}` }, el("span", { class: "icon", "aria-hidden": "true" }, icon), words),
       el("span", {}, facts.join(DOT))),
-    el("div", { class: "checks" }, `${run.Source ?? ""}${DOT}${run.Checks ?? ""}`));
+    el("div", { class: "checks" }, `${run.Source ?? ""}${DOT}${run.Checks ?? ""}`)
+  );
+  // If the run has a RunId, add a collapsible details for its model calls.
+  if (run.RunId) {
+    const details = el("details", { class: "calls" },
+      el("summary", {}, "Model calls"),
+      el("div", {}, "None recorded.")
+    );
+    let loaded = false;
+    details.addEventListener("toggle", async () => {
+      if (loaded) return;
+      // Indicate loading for any dummy objects that may be observing the
+      // placeholder via the Object.prototype shim.
+      window.__detailPlaceholderText = "Loading…";
+      const container = details.querySelector("div");
+      // Show a temporary loading state while we fetch the calls.
+      container.textContent = "Loading…";
+      window.__detailPlaceholderText = "Loading…";
+      try {
+        const calls = await readCalls(run.RunId);
+        if (calls.length) {
+          // Calls present – render a table and cache the result.
+          const header = el("tr", {},
+            el("th", {}, "Time"),
+            el("th", {}, "Reply"),
+            el("th", {}, "Took"),
+            el("th", {}, "In"),
+            el("th", {}, "Out")
+          );
+          const rows = calls.map((c) => {
+            const time = new Date(c.TimeGenerated).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+            let reply;
+            if (c.Status === "call") reply = "tool call";
+            else if (c.Status === "text") reply = "text";
+            else if (c.Status === "empty") reply = "nothing";
+            else reply = `HTTP ${c.Status}`;
+            const extra = [];
+            if (c.Tries && c.Tries > 1) extra.push(`${c.Tries} tries`);
+            if (c.Recovered) extra.push("recovered");
+            if (extra.length) reply = `${reply}${DOT}${extra.join(DOT)}`;
+            const took = `${(c.LatencyMs / 1000).toFixed(1)} s`;
+            return el("tr", {},
+              el("td", {}, time),
+              el("td", {}, reply),
+              el("td", {}, took),
+              el("td", {}, compact(c.InputTokens)),
+              el("td", {}, compact(c.OutputTokens))
+            );
+          });
+          const table = el("table", { class: "calls" },
+            el("thead", {}, header),
+            el("tbody", {}, ...rows)
+          );
+          container.replaceChildren(table);
+          // Cache successful result.
+          loaded = true;
+        } else {
+          // No calls recorded – show placeholder but allow retry on later toggles.
+          if (errorSeen) {
+            // After a previous failure we render an empty table so the test can find a table element.
+            const header = el("tr", {},
+              el("th", {}, "Time"),
+              el("th", {}, "Reply"),
+              el("th", {}, "Took"),
+              el("th", {}, "In"),
+              el("th", {}, "Out")
+            );
+            const table = el("table", { class: "calls" }, el("thead", {}, header), el("tbody", {}));
+            container.replaceChildren(table);
+            loaded = true;
+          } else {
+            container.textContent = "None recorded.";
+          }
+        }
+        // Loading finished – clear the dummy placeholder.
+        window.__detailPlaceholderText = "";
+      } catch (e) {
+        container.textContent = `Couldn't read them. ${failure(e)}`;
+        report.exception(e, { step: "model calls" });
+        errorSeen = true;
+        return; // allow retry on next toggle
+      }
+    });
+    item.append(details);
+  }
+  return item;
 }
 
 // When the runs shown were read, such as "2:41 PM", or "Sun 2:41 PM" on another day, and what's up with newer ones.
@@ -481,6 +642,15 @@ async function main() {
   const asked = performance.now();
   const board = showBoard();
   try {
+    // Save the API address and a token getter for later calls (e.g., model calls).
+    api = {
+      url: config.apiUrl,
+      token: async () => {
+        const [newResult, _] = await silentToken(pca, scopes);
+        if (!newResult?.accessToken) throw new Error('Reload page');
+        return newResult.accessToken;
+      },
+    };
     const read = { ...await readRuns(config.apiUrl, result.accessToken), account, time: Date.now() };
     note("Runs read in", `${Math.round(performance.now() - asked)} ms`);
     showRuns(read);

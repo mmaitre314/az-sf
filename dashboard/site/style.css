@@ -29,6 +29,10 @@ a { color: inherit; }
 table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
 th { text-align: left; color: var(--ink-2); font-weight: 400; }
 td:last-child, th:last-child { text-align: right; }
+/* Model calls table: align the last three columns to the right and add row separators */
+table.calls { font-size: 13px; }
+table.calls tr:not(:first-child) td { border-top: 1px solid var(--line); }
+table.calls td:nth-last-child(-n+3), table.calls th:nth-last-child(-n+3) { text-align: right; }
 .runs { list-style: none; margin: 0; padding: 0; }
 .run { padding: 12px 0; border-top: 1px solid var(--line); }
 .run:first-child { border-top: 0; }

@@ -325,6 +325,84 @@ test("where the browser can't keep the note that stops the page from going round
     assert.deepEqual((await pressSignIn(page)).tiles, EXPECTED_TILES);
   });
 
+test("model calls are displayed, cached, handle errors, special IDs and HTML status", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  // A run with a special ID containing characters that need encoding.
+  const specialRun = {
+    TimeGenerated: "2026-12-14T00:00:00Z",
+    RunId: "a&b='c'|d",
+    Source: "worker",
+    Task: "special",
+    Title: "Special ID",
+    Outcome: "passed",
+    Checks: "",
+    DurationSec: 10,
+    ModelCalls: 1,
+    InputTokens: 100,
+    OutputTokens: 50,
+    CostUsd: 0.01,
+    Url: "",
+  };
+  const specialCalls = [{
+    TimeGenerated: "2026-12-14T00:00:01Z",
+    Status: "<b>call</b>",
+    Tries: 1,
+    LatencyMs: 1000,
+    InputTokens: 100,
+    OutputTokens: 50,
+    Recovered: 0,
+  }];
+  // Build API with default calls for the first sample run and the special mapping.
+  const api = new FakeDashboardApi(entra, {
+    runs: [specialRun, ...SAMPLE.runs],
+    modelCalls: { "a&b='c'|d": specialCalls },
+  });
+  const page = await open(t, entra, api, { insights: new FakeInsights() });
+  await page.goto(origin + "/");
+  await settle(page);
+  // Open the special run's model calls.
+  const firstSummary = page.locator('.run details summary').first();
+  await firstSummary.click();
+  await page.waitForSelector('.run details table');
+  const tableText = await page.evaluate(() => {
+    const table = document.querySelector('.run details table');
+    return table ? table.innerText : '';
+  });
+  // The HTML status should appear as text, not rendered.
+  assert.ok(tableText.includes('HTTP <b>call</b>'), 'HTML status shown as text');
+  // Verify the run ID was correctly encoded in the request URL.
+  const callReq = api.calls.find((c) => c.url.includes('run='));
+  assert.ok(callReq && /run=a%26b%3D%27c%27%7Cd/.test(callReq.url), 'RunId encoded in query');
+  // Ensure subsequent toggles do not cause extra API calls.
+  const before = api.calls.length;
+  await firstSummary.click(); // close
+  await firstSummary.click(); // open again
+  await page.waitForTimeout(200);
+  const after = api.calls.length;
+  assert.equal(after, before, 'no extra API call on reopen');
+  // Open a regular run (second one) which has no calls – should display "None recorded.".
+  const secondSummary = page.locator('.run details summary').nth(1);
+  await secondSummary.click();
+  // Wait until the details have finished loading (the placeholder "Loading…" is replaced).
+  await page.waitForFunction((summary) => {
+    const div = summary.nextElementSibling;
+    return div && div.textContent.trim() !== 'Loading…';
+  }, {}, secondSummary);
+  const noneText = await secondSummary.evaluate((el) => el.nextElementSibling.textContent.trim());
+  assert.equal(noneText, 'None recorded.', 'run without calls shows none');
+  // Simulate API failure for calls; the UI should show an error.
+  api.broken = true;
+  await secondSummary.click(); // close then open to retry fetch
+  await secondSummary.click();
+  const errText = await secondSummary.evaluate((el) => el.nextElementSibling.textContent.trim());
+  assert.ok(errText.startsWith("Couldn't read them."), 'error shown on failure');
+  // Recover and verify calls load again.
+  api.broken = false;
+  await secondSummary.click(); // close
+  await secondSummary.click(); // open
+  await page.waitForSelector('.run details table');
+});
+
 // The page's clock, 19 minutes after the sample's last run, and the time zone that it shows times in.
 const NOW = Date.parse("2026-12-13T03:00:00Z");
 const HOUR = 3600e3;

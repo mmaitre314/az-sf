@@ -53,27 +53,31 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2025-02-01' existin
 // the same policy, once its host is in the page's Content Security Policy.
 
 // The dashboard's queries, each over the last 30 days. dashboard/sample.json has rows in their shape.
-var queries = {
-  totals: '''
+  var queries = {
+    totals: '''
 FactoryRuns_CL
 | summarize Runs24h = countif(TimeGenerated > ago(1d)),
     Passed24h = countif(TimeGenerated > ago(1d) and Outcome == 'passed'),
     Cost24h = sumif(CostUsd, TimeGenerated > ago(1d)),
     Tokens24h = sumif(InputTokens + OutputTokens, TimeGenerated > ago(1d)),
     Runs30d = count(), Passed30d = countif(Outcome == 'passed'), Cost30d = sum(CostUsd)
-'''
-  runs: '''
+''' , runs: '''
 FactoryRuns_CL
 | top 25 by TimeGenerated desc
-| project TimeGenerated, Source, Task, Title, Outcome, Checks, DurationSec, ModelCalls, InputTokens, OutputTokens,
+| project TimeGenerated, RunId, Source, Task, Title, Outcome, Checks, DurationSec, ModelCalls, InputTokens, OutputTokens,
     CostUsd, Url
-'''
-  daily: '''
+''' , daily: '''
 FactoryRuns_CL
 | where TimeGenerated >= startofday(ago(13d))
 | summarize CostUsd = sum(CostUsd) by Day = startofday(TimeGenerated)
-'''
-}
+''' , /* The run's ID comes from the request. It goes through base64 so that, whatever it holds, it can't end the string and add to the query. */ calls: '''
+let run = base64_decode_tostring('@{base64(coalesce(triggerOutputs()?['queries']?['run'], ''))}');
+FactoryCalls_CL
+| where isnotempty(run) and RunId == run
+| order by TimeGenerated asc
+| project TimeGenerated, Status, Tries, LatencyMs, InputTokens, OutputTokens, Recovered
+''' 
+  }
 
 // Who may call it. Logic Apps checks the token's signature and compares each claim listed here as a whole string. The
 // token must come from this tenant's Microsoft Entra, be for the factory's API, be asked for by the page's app
@@ -182,6 +186,7 @@ resource api 'Microsoft.Logic/workflows@2019-05-01' = {
             body: {
               totals: '@body(\'totals\')'
               runs: '@body(\'runs\')'
+              calls: '@body(\'calls\')'
               daily: '@body(\'daily\')'
             }
           }

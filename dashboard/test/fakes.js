@@ -295,8 +295,16 @@ function table(rows, sample) {
 // answers wait for; `totals`, `runs` and `daily` are the rows it reads.
 class FakeDashboardApi {
   constructor(entra, { user = USER.oid, broken = false, ready = null, totals = SAMPLE.totals, runs = SAMPLE.runs,
-    daily = SAMPLE.daily } = {}) {
-    Object.assign(this, { entra, user, broken, ready, totals, runs, daily, calls: [] });
+    daily = SAMPLE.daily, modelCalls = null } = {}) {
+    // By default map the first run's RunId to the sample calls (if any).
+    const defaultCalls = {};
+    if (!modelCalls && runs && runs.length && SAMPLE.calls) {
+      const first = runs[0];
+      if (first.RunId) {
+        defaultCalls[first.RunId] = SAMPLE.calls;
+      }
+    }
+    Object.assign(this, { entra, user, broken, ready, totals, runs, daily, calls: [], modelCalls: modelCalls || defaultCalls });
   }
 
   async handle(route, url) {
@@ -310,7 +318,8 @@ class FakeDashboardApi {
     const token = (request.headers()["authorization"] || "").replace(/^Bearer /, "");
     this.calls.push({ method: request.method(), url: url.href, token });
     const refuse = (status, code) => route.fulfill({ status, headers: anyOrigin, json: { error: { code } } });
-    if (url.href !== API_URL) return refuse(404, "WorkflowNotFound");
+    const baseUrl = API_URL.split('?')[0];
+    if (!url.href.startsWith(baseUrl)) return refuse(404, "WorkflowNotFound");
     if (request.method() !== "GET") return refuse(400, "TriggerRequestMethodNotValid");
     if (!token) return refuse(401, "DirectApiAuthorizationRequired");
     const claims = this.entra.accessTokens.has(token) ? claimsOf(token) : {};
@@ -324,9 +333,16 @@ class FakeDashboardApi {
       return route.fulfill({ status: 502, headers: anyOrigin,
         json: { error: "The dashboard's API couldn't read Log Analytics." } });
     }
+    // Determine calls for the requested run ID, if any.
+    const runId = url.searchParams.get('run');
+    const callsRows = runId && this.modelCalls[runId] ? this.modelCalls[runId] : [];
     return route.fulfill({ headers: { ...anyOrigin, "Cache-Control": "no-store" },
-      json: { totals: table(this.totals, SAMPLE.totals), runs: table(this.runs, SAMPLE.runs),
-        daily: table(this.daily, SAMPLE.daily) } });
+      json: {
+        totals: table(this.totals, SAMPLE.totals),
+        runs: table(this.runs, SAMPLE.runs),
+        daily: table(this.daily, SAMPLE.daily),
+        calls: table(callsRows, SAMPLE.calls)
+      } });
   }
 }
 
