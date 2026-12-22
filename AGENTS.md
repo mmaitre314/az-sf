@@ -8,7 +8,8 @@ This is an experimentation repo, not production code:
 - Keep commits small, with messages that say why.
 - Run `factory/checks.sh` before you commit: the Python tests, a browser test of the dashboard where Node and Playwright are installed, and a build of every Bicep file.
 - The dashboard in [dashboard/](dashboard/README.md) is a static page with no build step and no packages but MSAL, which is copied into it. Keep it that way. It shows what issues say, so put that on the page as text and never as HTML. Test it with `node --test dashboard/test/dashboard.test.js`, which needs no Azure.
-- The factory's worker, which takes the owner's issues labeled `factory:ready` (see [docs/05](docs/05-worker-pool-and-dashboard.md)), is the exception: it never commits or pushes. It leaves its changes in the working tree, and the factory turns them into a draft pull request.
+- Send a notification to the owner's phone when a task is done, and when you need their input to go on. In Claude Code, that's the `PushNotification` tool. Make it one line that starts with what they'd act on, and leave out progress in between.
+- The factory's worker, which takes the owner's issues labeled `factory:ready` (see [docs/05](docs/05-worker-pool-and-dashboard.md)), is the exception: it never commits, pushes or sends notifications. It leaves its changes in the working tree, and the factory turns them into a draft pull request.
 
 ## Keep strangers out
 
