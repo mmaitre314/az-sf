@@ -240,6 +240,49 @@ function showRuns({ time, totals, runs }, newer) {
   $("dashboard").hidden = false;
 }
 
+// Shows the factory's issue board. Retrieves open issues from GitHub, groups them by the three
+// factory labels, displays a line with the count and a plain list of up to five issue titles.
+// Never throws: on error the card says "GitHub didn't answer." and the error is reported.
+async function showBoard() {
+  const board = $("board");
+  const url = "https://api.github.com/repos/mmaitre314/az-sf/issues?state=open&per_page=100";
+  try {
+    const response = await timedFetch("GET https://api.github.com", url, { signal: AbortSignal.timeout(10_000) });
+    if (response.status !== 200) throw new Error(`GitHub responded ${response.status}`);
+    const all = await response.json();
+    // Filter out pull requests – they have a "pull_request" property.
+    const issues = Array.isArray(all) ? all.filter((i) => !i.pull_request) : [];
+    const order = ["factory:ready", "factory:pr-open", "factory:needs-work"];
+    const labels = {
+      "factory:ready": "Waiting",
+      "factory:pr-open": "Pull request open",
+      "factory:needs-work": "Needs you",
+    };
+    board.textContent = "";
+    for (const label of order) {
+      const labeled = issues.filter((i) => i.labels?.some((l) => l.name === label));
+      const count = labeled.length;
+      // line with the label name and count
+      board.appendChild(el("div", {}, `${labels[label]}: ${count}`));
+      if (count > 0) {
+        const list = el(
+          "ul",
+          { class: "runs" },
+          ...labeled.slice(0, 5).map((i) => {
+            const safe = safeUrl(i.html_url);
+            const title = i.title || "";
+            return el("li", {}, safe ? el("a", { href: safe }, title) : title);
+          })
+        );
+        board.appendChild(list);
+      }
+    }
+  } catch (e) {
+    board.textContent = "GitHub didn't answer.";
+    report.exception(e, { step: "issues" });
+  }
+}
+
 // The runs read last, in localStorage: { account, time, totals, runs }. The page shows them only to the account that
 // read them, once it's signed in. They go after a day, when that account has to sign in again, and with its tokens.
 const LAST_RUNS = "factory.dashboard.runs";
@@ -396,11 +439,15 @@ async function main() {
   const account = result.account.homeAccountId;
   const last = showLastRuns(account);
   const asked = performance.now();
+  // Trigger board loading in parallel with the runs fetch.
+  const boardPromise = showBoard();
   try {
     const read = { ...await readRuns(config.apiUrl, result.accessToken), account, time: Date.now() };
     note("Runs read in", `${Math.round(performance.now() - asked)} ms`);
     showRuns(read);
     keepRuns(read);
+    // Wait for the board to finish loading before finishing.
+    await boardPromise;
     return "dashboard";
   } catch (e) {
     if (last) showAge(last, "couldn't update");

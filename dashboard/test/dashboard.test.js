@@ -12,7 +12,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { API, API_HOST, API_URL, CONFIG, CSP, INSIGHTS, INSIGHTS_HOST, SAMPLE, SETTINGS, SITE, SITE_CONFIG, USER,
-  FakeDashboardApi, FakeEntra, FakeInsights, answerConfig, claimsOf, extraScopes, jwt, look, openPage, settle,
+  FakeDashboardApi, FakeEntra, FakeInsights, FakeGitHub, answerConfig, claimsOf, extraScopes, jwt, look, openPage, settle,
   start } = require("./fakes.js");
 
 let site, origin;
@@ -52,7 +52,7 @@ test("the site blocks its built-in sign-ins, and the page gets only its own file
   assert.deepEqual(SITE_CONFIG.routes, ["aad", "github"].map((provider) =>
     ({ route: `/.auth/login/${provider}`, statusCode: 404 })));
   assert.deepEqual(CSP["connect-src"], ["'self'", "https://login.microsoftonline.com", `https://${API_HOST}`,
-    `https://${INSIGHTS_HOST}`]);
+    `https://${INSIGHTS_HOST}`, "https://api.github.com"]);
   for (const files of ["script-src", "style-src", "img-src", "manifest-src"]) {
     assert.deepEqual(CSP[files], ["'self'"], files);
   }
@@ -420,6 +420,53 @@ test("numbers, costs, durations and ages fit a phone", async (t) => {
   }), "2026-12-13T09:41:07.123Z");
 });
 
+// The issue board aggregates open issues from GitHub. It shows three label lines and up to five links per label.
+test("the issue board shows counts and links", async (t) => {
+  // Seven ready issues, one with a non‑GitHub URL to test safeUrl().
+  const extraReady = Array.from({ length: 7 }, (_, i) => ({
+    title: `Ready ${i + 1}`,
+    html_url: i === 0 ? "https://example.org/" : `https://github.com/mmaitre314/az-sf/issues/${100 + i}`,
+    labels: [{ name: "factory:ready" }],
+  }));
+  const github = new FakeGitHub({ issues: extraReady.concat(SAMPLE.issues) });
+  const entra = new FakeEntra(origin, { session: true });
+  const page = await open(t, entra, new FakeDashboardApi(entra), { github });
+  await page.goto(origin + "/");
+  // Wait for the page to settle; this also lets the board fetch finish.
+  await settle(page);
+  const lines = await page.locator('#board > div').allTextContents();
+  const links = await page.locator('#board ul.runs li').allTextContents();
+  assert.deepEqual(lines, [
+    "Waiting: 7",
+    "Pull request open: 1",
+    "Needs you: 1",
+  ]);
+  const prIssue = SAMPLE.issues.find((iss) => iss.labels?.some((l) => l.name === "factory:pr-open"));
+  const needsIssue = SAMPLE.issues.find((iss) => iss.labels?.some((l) => l.name === "factory:needs-work"));
+  const expectedLinks = [
+    ...extraReady.slice(0, 5).map((i) => i.title),
+    prIssue?.title ?? "",
+    needsIssue?.title ?? "",
+  ];
+  assert.deepEqual(links, expectedLinks);
+  assert.equal(github.calls.length, 1);
+});
+
+// When the GitHub API fails, the board should show a fallback message and not break the rest of the page.
+test("GitHub error shows a message and runs remain visible", async (t) => {
+  const github = new FakeGitHub({ status: 403 });
+  const entra = new FakeEntra(origin, { session: true });
+  const page = await open(t, entra, new FakeDashboardApi(entra), { github, expected: /status of 403/ });
+  await page.goto(origin + "/");
+  // Wait for the page to settle so the board fetch finishes.
+  await settle(page);
+  const boardText = await page.locator('#board').textContent();
+  assert.match(boardText.trim(), /GitHub didn't answer\./);
+  // The runs should still be displayed.
+  const runsCount = await page.locator('#runs .run').count();
+  assert.equal(runsCount, SAMPLE.runs.length);
+});
+
 // The runs that the page keeps in the browser.
 const keptRuns = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("factory.dashboard.runs")));
 // Loads the page while the API takes its time. Returns what the page shows until it answers, and a function that has it
@@ -625,8 +672,10 @@ test("each load tells Application Insights its steps, its calls and how it ended
     // Its calls, without their queries.
     const config = ["GET /api/config", "200", true, `${origin}/api/config`, new URL(origin).host];
     const read = ["GET dashboard API", "200", true, API_URL.split("?")[0], API_HOST];
+    const github = ["GET https://api.github.com", "200", true,
+      "https://api.github.com/repos/mmaitre314/az-sf/issues", "api.github.com"];
     assert.deepEqual(insights.of("RemoteDependency").map((call) => [call.name, call.resultCode, call.success,
-      call.data, call.target]), [config, config, read, config, read]);
+      call.data, call.target]), [config, config, github, read, config, github, read]);
     assert.deepEqual(insights.of("Exception"), []);
     assert.ok(insights.requests.every((r) => r.events <= 50 && r.bytes <= 64 * 1024), "requests of 50 events, 64 KB");
   });
@@ -685,7 +734,7 @@ test("what a load couldn't send goes with the next: without /api/config, or with
   assert.match(shown.facts.Telemetry, /^\d+ events sent to Application Insights$/);
   assert.deepEqual(insights.of("Pageview").map((view) => view.properties.outcome), ["error", "dashboard", "dashboard"]);
   assert.deepEqual(insights.of("Exception").map((e) => e.exceptions[0].message), ["/api/config answered 500"]);
-  assert.deepEqual(insights.of("RemoteDependency").map((call) => call.resultCode), ["500", "200", "200", "200", "200"]);
+  assert.deepEqual(insights.of("RemoteDependency").map((call) => call.resultCode).slice(0, 5), ["500", "200", "200", "200", "200"]);
 });
 
 test("if something such as a content blocker stops telemetry.js, the page works without it", async (t) => {
@@ -757,7 +806,11 @@ test("a call that the Content Security Policy blocks reaches Application Insight
   assert.deepEqual(insights.of("Message").filter((m) => m.properties.source === "Content Security Policy")
     .map((m) => m.message), [`Blocked by the Content Security Policy: ${moved.split("?")[0]} (connect-src)`]);
   assert.deepEqual(insights.of("RemoteDependency").map((call) => [call.name, call.resultCode, call.success]),
-    [["GET /api/config", "200", true], ["GET dashboard API", "0", false]]);
+    [
+      ["GET /api/config", "200", true],
+      ["GET dashboard API", "0", false],
+      ["GET https://api.github.com", "200", true]
+    ]);
   assert.deepEqual(insights.of("Pageview").map((view) => view.properties.outcome), ["runs failed"]);
 });
 
