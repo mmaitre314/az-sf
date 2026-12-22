@@ -547,6 +547,37 @@ test("a run's log shows what the agent thought and did, a line for each step, wh
   assert.deepEqual(asksFor(api), [[LOGGED.RunId, 0]]);
 });
 
+test("a log's reviews open to what they found, and one that failed is in red like what else failed", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const step = { TimeGenerated: "2026-12-13T02:00:00Z", Path: "", Output: "", ExitCode: 0, DurationMs: 0 };
+  const steps = [
+    { ...step, Kind: "stage", Text: "Reviewing the change", ExitCode: null },
+    { ...step, Kind: "review", Text: "one model: no findings", DurationMs: 18000 },
+    { ...step, Kind: "review", Text: "another model: 1 finding", Output: "app.js: x = 1\nIt's never declared. (high)" },
+    { ...step, Kind: "review", Text: "a third one: no review", Output: "HTTP 429: too_many_requests", ExitCode: 1 },
+  ].map((step, i) => ({ ...step, Step: i + 1 }));
+  const page = await open(t, entra, new FakeDashboardApi(entra, { logs: { [LOGGED.RunId]: steps } }), UTC);
+  await page.goto(origin + "/");
+  await settle(page);
+  await openLogOf(page);
+  const items = logItems(page);
+  assert.deepEqual(await linesOf(items), ["stage: Reviewing the change 0:00", "review: Review: one model: no findings · 18 s 0:00",
+    "review: Review: another model: 1 finding 0:00", "review failed: Review: a third one: no review 0:00"]);
+  const marks = await items.evaluateAll((all) => all.map((item) => getComputedStyle(item, "::before").backgroundColor));
+  const [found, critical] = await page.evaluate(() => ["--bar", "--critical"].map((color) => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color = `var(${color})`;
+    const shown = getComputedStyle(probe).color;
+    probe.remove();
+    return shown;
+  }));
+  assert.notEqual(found, critical);
+  assert.deepEqual(marks.slice(1), [found, found, critical]);
+  await items.nth(2).locator("summary").click();
+  await items.nth(2).locator("pre").waitFor();
+  assert.equal(await items.nth(2).locator("pre").textContent(), "app.js: x = 1\nIt's never declared. (high)\n");
+});
+
 test("the way back from a log leads to the runs as you left them, and they're read again after a while", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
   const api = new FakeDashboardApi(entra);

@@ -461,7 +461,8 @@ async function openPage({ browser, origin },
       Object.assign(t.error.cause, { thePageShowed: text, problems, elsewhere });
     }
     await context.close();
-    assert.deepEqual(problems, [], "script errors or Content Security Policy violations");
+    assert.deepEqual(problems, [],
+      "script errors, Content Security Policy violations, or failed requests that the test doesn't name in `expected`");
     assert.deepEqual(elsewhere, [], "requests to hosts other than the site, Entra, the API, App Insights and GitHub");
     assert.deepEqual(insights.problems, [], "telemetry unlike test/envelopes.schema.json, or without the page's key");
     assertNothingSecret(insights, entra);

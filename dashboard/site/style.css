@@ -81,8 +81,8 @@ body:not([data-view="log"]) #log, [data-view="log"] main > :not(#log) { display:
 .step::before { content: ""; position: absolute; left: 1px; top: 6px; width: 8px; height: 8px; border-radius: 50%;
   background: var(--neutral); }
 .step.edit::before, .step.command::before, .step.checks::before { background: var(--good); }
-.step.failed::before { background: var(--critical); }
 .step.review::before { background: var(--bar); }
+.step.failed::before { background: var(--critical); }
 .step.said::before { background: var(--ink); }
 .step.stage::before, .step.thought::before { display: none; }
 .step.stage { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 0;

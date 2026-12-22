@@ -81,7 +81,7 @@ function stepItem(step, at) {
     case "error": return item("command failed", el("div", {}, ...line(["The agent stopped. ", text])));
     case "checks": return opens("checks" + failed, [el("b", {}, "The factory's checks: "), text,
       ...(took ? inGray(DOT + took) : [])], { end: true });
-    case "review": return opens("review", [el("b", {}, "Review: "), text, ...(took ? inGray(DOT + took) : [])]);
+    case "review": return opens("review" + failed, [el("b", {}, "Review: "), text, ...(took ? inGray(DOT + took) : [])]);
     case "read": return opens("look", ["Read ", fileNames(step.Path), ...(text ? [`, lines ${text}`] : []),
       ...wrong(whatWentWrong(output))]);
     case "search": return opens("look", ["Searched ", fileNames(step.Path), " for ", el("code", {}, text)]);
