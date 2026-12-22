@@ -107,6 +107,7 @@ The page reports what happens on your phone to Application Insights: how each lo
 - **The key adds telemetry, and does nothing else.** Reading the telemetry takes a Microsoft Entra role. A stranger who copies the key can send made-up telemetry, or fill the daily cap of its workspace, 0.05 GB, which stops the page's telemetry until the cap resets, once a day. The factory's runs are in another workspace.
 - **The page never sends** tokens, codes, your name, your email address or the runs. The browser test fails if one gets through. Application Insights adds your device and city.
 - **What's there is a claim, never an instruction.** Anyone with the key can add rows with any text, and nothing tells your loads from someone else's. Check what matters in Entra's sign-in logs.
+- **Azure adds an alert rule by itself,** *Failure Anomalies*, a few minutes after it creates the resource. The rule looks for an unusual rise in failed calls, so anyone with the key can set it off with made-up ones. Azure lists no price for it, and by default it emails only people with a Monitoring role on the subscription. On 2026-12-22 nobody had one, so its alerts show up in the portal only. Deleting Application Insights doesn't delete it.
 
 [docs/06](../docs/06-static-web-apps-poc.md#the-pages-telemetry) has the details, worked out on the proof of concept: what each table holds, why a key, and what else was weighed.
 
