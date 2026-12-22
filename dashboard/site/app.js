@@ -148,7 +148,11 @@ async function readRuns(url, token) {
     throw new Error(`The dashboard's API answered ${response.status}. ${API_REFUSALS[response.status] || ""}`.trim());
   }
   const answer = await response.json();
-  return { totals: rows(answer.totals), runs: rows(answer.runs) };
+  return {
+    totals: rows(answer.totals),
+    runs: rows(answer.runs),
+    daily: answer.daily ? rows(answer.daily) : [],
+  };
 }
 
 // A count for a tile: 1,284, 12.9K, 558K, 4.2M.
@@ -182,6 +186,97 @@ function duration(seconds) {
   if (seconds < 90) return `${Math.round(seconds)} s`;
   if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
   return `${(seconds / 3600).toFixed(1)} h`;
+}
+
+// Returns the last 14 days (including today) as an array of { day: Date, cost: number } objects.
+// Days missing from the `daily` rows get a cost of 0.
+function lastDays(daily, now) {
+  const result = [];
+  const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  for (let i = 13; i >= 0; i--) {
+    const ms = todayStart - i * 24 * 60 * 60 * 1000;
+    const dayIso = new Date(ms).toISOString();
+    let cost = 0;
+    if (daily && Array.isArray(daily)) {
+      const found = daily.find((d) => new Date(d.Day).getTime() === ms);
+      if (found) cost = found.CostUsd;
+    }
+    result.push({ day: dayIso, cost });
+  }
+  return result;
+}
+
+// Helper to create SVG elements with the proper namespace.
+function svgEl(tag, attrs, ...children) {
+  const ns = "http://www.w3.org/2000/svg";
+  const node = document.createElementNS(ns, tag);
+  for (const [name, value] of Object.entries(attrs || {})) node.setAttribute(name, value);
+  node.append(...children);
+  return node;
+}
+
+// Builds the spend chart SVG and a details/table of the days.
+function spendChart(days) {
+  const maxCost = Math.max(...days.map((d) => d.cost));
+  // No spend – show a simple message.
+  if (maxCost === 0) {
+    return [el("p", { class: "label" }, "No spend in the last 14 days.")];
+  }
+  const width = 320;
+  const height = 120;
+  const baseline = 100;
+  const slotCount = 14;
+  const slotWidth = width / slotCount;
+  const barWidth = 16;
+  const formatDate = (date) => {
+    const d = date instanceof Date ? date : new Date(date);
+    return d.toLocaleString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  };
+  const totalCost = days.reduce((s, d) => s + d.cost, 0);
+  const aria = `Spend per day, ${formatDate(days[0].day)} to ${formatDate(days[days.length - 1].day)}: ${money(totalCost)} in all, ${money(maxCost)} at most.`;
+  const svg = svgEl("svg", {
+    viewBox: `0 0 ${width} ${height}`,
+    class: "chart",
+    role: "img",
+    "aria-label": aria,
+  });
+  // Baseline line.
+  svg.append(svgEl("line", { x1: 0, y1: baseline, x2: width, y2: baseline, stroke: "var(--line)", "stroke-width": 1 }));
+  // Build each slot.
+  days.forEach((d, i) => {
+    const g = svgEl("g", { transform: `translate(${i * slotWidth},0)` });
+    g.append(svgEl("title", {}, `${formatDate(d.day)}: ${money(d.cost)}`));
+    if (d.cost > 0) {
+      const heightBar = Math.max(2, Math.round((d.cost / maxCost) * (baseline - 18)));
+      const x = (slotWidth - barWidth) / 2;
+      const yTop = baseline - heightBar;
+      // Use a <rect> for a simple, well‑defined bounding box.
+      g.append(svgEl("rect", { x, y: yTop, width: barWidth, height: heightBar, class: "bar", fill: "var(--bar)" }));
+    }
+    // Transparent overlay for pointer events.
+    g.append(svgEl("rect", { x: 0, y: 0, width: slotWidth, height, fill: "transparent" }));
+    svg.append(g);
+  });
+  // Labels: highest amount above its bar, first and last day below baseline.
+  const highestIdx = days.findIndex((d) => d.cost === maxCost);
+  if (highestIdx >= 0) {
+    const xPos = highestIdx * slotWidth + slotWidth / 2;
+    const label = svgEl("text", { x: xPos, y: 12, "text-anchor": "middle", fill: "var(--ink-2)" }, money(maxCost));
+    svg.append(label);
+  }
+  // First day label.
+  const firstX = slotWidth / 2;
+  const firstLabel = svgEl("text", { x: firstX, y: baseline + 12, "text-anchor": "middle", fill: "var(--ink-2)" }, formatDate(days[0].day));
+  svg.append(firstLabel);
+  // Last day label.
+  const lastIdx = days.length - 1;
+  const lastX = lastIdx * slotWidth + slotWidth / 2;
+  const lastLabel = svgEl("text", { x: lastX, y: baseline + 12, "text-anchor": "middle", fill: "var(--ink-2)" }, formatDate(days[lastIdx].day));
+  svg.append(lastLabel);
+  // Table of days and costs.
+  const table = el("table", {}, ...days.map((d) => el("tr", {}, el("td", {}, formatDate(d.day)), el("td", {}, money(d.cost)))));
+  const details = el("details", {}, el("summary", {}, "Spend per day"), table);
+  return [svg, details];
 }
 
 // Log Analytics times can have seven digits of fractional seconds, which some browsers won't parse.
@@ -224,7 +319,7 @@ function showAge(time, newer = "") {
     minute: "2-digit" }) + (newer && DOT + newer);
 }
 
-function showRuns({ time, totals, runs }, newer) {
+function showRuns({ time, totals, runs, daily }, newer) {
   const t = totals[0] || {};
   $("runs24h").textContent = compact(t.Runs24h);
   $("passed24h").textContent = `${compact(t.Passed24h)} passed`;
@@ -235,6 +330,9 @@ function showRuns({ time, totals, runs }, newer) {
   const now = new Date();
   $("runs").replaceChildren(...(runs.length ? runs.map((run) => runItem(run, now))
     : [el("li", { class: "label" }, "No runs in the last 30 days.")]));
+  // Show spend chart for the last 14 days
+  const days = lastDays(daily, now);
+  $("daily").replaceChildren(...spendChart(days));
   showAge(time, newer);
   $("message").hidden = true;
   $("dashboard").hidden = false;
