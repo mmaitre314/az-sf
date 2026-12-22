@@ -109,7 +109,7 @@ Locally, with stand-ins for the model, the Logs Ingestion API, GitHub and the Az
 In GitHub, once the owner had run setup-github.sh on 2026-12-22, without a warning:
 
 - **The rule on main** lets through a Claude Code session, which pushes as the owner.
-- **The dashboard's deploy,** started by hand, signed in to Azure from main and uploaded the page.
+- **The dashboard's deploy** signed in to Azure from main and uploaded the page: first when started by hand, then on a push that changed the page.
 
 Not yet tested:
 
