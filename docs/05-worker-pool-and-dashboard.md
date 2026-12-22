@@ -2,7 +2,7 @@
 
 **Question:** How can the factory turn GitHub issues into pull requests with nobody at a keyboard, record what every run does and costs, and show that on a phone? And how should the workers' first real project, that dashboard, be set up?
 
-Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static web app replaced the first dashboard, and on 2026-12-22, when the guard against strangers replaced GitHub's environments and the worker was rehearsed in Azure. Prices, limits and product features change, so check them before relying on them.
+Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static web app replaced the first dashboard, and on 2026-12-22, when the guard against strangers replaced GitHub's environments, and the worker was rehearsed in Azure and then ran for real. Prices, limits and product features change, so check them before relying on them.
 
 ## Short answer
 
@@ -11,7 +11,7 @@ Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static w
 - **The dashboard is a static web page, and a Logic App serves its data,** both behind Microsoft Entra sign-in. They cost about nothing. Portal dashboards and workbooks are hard to use on a phone, and the Azure mobile app doesn't show them.
 - **Status:**
   - The telemetry is live and verified.
-  - The worker is built, and GitHub is set up for it. [Rehearsed in Azure](#rehearsals) with the real model, it did all four of its first issues, for 19 to 61 cents each. Its first live run comes next: [TODO.md](TODO.md#the-factory) has the steps.
+  - The worker works. [Rehearsed in Azure](#rehearsals) with the real model, it did all four of its first issues, for 19 to 61 cents each. In its [first live run](#the-first-live-run), it turned [#2](https://github.com/mmaitre314/az-sf/issues/2) into a draft pull request in under five minutes, for 26 cents.
   - The dashboard is deployed, and shows its owner the runs on their phone since 2026-12-22.
 
 ## Telemetry
@@ -94,7 +94,7 @@ The shim counts every try, including the retries it makes when the model sends b
 
 [factory/setup-github.sh](../factory/setup-github.sh) sets up what GitHub enforces: the rule on main, the limits on pull requests and issues, and the approval for workflows from forks. [A test](../factory/tests/test_workflows.py) fails if a workflow gets a trigger that strangers can set off.
 
-### What's tested, and what isn't yet
+### What's tested
 
 Locally, with stand-ins for the model, the Logs Ingestion API, GitHub and the Azure CLI:
 
@@ -136,10 +136,29 @@ It took six failed or flawed rehearsals to get there. What they changed:
 
 So most of it was about what the agent sees, not about the model.
 
-Not yet tested:
+### The first live run
 
-- **A live run** of the worker in GitHub Actions.
-- **Whether the worker's token can open pull requests.** GitHub limits those to people with write access. It [says](https://github.com/orgs/community/discussions/187038) that Dependabot counts as one, and doesn't mention workflows.
+On 2026-12-22, the owner labeled [#2](https://github.com/mmaitre314/az-sf/issues/2), and [a draft pull request](https://github.com/mmaitre314/az-sf/pull/6) was open 4 minutes and 45 seconds later:
+
+| Step | Time |
+|---|---|
+| GitHub starts a machine | 14 s |
+| The tools | 31 s |
+| The agent's user, with its copy of the repository | 30 s |
+| The agent: 36 commands and 47 model calls, for $0.26 | 2 min 34 s |
+| The checks: all 9 passed | 35 s |
+| The pull request | 18 s |
+
+What it settled:
+
+- **The worker's token can open pull requests,** although GitHub limits those to people with write access. GitHub's [announcement](https://github.com/orgs/community/discussions/187038) says that Dependabot still can, and doesn't mention workflows.
+- **Signing in to Azure works** for the worker as it does for the dashboard's deploy.
+- **The public log gives nothing away:** no ID of ours, no endpoint and no token.
+- **The run's record arrives within seconds, its model calls within minutes.** Log Analytics took 5 seconds for the one and 3 minutes for the others.
+
+The change does what the issue asks, in the seven files that the issue names. What a reviewer can still say is about style, such as a comment that repeats the code below it.
+
+Setting up the agent's user took 0 to 4 seconds in the rehearsals. GitHub's machine may have a big template for new home folders, so the agent now gets an empty one. The next run's log will tell.
 
 ### Limits
 
@@ -180,7 +199,7 @@ The first version was one Python file on Container Apps, behind the platform's o
 - **The worker:** the dashboard's features, one small issue at a time.
   - Each issue comes with tests that run without Azure, against [dashboard/sample.json](../dashboard/sample.json).
   - The issues are labeled `dashboard`, and wait for the owner to add `factory:ready`:
-    - a 30-day pass rate ([#2](https://github.com/mmaitre314/az-sf/issues/2));
+    - a 30-day pass rate ([#2](https://github.com/mmaitre314/az-sf/issues/2)), which has [its pull request](https://github.com/mmaitre314/az-sf/pull/6);
     - a 14-day spend chart ([#3](https://github.com/mmaitre314/az-sf/issues/3));
     - each run's model calls ([#4](https://github.com/mmaitre314/az-sf/issues/4));
     - the issue board ([#5](https://github.com/mmaitre314/az-sf/issues/5)).
@@ -196,7 +215,7 @@ The first version was one Python file on Container Apps, behind the platform's o
 
    It reads everything from the deployment, so nothing is pasted. It keeps strangers out first, then stores the secrets and creates the labels. It also warns if the agents' identity or the dashboard's deployer doesn't trust the subject of GitHub's tokens for main. For this repository, the subject names the owner and the repository by their numeric IDs as well as their names, as [docs/06](06-static-web-apps-poc.md#the-azureaccesstoken-policy) explains. infra/main.bicep writes it that way since 2026-12-14.
 2. **Set up the dashboard's sign-in, once.** [dashboard/README.md](../dashboard/README.md#set-it-up) has the steps, with this script among them.
-3. **Label an issue `factory:ready`.** It has to be one that you wrote. Those that Claude opens for you count: GitHub names you as their author. [#2](https://github.com/mmaitre314/az-sf/issues/2) is the smallest, so it suits the first live run.
+3. **Label an issue `factory:ready`.** It has to be one that you wrote. Those that Claude opens for you count: GitHub names you as their author. [TODO.md](TODO.md#the-factory) has the next ones, in order.
 
 ## Next
 

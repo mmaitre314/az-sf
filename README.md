@@ -25,7 +25,7 @@ This is a personal, low-cost take on the AI "software factory" AWS described in 
 
 - Do Foundry model charges come out of the Visual Studio credit as expected? Check Cost Management after the first day.
 - Claude Pro or Max? Max adds a separate Fable allowance and $100–$200 a month of API credit.
-- How many real issues can Codex with gpt-oss-120b resolve, and how many of its pull requests would pass review? In rehearsals it did the first four, for 19 to 61 cents each, once what it sees and how it's tested were fixed ([docs/05](docs/05-worker-pool-and-dashboard.md#rehearsals)). Those four were written for it, step by step. The worker and the dashboard are there to measure it on more.
+- How many real issues can Codex with gpt-oss-120b resolve, and how many of its pull requests would pass review? In rehearsals it did the first four, for 19 to 61 cents each, once what it sees and how it's tested were fixed ([docs/05](docs/05-worker-pool-and-dashboard.md#rehearsals)). Its first live run did one of them again, for 26 cents. Those four were written for it, step by step. The worker and the dashboard are there to measure it on more.
 
 ## Answered
 

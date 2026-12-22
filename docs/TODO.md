@@ -1,6 +1,6 @@
 # To-do
 
-What's left to do on the factory and its experiments. It was gathered on 2026-12-21 from the chat that built notes 03 to 07, checked against Azure and GitHub that day, and updated when the new [dashboard](../dashboard/README.md) was deployed, and on 2026-12-22, when its deploys stopped waiting for an approval and the worker was rehearsed.
+What's left to do on the factory and its experiments. It was gathered on 2026-12-21 from the chat that built notes 03 to 07, checked against Azure and GitHub that day, and updated when the new [dashboard](../dashboard/README.md) was deployed, and on 2026-12-22, when its deploys stopped waiting for an approval and the worker had its first run.
 
 **You** means the repository's owner. **Claude** means a Claude Code session in the cloud environment, which does its part when you ask. Tick an item off when it's done.
 
@@ -68,11 +68,12 @@ What's left to do on the factory and its experiments. It was gathered on 2026-12
 
 ## The factory
 
-- [ ] **Start the worker's first live run.** You. Everything is ready for it since 2026-12-22: GitHub is set up, the first four issues are rewritten for today's dashboard, and the worker did all four [in rehearsals](05-worker-pool-and-dashboard.md#rehearsals).
-  - Label [#2](https://github.com/mmaitre314/az-sf/issues/2), the smallest, `factory:ready`. It takes about 10 minutes, set-up included, and about 20 cents.
-  - Watch whether its pull request opens. GitHub lets only people with write access open one, and doesn't say whether a workflow's token counts. If it doesn't, the worker comments with a link to its branch, and you open the pull request yourself.
-  - Then [#5](https://github.com/mmaitre314/az-sf/issues/5), [#3](https://github.com/mmaitre314/az-sf/issues/3) and [#4](https://github.com/mmaitre314/az-sf/issues/4), one at a time, each once the one before is merged: they change the same files.
-  - After #2, #3 or #4 is merged, deploy [infra/main.bicep](../infra/main.bicep) again, or ask Claude to. They change the queries of the dashboard's API, which GitHub doesn't deploy.
+- [x] **Start the worker's first live run.** Done on 2026-12-22, by you, on [#2](https://github.com/mmaitre314/az-sf/issues/2). Its [draft pull request](https://github.com/mmaitre314/az-sf/pull/6) was open in under five minutes, for 26 cents. [docs/05](05-worker-pool-and-dashboard.md#the-first-live-run) has the details.
+- [ ] **Merge the worker's first pull request,** [#6](https://github.com/mmaitre314/az-sf/pull/6), if you like it. You. Claude read it, ran the checks on it and tried its query on the real table, and found nothing to fix.
+  - It's a draft: press "Ready for review", then merge. The page then deploys itself.
+  - The new tile shows an en dash until the dashboard's API has the new query. That takes another deployment of [infra/main.bicep](../infra/main.bicep), which Claude does when you ask.
+- [ ] **Have the worker do the next three issues.** You: label [#5](https://github.com/mmaitre314/az-sf/issues/5), then [#3](https://github.com/mmaitre314/az-sf/issues/3), then [#4](https://github.com/mmaitre314/az-sf/issues/4) `factory:ready`, each once the one before is merged, since they change the same files.
+  - #3 and #4 change the queries of the dashboard's API too, so infra/main.bicep needs a deployment after each.
 - [ ] **Measure the worker on 10–20 real issues.**
   - Record the pass rate, the cost per merged pull request, and how much fixing each one needed.
   - This answers an open question in the [README](../README.md#open-questions), and is step 3 in [docs/03](03-gpt-oss-120b.md#next-steps).
