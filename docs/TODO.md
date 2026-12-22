@@ -35,7 +35,7 @@ The first three come next, in this order. [dashboard/README.md](../dashboard/REA
 ## Access to Azure and GitHub
 
 - [ ] **Set up GitHub.** You, once, in Azure Cloud Shell: step 2 of [dashboard/README.md](../dashboard/README.md#set-it-up). One script does it all:
-  - it keeps strangers out, which addresses threats 22 to 24 in [docs/07](07-static-web-apps-threat-model.md#threats);
+  - it keeps strangers out: they can't change main, or open pull requests or issues. That addresses threats 22 to 24 in [docs/07](07-static-web-apps-threat-model.md#threats);
   - it lets the page's deploys and the worker sign in to Azure. Until then, both fail;
   - it creates the worker's labels.
 - [ ] **Check GitHub's setup.** Claude, when you say that the script has run:
@@ -67,18 +67,6 @@ The first three come next, in this order. [dashboard/README.md](../dashboard/REA
     ```
 
   - The second one leaves out the dashboard page's Application Insights, as main.bicep does.
-- [ ] **Limit new issues to people with write access,** since the repository is mostly for yourself. You, with GitHub's CLI. The REST API doesn't have this setting, so the command uses GraphQL. It prints `COLLABORATORS_ONLY` once it's set, and the same command with `ALL` undoes it.
-
-  ```bash
-  gh api graphql -f id="$(gh api repos/mmaitre314/az-sf --jq .node_id)" -f query='
-    mutation($id: ID!) {
-      updateRepository(input: {repositoryId: $id, issueCreationPolicy: COLLABORATORS_ONLY}) {
-        repository { issueCreationPolicy }
-      }
-    }' --jq .data.updateRepository.repository.issueCreationPolicy
-  ```
-
-  Strangers can still comment on the issues that exist. GitHub's interaction limits stop that too, but last six months at most, and GitHub doesn't say whether they'd stop the worker's own comments.
 - [ ] **Check what Claude can't see from here.** You:
   - the tokens and apps that can act as you, in your GitHub account's settings, under Applications and Developer settings. Each one that can write to this repository can change main;
   - that the fine-grained GitHub token you made on 2026-12-13, to switch the proof of concept's deploy policy, is deleted, unless it has expired.

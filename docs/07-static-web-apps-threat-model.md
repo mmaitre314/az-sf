@@ -12,7 +12,7 @@ Researched with Claude on 2026-12-21, first for the proof of concept in [docs/06
 - **So the guard is on main.** A push to main that changes the page deploys it, and nothing asks you first. You accepted that on 2026-12-22, because the page's token gets only what the dashboard shows. What has to hold is that nobody else can change main or start a workflow:
   - Pushing, labeling an issue and starting a workflow all take write access. On a personal repository only you have it, unless you invite someone. A rule on main also refuses every update but yours, and those of the agents that push as you.
   - A stranger's pull request could bring its own workflow, so only people with write access can open one. Azure wouldn't trust that workflow in any case: the identity that uploads the files trusts jobs on main only.
-  - The factory's worker starts only on your label, and takes only issues that you wrote.
+  - The factory's worker starts only on your label, and takes only issues that you wrote. Only people with write access can open new ones.
 - **Two ways around that are left,** both through Claude Code:
   - A session pushes as you. If something it reads misleads it, what it pushes goes live.
   - Its service principal is Owner of the resource group. It can change whom the uploading identity trusts, or read the site's deployment token. So can any other Owner or Contributor, you among them.
@@ -21,12 +21,12 @@ Researched with Claude on 2026-12-21, first for the proof of concept in [docs/06
 - **Whoever can change the dashboard's API can change its queries,** which can read anything in factory-logs, or whom it lets in. That's Owners and Contributors of the resource group, who can read the workspace anyway.
 - **Anyone can add to the page's telemetry, but reading it takes an Entra role.** The key adds telemetry to factory-dashboard-insights and does nothing else. A stranger can send made-up telemetry, to mislead whoever looks into a problem, or fill its workspace's daily cap of 0.05 GB, which stops the page's telemetry for the rest of the day and leaves factory-logs alone. The page sends no tokens or codes, and not your name or email address. See threats 19 to 21.
 - **What would help most:**
-  1. Run [factory/setup-github.sh](../factory/setup-github.sh), which puts the rule on main and the limit on pull requests in place.
+  1. Run [factory/setup-github.sh](../factory/setup-github.sh), which puts the rule on main and the limits on pull requests and issues in place.
   2. Give Claude Code's service principal less than Owner, and get alerted on the changes that matter.
   3. Keep your GitHub account safe, since everything on main trusts it.
 
   See [Recommendations](#recommendations).
-- **Status:** sign-in is off until you deploy its app registrations, so for now there's no token to take: the page shows nothing, and its API refuses everyone. The rule on main and the limit on pull requests aren't in place until you run setup-github.sh. Until then, anyone can open a pull request. By default, GitHub asks you before it runs the workflows of someone who hasn't contributed yet, but Claude can't see whether this repository still has that setting.
+- **Status:** sign-in is off until you deploy its app registrations, so for now there's no token to take: the page shows nothing, and its API refuses everyone. The rule on main and the limits on pull requests and issues aren't in place until you run setup-github.sh. Until then, anyone can open either. By default, GitHub asks you before it runs the workflows of someone who hasn't contributed yet, but Claude can't see whether this repository still has that setting.
 
 ## What's worth protecting
 
@@ -55,7 +55,7 @@ Researched with Claude on 2026-12-21, first for the proof of concept in [docs/06
 | Claude Code's service principal | Entra service principal | A credential that only the proxy holds | Everything in the resource group, as Owner, and read model quotas | Create app registrations (it has no Microsoft Graph rights), or change anything outside the resource group |
 | factory-agents | User-assigned managed identity | GitHub's ID token, for jobs on main | Call the models, and write runs to Log Analytics through the data collection rule | Read Log Analytics, or deploy the site |
 | factory-dashboard-insights | Application Insights, which writes to factory-dashboard-logs, a workspace of its own | Nothing: it has no identity. Callers prove nothing but the instrumentation key, which `/api/config` hands out | Take telemetry from anyone with the key, up to the workspace's daily cap | Give the key's holder anything back: reading the telemetry takes an Entra role |
-| Strangers on GitHub | Anyone with a GitHub account | Their own account | Open issues, comment, and fork the repository | Push, label an issue or start a workflow, which take write access. Open a pull request, once setup-github.sh has run |
+| Strangers on GitHub | Anyone with a GitHub account | Their own account | Comment on issues, and fork the repository | Push, label an issue or start a workflow, which take write access. Open an issue or a pull request, once setup-github.sh has run |
 | Visitors | Anyone | Nothing, or any Microsoft or GitHub account through `/.auth` | Load the files, call `/api/config`, reach the address of the dashboard's API, and send telemetry with the key | See your data: the API refuses them. Read the telemetry |
 | Static Web Apps' built-in sign-in | Microsoft's own multi-tenant app | | Sign in any Microsoft account, and GitHub accounts, through a path in another case than the one the site blocks | Give the page a token for anything, or open anything: nothing on the site looks at it |
 
@@ -83,7 +83,7 @@ flowchart LR
   end
 
   subgraph gh["GitHub: public repository"]
-    issues["Issues and comments<br/>anyone can write one"]:::untrusted
+    issues["Issues<br/>only you can open one,<br/>anyone can comment"]:::untrusted
     main["main branch<br/>only you can change it,<br/>and agents as you"]:::resource
     deployjob["Deploy job on main<br/>dashboard.yml"]:::identity
     workerjob["Worker job on main<br/>factory-worker.yml"]:::identity
@@ -118,7 +118,7 @@ flowchart LR
   page -->|"telemetry, with the key"| insights
   dashapi -->|"two fixed queries,<br/>as its own identity"| logs
   insights --> pagelogs
-  visitor -->|"writes, can't label"| issues
+  visitor -->|"comments only"| issues
   visitor -->|"files, /api/config, /.auth"| site
   visitor -->|"refused without your token"| dashapi
   visitor -->|"made-up telemetry,<br/>with the key"| insights
@@ -224,7 +224,7 @@ flowchart TB
   pr(["A pull request you merge,<br/>such as the worker's"]):::entry --> mainrun
   image(["The deploy client's image"]):::entry -.->|"sees the deployer's token,<br/>but it's pinned by digest"| upload
   stranger(["Anyone else on GitHub"]):::entry -.->|"blocked: can't push, label<br/>an issue, start a workflow<br/>or open a pull request"| mainrun
-  stranger -.->|"blocked: issues are<br/>shown as text, under<br/>a strict CSP"| inject
+  stranger -.->|"blocked: can't open issues,<br/>which are shown as text,<br/>under a strict CSP"| inject
 ```
 
 ## Threats
@@ -255,7 +255,7 @@ By STRIDE category: spoofing, tampering, repudiation, information disclosure, de
 | 20 | Denial of service | Someone floods Application Insights with the key, to run up the bill or blind the telemetry | A workspace of its own with a daily cap of 0.05 GB, so a flood stops only the page's telemetry, for the rest of the day, for about ten cents. The page itself sends 100 events a load at most | **Low.** Microsoft says that the cap isn't exact: how much more gets through is unknown, and billed. A flood that comes back day after day blinds the telemetry until the resource is replaced, which gives it a new key |
 | 21 | Disclosure | The telemetry carries your tokens, codes or personal details to a place that more people can read | telemetry.js sends no token, code, query string, name or object ID, and replaces what looks like a token or an email address. The browser test fails if one gets through. Reading the telemetry takes an Entra role | **Low.** A new kind of secret could slip past the patterns. Application Insights adds your device and your city, which it works out from an IP address that it doesn't keep |
 | 22 | Elevation | A stranger starts a workflow | The workflows start only on a push to main, on a label or by hand, which all take write access, and [a test](../factory/tests/test_workflows.py) fails on any other trigger. A pull request can bring its own workflow, so only people with write access can open one. If you let others, their workflows wait for your approval, and get neither the repository's secrets nor a token that Azure trusts | **Low,** once setup-github.sh has run |
-| 23 | Tampering, elevation | A stranger's issue puts an agent to work, or its author changes it after you've read it | The worker starts only when you label an issue or start it by hand, and only on an issue that you wrote. The workflow checks a label and its issue before the job starts, and the job checks the author again, which covers starts by hand. It doesn't give the agent the comments. AGENTS.md tells Claude Code sessions to work only on your issues | **Low** for the worker. **Low-medium** for a Claude Code session: only that instruction keeps it from acting on what a stranger wrote, as in threat 4 |
+| 23 | Tampering, elevation | A stranger's issue puts an agent to work, or its author changes it after you've read it | Only people with write access can open an issue, once setup-github.sh has run. In any case, the worker starts only when you label an issue or start it by hand, and only on an issue that you wrote. The workflow checks a label and its issue before the job starts, and the job checks the author again, which covers starts by hand. It doesn't give the agent the comments. AGENTS.md tells Claude Code sessions to work only on your issues | **Low** for the worker. **Low-medium** for a Claude Code session: strangers can still comment on issues, and only that instruction keeps it from acting on what they write, as in threat 4 |
 | 24 | Spoofing, tampering | Someone else changes main: a collaborator, a workflow, an app, or whoever gets into your GitHub account | The rule on main lets only the repository's admin role update it, which is you alone, and refuses workflows' tokens. setup-github.sh lists who else has write access, and which deploy keys do | **Low-medium.** Your account is what's left to guard, with its tokens and the apps that act as you |
 | 25 | Denial of service | Someone, or an agent that runs away, uses up the month's credit | The subscription's [spending limit](https://learn.microsoft.com/azure/cost-management-billing/manage/spending-limit) is on, so there's no bill past the credit, not even for threats 16 and 20. The worker stops after 200 model calls or 30 minutes | **Accepted** on 2026-12-22. Everything in the subscription would stop until the next month, the dashboard included |
 
@@ -263,7 +263,7 @@ By STRIDE category: spoofing, tampering, repudiation, information disclosure, de
 
 In order of value for the effort:
 
-1. **Run [factory/setup-github.sh](../factory/setup-github.sh).** It has GitHub enforce what this note counts on: the rule on main, pull requests from people with write access only, and your approval for workflows from forks. It also lists who else has write access. This addresses threats 1, 22 and 24.
+1. **Run [factory/setup-github.sh](../factory/setup-github.sh).** It has GitHub enforce what this note counts on: the rule on main, pull requests and issues from people with write access only, and your approval for workflows from forks. It also lists who else has write access. This addresses threats 1 and 22 to 24.
 2. **Narrow Claude Code's service principal, and watch it.** The rule on main guards the deploy, and this guards the way around it. It addresses threats 4, 12, 14 and 18.
    - Replace Owner with Contributor, plus Role Based Access Control Administrator limited by a condition to the roles that the templates assign. It then can't give anyone else a role. Creating the custom publisher role would be yours to do, once, like the sign-in apps.
    - Contributor can still rewrite federated credentials, change the dashboard's API and read the deployment token. So set activity log alerts on federated credential changes, role assignments, Logic Apps created or changed in the resource group, and `listSecrets` and `resetapikey` calls to the site.
@@ -271,7 +271,7 @@ In order of value for the effort:
 4. **Reset the deployment token** if the activity log shows a `listSecrets` call on the site that you can't explain. This addresses threat 3.
 5. **Replace the page's Application Insights resource** if someone floods it day after day. That gives it a new key: [dashboard/README.md](../dashboard/README.md#telemetry) says how. This addresses threat 20.
 
-You could also require pull requests on main, but Claude Code commits to main directly by design. And you can limit new issues to people with write access: [TODO.md](TODO.md#access-to-azure-and-github) has the command. Strangers can then still comment on the issues that exist. GitHub's [interaction limits](https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository) stop that too, but last six months at most.
+You could also require pull requests on main, but Claude Code commits to main directly by design. And you could stop strangers from commenting on issues, with GitHub's [interaction limits](https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository). They last six months at most, though, and GitHub doesn't say whether they'd stop the worker's own comments.
 
 [TODO.md](TODO.md) tracks these steps and who does each.
 
@@ -280,7 +280,7 @@ You could also require pull requests on main, but Claude Code commits to main di
 - **Some of the sign-in's limits.** On the proof of concept, which signed in the same way, you signed in twice, from a computer and from a phone. Its API took your token, so the token's claims matched the policy, and a reload reused it. Three things weren't observed, and come from [infra/dashboard-signin.bicep](../infra/dashboard-signin.bicep) and Microsoft's documentation: the assignment check turning someone away, what the consent screen asks for, and the refresh token's 24-hour limit.
 - **Whether Logic Apps bills refused calls** to the dashboard's API.
 - **How far past its cap a flood of telemetry gets.** The cap was never reached.
-- **GitHub's settings.** Claude Code can read the repository's rules and its limit on pull requests. On 2026-12-22 neither was set, because setup-github.sh hadn't run. It can't read who has write access, the deploy keys, the apps or the Actions settings.
+- **GitHub's settings.** Claude Code can read the repository's rules and its limit on pull requests. On 2026-12-22 neither was set, because setup-github.sh hadn't run. It can't read the limit on issues, who has write access, the deploy keys, the apps or the Actions settings.
 - **What two of those settings do to the agents.** The rule on main should let through a Claude Code session, which pushes as you. And the worker's token should still be able to open pull requests, though GitHub doesn't say so. If it can't, the worker links to its branch instead.
 - **The deployment token.** Whether the site still takes it under the AzureAccessToken policy is untested.
 - **An identity endpoint in the functions.** The proof of concept's functions found one, although Microsoft says that managed functions can't use a managed identity. The site has no identity and no role, so it's likely worth nothing, but what it gives is untested. The dashboard's one function doesn't look for it.

@@ -18,12 +18,13 @@ OUTPUTS = {"agentIdentityName": "test-agents", "dashboardDeployerName": "test-de
 OWNER = {"login": "octo", "permissions": {"push": True}}
 PROTECT_MAIN = "POST /rulesets"
 LIMIT_PULL_REQUESTS = "PATCH "
+LIMIT_ISSUES = "POST graphql"
 APPROVE_FORKS = "PUT /actions/permissions/fork-pr-contributor-approval"
 LET_THE_WORKER_OPEN_THEM = "PUT /actions/permissions/workflow"
 
 # Both stand-ins. They keep what they were asked to change in $STATE, a JSON file, and every command line in "calls".
 CLI = '''
-import json, os, subprocess, sys
+import json, os, re, subprocess, sys
 path, args = os.environ["STATE"], sys.argv[1:]
 state = json.load(open(path))
 state["calls"].append(" ".join([os.path.basename(sys.argv[0]), *args]))
@@ -47,7 +48,7 @@ def gh():
         assert option("--env") is None
         state["secrets"][args[2]] = sys.stdin.read()
         return {}
-    url = next(a for a in args[1:] if a.startswith("repos/")).removeprefix("repos/octo/factory").split("?")[0]
+    url = next(a for a in args[1:] if a.startswith(("repos/", "graphql"))).removeprefix("repos/octo/factory").split("?")[0]
     fields = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a in ("-f", "-F"))
     body = json.load(sys.stdin) if option("--input") == "-" else fields
     method = option("-X") or ("POST" if body else "GET")
@@ -58,7 +59,12 @@ def gh():
     if url == "":
         if method == "PATCH" and not state["ignores_new_settings"]:
             state["repository"].update(body)
-        return {"id": 22, "owner": {"id": 11}, **state["repository"]}
+        return {"id": 22, "node_id": "R_22", "owner": {"id": 11}, **state["repository"]}
+    if url == "graphql":
+        assert body["id"] == "R_22" and "updateRepository(input: {repositoryId: $id," in body["query"]
+        if not state["ignores_new_settings"]:
+            state["issues_from"] = re.search("issueCreationPolicy: ([A-Z_]+)", body["query"])[1]
+        return {"data": {"updateRepository": {"repository": {"issueCreationPolicy": state["issues_from"]}}}}
     if url.startswith("/actions/permissions/"):
         assert method == "PUT"
         state["permissions"][url.split("/")[-1]] = body
@@ -99,7 +105,8 @@ def run(tmp_path):
         (tmp_path / name).write_text(f"#!{sys.executable}\n{CLI}")
         (tmp_path / name).chmod(0o755)
     state = {"calls": [], "outputs": OUTPUTS, "subjects": {"test-agents": SUBJECT, "test-deployer": SUBJECT},
-             "repository": {"pull_request_creation_policy": "all"}, "permissions": {}, "rulesets": {}, "bypass": "exempt",
+             "repository": {"pull_request_creation_policy": "all"}, "issues_from": "ALL", "permissions": {}, "rulesets": {},
+             "bypass": "exempt",
              "collaborators": [OWNER], "invitations": [], "keys": [], "secrets": {}, "labels": {}, "refused": [],
              "ignores_new_settings": False}
     path = tmp_path / "state.json"
@@ -130,6 +137,10 @@ def test_strangers_cant_start_workflows(run):
         "workflow": {"default_workflow_permissions": "read", "can_approve_pull_request_reviews": "true"}}
 
 
+def test_strangers_cant_open_issues(run):
+    assert run()[2]["issues_from"] == "COLLABORATORS_ONLY"
+
+
 def test_stores_what_the_workflows_need(run):
     state = run()[2]
     assert state["secrets"] == {
@@ -145,8 +156,9 @@ def test_stores_what_the_workflows_need(run):
 
 def test_keeps_others_out_before_anything_can_run(run):
     calls = run()[2]["calls"]
-    guards = [i for i, call in enumerate(calls) if "/rulesets" in call or "creation_policy" in call or "/permissions" in call]
-    assert len(guards) == 5
+    guards = [i for i, call in enumerate(calls) if any(
+        part in call for part in ("/rulesets", "pull_request_creation_policy", "issueCreationPolicy", "/permissions"))]
+    assert len(guards) == 6
     assert max(guards) < min(i for i, call in enumerate(calls) if call.startswith("gh secret") or "/labels" in call)
 
 
@@ -160,6 +172,7 @@ def test_running_it_again_changes_nothing(run):
 @pytest.mark.parametrize("refused, says", [
     (PROTECT_MAIN, "may not have set the rule on main"), ("GET /rulesets", "may not have set the rule on main"),
     (LIMIT_PULL_REQUESTS, "anyone may still be able to open pull requests"),
+    (LIMIT_ISSUES, "anyone may still be able to open issues"),
     (APPROVE_FORKS, "may start without your approval"),
     (LET_THE_WORKER_OPEN_THEM, "the worker may not be able to open pull requests"),
     ("GET /collaborators", "couldn't list who else"),
@@ -178,12 +191,14 @@ def test_warns_when_the_rule_would_keep_the_owner_out(run):
     assert "may not have set the rule on main" in stderr
 
 
-def test_warns_when_github_ignores_the_limit_on_pull_requests(run):
+def test_warns_when_github_ignores_the_limits(run):
     # GitHub answers 200 to a request with a setting that it doesn't take, and changes nothing.
     code, stderr, state = run(ignores_new_settings=True)
     assert code == 0
     assert state["repository"]["pull_request_creation_policy"] == "all"
     assert "anyone may still be able to open pull requests" in stderr
+    assert state["issues_from"] == "ALL"
+    assert "anyone may still be able to open issues" in stderr
 
 
 def test_names_everyone_else_with_write_access(run):
@@ -209,4 +224,4 @@ def test_changes_nothing_on_github_without_the_deployments_outputs(run):
     code, _, state = run(outputs={**OUTPUTS, "dashboardDeployerName": None})
     assert code != 0
     assert (state["rulesets"], state["permissions"], state["secrets"], state["labels"]) == ({}, {}, {}, {})
-    assert state["repository"] == {"pull_request_creation_policy": "all"}
+    assert (state["repository"], state["issues_from"]) == ({"pull_request_creation_policy": "all"}, "ALL")

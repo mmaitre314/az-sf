@@ -81,7 +81,7 @@ For the repository's owner, once. Claude can do steps 3 and 4.
    AZURE_RESOURCE_GROUP=<resource-group> bash setup-github.sh mmaitre314/az-sf
    ```
 
-   What's on main goes live, so the script first has GitHub keep strangers out: only you, and the agents that push as you, can change main, and only people with write access can open pull requests. It tells you who else has write access. Then it stores the identifiers that the deploy and the worker need, and creates the worker's labels. If GitHub refuses one of the settings, it says which one, and where to set it by hand.
+   What's on main goes live, so the script first has GitHub keep strangers out: only you, and the agents that push as you, can change main, and only people with write access can open pull requests and issues. It tells you who else has write access. Then it stores the identifiers that the deploy and the worker need, and creates the worker's labels. If GitHub refuses one of the settings, it says which one, and where to set it by hand.
 
    Cloud Shell keeps GitHub's token in a file, and that token can do a lot in your account, so sign out when you're done:
 

@@ -10,6 +10,8 @@
 #   workflow's token.
 # - Only people with write access can open pull requests. One from a fork can bring its own workflow, which is the only way
 #   a stranger could start one here. If you let everyone open them again, those workflows wait for your approval.
+# - Only people with write access can open issues, so that a stranger's doesn't end up in front of an agent. Anyone can
+#   still comment on the ones that exist.
 # - The workflows' token is read-only unless a job asks for more. It may open pull requests, as the worker does.
 # - It lists who else has write access, which is what it takes to label an issue or start a workflow.
 #
@@ -40,7 +42,7 @@ ingest_endpoint=$(output runsIngestionEndpoint)
 rule_id=$(output runsRuleId)
 # GitHub's tokens for jobs on main name the repository with the owner's and the repository's numeric IDs, for
 # repositories created since July 15, 2026.
-read -r owner_id repo_id < <(gh api "repos/$repo" --jq '"\(.owner.id) \(.id)"')
+read -r owner_id repo_id node_id < <(gh api "repos/$repo" --jq '"\(.owner.id) \(.id) \(.node_id)"')
 subject="repo:$owner@$owner_id/${repo#*/}@$repo_id:ref:refs/heads/main"
 for identity in "$agents" "$deployer"; do
   if ! az identity federated-credential list -g "$AZURE_RESOURCE_GROUP" --identity-name "$identity" \
@@ -79,6 +81,18 @@ limit_pull_requests || warn "anyone may still be able to open pull requests. In 
 gh api -X PUT "repos/$repo/actions/permissions/fork-pr-contributor-approval" -f approval_policy=all_external_contributors ||
   warn "a stranger's workflow may start without your approval, if you let strangers open pull requests. In the" \
     "repository's settings, under Actions, General, require approval for all external contributors."
+
+echo "== issues: new ones only from people with write access"
+limit_issues() { # through GraphQL, because GitHub's REST API doesn't have this setting
+  gh api graphql -f id="$node_id" -f query='
+    mutation($id: ID!) {
+      updateRepository(input: {repositoryId: $id, issueCreationPolicy: COLLABORATORS_ONLY}) {
+        repository { issueCreationPolicy }
+      }
+    }' --jq .data.updateRepository.repository.issueCreationPolicy | grep -x COLLABORATORS_ONLY >/dev/null
+}
+limit_issues || warn "anyone may still be able to open issues. In the repository's settings, under General, Features," \
+  "limit them to collaborators."
 
 echo "== the workflows' token: read-only by default, and allowed to open pull requests"
 gh api -X PUT "repos/$repo/actions/permissions/workflow" -f default_workflow_permissions=read \

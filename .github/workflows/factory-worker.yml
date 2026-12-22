@@ -1,9 +1,10 @@
 # The factory's worker. When the repository's owner labels one of their own issues factory:ready, a coding agent (Codex
 # with gpt-oss-120b on Azure) works on it, and its change comes back as a draft pull request. See docs/05.
 #
-# Only the owner can start it, and only on an issue that the owner wrote. Anyone can open an issue here, and its author
-# can still change it after the owner labels it. So the work job's condition below checks who added the label and who
-# wrote the issue, and factory/worker.sh checks the author again, for runs started by hand.
+# Only the owner can start it, and only on an issue that the owner wrote. In a public repository, anyone can open an issue
+# unless its settings say otherwise, and an issue's author can still change it after the owner labels it. So the work
+# job's condition below checks who added the label and who wrote the issue, and factory/worker.sh checks the author
+# again, for runs started by hand.
 #
 # No keys: the work job signs in to Azure with the job's OpenID Connect token, which the federated credential on the
 # agents' managed identity trusts for jobs on main only (infra/main.bicep). The repository's secrets hold the identity's
