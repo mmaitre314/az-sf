@@ -121,10 +121,13 @@ function serveSite(config) {
 // Microsoft Entra's side of a single-page app's sign-in: the authorization code flow with PKCE. An interactive
 // sign-in starts a session, as Entra's cookie would, and the silent kind (prompt=none) works only once there is one.
 // `listsDefault` says whether a token's answer lists .default along with the permission granted; `refuse` is the error
-// that an interactive sign-in ends with, if any.
+// that an interactive sign-in ends with, if any. `signInPage` is what Entra's sign-in page does: "answers", as if you
+// signed in at once; "waits" for you to; "loses" the sign-in, and sends you back without an answer; or "stays away", and
+// the browser stays on the dashboard's page.
 class FakeEntra {
-  constructor(origin, { session = false, lifetime = 3600, listsDefault = true, refuse = null } = {}) {
-    Object.assign(this, { origin, session, lifetime, listsDefault, refuse });
+  constructor(origin, { session = false, lifetime = 3600, listsDefault = true, refuse = null,
+    signInPage = "answers" } = {}) {
+    Object.assign(this, { origin, session, lifetime, listsDefault, refuse, signInPage });
     this.codes = new Map();
     this.refreshTokens = new Set();
     this.authorizations = [];
@@ -159,6 +162,11 @@ class FakeEntra {
     return route.fulfill({ status: 404, headers: cors, body: `not faked: ${url.pathname}` });
   }
 
+  // How often the browser went to the sign-in page.
+  get trips() {
+    return this.authorizations.filter((p) => p.prompt !== "none").length;
+  }
+
   authorize(route, q) {
     const p = Object.fromEntries(q);
     this.authorizations.push(p);
@@ -176,7 +184,14 @@ class FakeEntra {
     if (p.prompt === "none" && !this.session) {
       return reply({ error: "login_required", error_description: "AADSTS50058: no session" });
     }
-    if (p.prompt !== "none" && this.refuse) return reply(this.refuse);
+    if (p.prompt !== "none") {
+      if (this.signInPage === "stays away") return route.fulfill({ status: 204 });
+      if (this.signInPage === "loses") return route.fulfill({ status: 302, headers: { Location: `${this.origin}/` } });
+      if (this.signInPage === "waits") {
+        return route.fulfill({ contentType: "text/html", body: "<title>Sign in to your account</title>" });
+      }
+      if (this.refuse) return reply(this.refuse);
+    }
     this.session = true;
     const code = crypto.randomUUID();
     this.issued.push(code);
@@ -321,10 +336,11 @@ class FakeInsights {
       json: { itemsReceived: count, itemsAccepted: count, appId: null, errors: [] } });
   }
 
-  // What it took of one kind, Pageview or Message for example: each one's baseData, with the load that sent it (its
-  // operation ID) and how it came.
+  // What it took of one kind, Pageview or Message for example, in the order it happened, since beacons get here late:
+  // each one's baseData, with the load that sent it (its operation ID) and how it came.
   of(kind) {
     return this.envelopes.filter((e) => e.name === `Microsoft.ApplicationInsights.${kind}`)
+      .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
       .map((e) => ({ ...e.data.baseData, load: e.tags["ai.operation.id"], via: e.via }));
   }
 }

@@ -86,33 +86,25 @@ test("without sign-in set up, the page says so, and tells Application Insights",
     [["GET /api/config", "503", false]]);
 });
 
-test("with no Entra session, the page tries silently, then signs in through Entra and reads the runs", async (t) => {
+test("with no Entra session, the page tries silently, then goes to Entra's sign-in page by itself, and reads the runs",
+  async (t) => {
   const entra = new FakeEntra(origin);
   const api = new FakeDashboardApi(entra);
   const page = await open(t, entra, api);
-  await page.goto(origin + "/");
-  let shown = await settle(page);
-  assert.match(shown.message, /Sign in to see the runs/);
-  assert.match(shown.facts["Not by a hidden iframe (ssoSilent)"], /login_required/);
-  const [silent] = entra.authorizations;
-  assert.equal(silent.prompt, "none", "the first try is silent");
-  assert.deepEqual(extraScopes(silent.scope), [API.scope], "it asks for the factory API's .default scope only");
-  assert.equal(entra.grants.length, 0);
-  assert.equal(api.calls.length, 0);
-
   // Entra sends the sign-in to redirect.html, whose bridge hands it back to the page.
-  await Promise.all([page.waitForURL((url) => url.pathname === "/redirect.html"),
-    page.getByRole("button", { name: "Sign in with Microsoft" }).click()]);
+  await Promise.all([page.waitForURL((url) => url.pathname === "/redirect.html"), page.goto(origin + "/")]);
   await page.waitForURL(`${origin}/`);
-  shown = await settle(page);
+  let shown = await settle(page);
   assert.equal(shown.message, null, shown.message);
   assert.deepEqual(shown.tiles, EXPECTED_TILES);
   assert.equal(shown.runs, SAMPLE.runs.length);
   assert.equal(shown.facts["Token from"], "sign-in page (redirect)");
   assert.equal(shown.facts["Signed in as"], USER.username);
-  const interactive = entra.authorizations.at(-1);
-  assert.equal(interactive.prompt, undefined, "the sign-in page can ask for credentials");
-  assert.deepEqual(extraScopes(interactive.scope), [API.scope]);
+  assert.deepEqual(entra.authorizations.map((p) => p.prompt), ["none", undefined],
+    "the first try is silent, and the sign-in page can ask for credentials");
+  for (const { scope } of entra.authorizations) {
+    assert.deepEqual(extraScopes(scope), [API.scope], "it asks for the factory API's .default scope only");
+  }
   assert.deepEqual(entra.grants.map((g) => g.grant_type), ["authorization_code"]);
   assertCalledAsTheUser(api, [...entra.accessTokens][0]);
 
@@ -187,13 +179,88 @@ test("when the API can't read Log Analytics, the page says so", async (t) => {
   assert.match(shown.message, /couldn't read Log Analytics/);
 });
 
-// Signs in through Entra's sign-in page: clicks the button, and waits for Entra to send the browser back to the page.
-async function signInThroughEntra(page) {
-  await Promise.all([page.waitForURL((url) => url.pathname === "/redirect.html"),
-    page.getByRole("button", { name: "Sign in with Microsoft" }).click()]);
+// Presses the button, and waits for Entra to send the browser back to the page.
+async function pressSignIn(page) {
+  await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "Sign in with Microsoft" }).click()]);
   await page.waitForURL(`${origin}/`);
   return settle(page);
 }
+// Loads the page, and waits until it has gone to Entra's sign-in page, which waits for you to sign in.
+const goToEntra = (page, load) => Promise.all([page.waitForURL(/^https:\/\/login\.microsoftonline\.com\//), load()]);
+// Has the browser's session end, and MSAL's key to its tokens with it.
+async function endSession(page, entra) {
+  await page.context().clearCookies();
+  entra.session = false;
+}
+
+test("after a trip to Entra that didn't sign you in, the page waits for the button, and doesn't go round in circles",
+  async (t) => {
+    const entra = new FakeEntra(origin, { signInPage: "waits" });
+    const insights = new FakeInsights();
+    const page = await open(t, entra, new FakeDashboardApi(entra), { insights });
+    await goToEntra(page, () => page.goto(origin + "/"));
+    // The browser's Back button, then a reload.
+    for (const load of [() => page.goBack(), () => page.reload()]) {
+      await load();
+      assert.match((await settle(page)).message, /Sign in to see the runs/);
+      assert.equal(entra.trips, 1);
+    }
+    // Entra sends the browser back, but the browser lost track of the sign-in.
+    entra.signInPage = "loses";
+    assert.match((await pressSignIn(page)).message, /Sign in to see the runs/);
+    assert.equal(entra.trips, 2);
+    entra.signInPage = "answers";
+    assert.deepEqual((await pressSignIn(page)).tiles, EXPECTED_TILES);
+    // Once it has signed you in, it goes by itself again.
+    await endSession(page, entra);
+    await page.reload();
+    assert.deepEqual((await settle(page)).tiles, EXPECTED_TILES);
+    assert.equal(entra.trips, 4);
+    assert.deepEqual(insights.of("Event").map((e) => e.properties.by), ["page", "button", "button", "page"]);
+    assert.deepEqual(insights.of("Pageview").map((view) => view.properties.outcome), ["signing in", "sign-in needed",
+      "sign-in needed", "sign-in needed", "dashboard", "signing in", "dashboard"]);
+  });
+
+// Browsers keep some pages in memory as they leave them, and the Back button then shows them as they were, without a
+// load. Playwright turns that off, so here Entra leaves the browser on the page, which hears what the browser would say.
+test("back from Entra to the page as the browser kept it, the page starts over", async (t) => {
+  const entra = new FakeEntra(origin, { signInPage: "stays away" });
+  const insights = new FakeInsights();
+  const page = await open(t, entra, new FakeDashboardApi(entra), { insights });
+  const goBackAfterTrip = async (trip) => {
+    for (let i = 0; i < 200 && entra.trips < trip; i++) await page.waitForTimeout(20);
+    assert.equal(entra.trips, trip);
+    assert.match((await look(page)).message, /Taking you to Microsoft/);
+    await Promise.all([page.waitForEvent("load"), page.evaluate(() => {
+      setTimeout(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    })]);
+    return settle(page);
+  };
+  await page.goto(origin + "/");
+  assert.match((await goBackAfterTrip(1)).message, /Sign in to see the runs/);
+  // Back to it once more, but after signing in.
+  await page.getByRole("button", { name: "Sign in with Microsoft" }).click();
+  entra.session = true;
+  assert.deepEqual((await goBackAfterTrip(2)).tiles, EXPECTED_TILES);
+  assert.deepEqual(insights.of("Exception"), [], "going back isn't an error");
+});
+
+test("where the browser can't keep the note that stops the page from going round in circles, the page waits",
+  async (t) => {
+    const entra = new FakeEntra(origin);
+    const page = await open(t, entra, new FakeDashboardApi(entra));
+    await page.addInitScript(() => {
+      const { setItem } = Storage.prototype;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "factory.dashboard.wait") throw new DOMException("Storage is full", "QuotaExceededError");
+        return setItem.call(this, key, value);
+      };
+    });
+    await page.goto(origin + "/");
+    assert.match((await settle(page)).message, /Sign in to see the runs/);
+    assert.equal(entra.trips, 0);
+    assert.deepEqual((await pressSignIn(page)).tiles, EXPECTED_TILES);
+  });
 
 // The page's clock, 19 minutes after the sample's last run, and the time zone that it shows times in.
 const NOW = Date.parse("2026-12-13T03:00:00Z");
@@ -360,34 +427,38 @@ test("the last runs show to the account that read them only, and go when it has 
       assert.deepEqual((await settle(page)).tiles, EXPECTED_TILES);
     }
 
-    // The browser's session ends, and MSAL's key to its tokens with it.
-    await page.context().clearCookies();
-    entra.session = false;
-    await page.reload();
-    let shown = await settle(page);
-    assert.match(shown.message, /Sign in to see the runs/);
-    assert.deepEqual([shown.tiles, await keptRuns(page)], [null, null]);
-
-    // "Forget my tokens and runs in this browser". With a live session at Entra, the page signs in and starts over.
-    const forget = async () => {
-      await page.locator("#signin summary").click();
-      await Promise.all([page.waitForEvent("load"), page.locator("#forget").click()]);
-    };
-    shown = await signInThroughEntra(page);
-    assert.deepEqual(shown.tiles, EXPECTED_TILES);
-    let answer;
-    [shown, answer] = await loadSlowly(page, api, forget);
-    assert.deepEqual([shown.message, shown.tiles, await keptRuns(page)], ["Loading…", null, null]);
-    answer();
-    await settle(page);
+    // By the time you're at Entra's sign-in page, they're gone.
+    await endSession(page, entra);
+    entra.signInPage = "waits";
+    await goToEntra(page, () => page.reload());
+    const { origins } = await page.context().storageState();
+    const kept = origins.find((site) => site.origin === origin).localStorage.map((item) => item.name);
+    assert.ok(!kept.includes("factory.dashboard.runs"), kept.join(", "));
+    entra.signInPage = "answers";
+    await page.goBack();
+    assert.deepEqual([(await settle(page)).tiles, await keptRuns(page)], [null, null]);
+    assert.deepEqual((await pressSignIn(page)).tiles, EXPECTED_TILES);
     assert.equal((await keptRuns(page)).runs.length, SAMPLE.runs.length);
     assert.equal((await keptTokens(page)).length, 3);
-    // Without one, nothing is left.
-    entra.session = false;
-    await forget();
-    shown = await settle(page);
-    assert.match(shown.message, /Sign in to see the runs/);
-    assert.deepEqual([await keptRuns(page), await keptTokens(page)], [null, []]);
+
+    // "Forget my tokens and runs in this browser" leaves nothing, not even until the page has loaded again. Entra still
+    // has a session, but the page doesn't use it until you press the button.
+    const asked = entra.authorizations.length;
+    await page.evaluate(() => addEventListener("pagehide", () =>
+      sessionStorage.setItem("test.runs", localStorage.getItem("factory.dashboard.runs") ?? "none")));
+    await page.locator("#signin summary").click();
+    await Promise.all([page.waitForEvent("load"), page.locator("#forget").click()]);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("test.runs")), "none");
+    for (const load of [() => {}, () => page.reload()]) {
+      await load();
+      const shown = await settle(page);
+      assert.match(shown.message, /This browser has forgotten you/);
+      assert.deepEqual([shown.tiles, await keptRuns(page), await keptTokens(page)], [null, null, []]);
+      assert.equal(entra.authorizations.length, asked, "the page doesn't sign you back in");
+    }
+    assert.deepEqual((await pressSignIn(page)).tiles, EXPECTED_TILES);
+    await page.reload();
+    assert.deepEqual((await settle(page)).tiles, EXPECTED_TILES);
   });
 
 test("each load tells Application Insights its steps, its calls and how it ended, and a beacon the sign-in's start",
@@ -398,14 +469,13 @@ test("each load tells Application Insights its steps, its calls and how it ended
     await page.goto(origin + "/");
     let shown = await settle(page);
     assert.match(shown.facts.Telemetry, /^\d+ events sent to Application Insights$/);
-    await signInThroughEntra(page);
     await page.reload();
     shown = await settle(page);
     assert.deepEqual(shown.tiles, EXPECTED_TILES);
 
-    // Three loads, each an operation of its own, in one session of one user.
+    // Three loads, each an operation of its own, in one session of one user. The first went to Entra.
     const views = insights.of("Pageview");
-    assert.deepEqual(views.map((view) => view.properties.outcome), ["sign-in needed", "dashboard", "dashboard"]);
+    assert.deepEqual(views.map((view) => view.properties.outcome), ["signing in", "dashboard", "dashboard"]);
     const loads = views.map((view) => view.load);
     assert.equal(new Set(loads).size, 3);
     for (const view of views) assert.equal(view.id, view.load);
@@ -431,9 +501,9 @@ test("each load tells Application Insights its steps, its calls and how it ended
       .map((m) => [m.load, m.severityLevel, m.message.replace(/^.* : (@azure\/msal-browser)@[\d.]+ :/, "$1")]),
     [[loads[0], 2, "@azure/msal-browser Warning - 1kl318"]]);
 
-    // The click on "Sign in with Microsoft", which left for Entra before the page could send it.
-    assert.deepEqual(insights.of("Event").map((e) => [e.name, e.properties.account, e.load, e.via]),
-      [["Sign-in started", "none", loads[0], "beacon"]]);
+    // The trip to Entra's sign-in page, for which the page left before it could send anything.
+    assert.deepEqual(insights.of("Event").map((e) => [e.name, e.properties.by, e.properties.account, e.load, e.via]),
+      [["Sign-in started", "page", "none", loads[0], "beacon"]]);
 
     // Its calls, without their queries.
     const config = ["GET /api/config", "200", true, `${origin}/api/config`, new URL(origin).host];
@@ -453,20 +523,23 @@ test("a sign-in that Entra refuses reaches Application Insights with Entra's err
     const insights = new FakeInsights();
     const page = await open(t, entra, new FakeDashboardApi(entra), { insights });
     await page.goto(origin + "/");
-    await settle(page);
-    const shown = await signInThroughEntra(page);
-    assert.match(shown.message, /Something went wrong/);
+    const shown = await settle(page);
+    assert.match(shown.message, /Couldn't sign you in/);
     assert.match(shown.message, /access_denied/);
-    assert.deepEqual(insights.of("Pageview").map((view) => view.properties.outcome), ["sign-in needed", "error"]);
+    assert.deepEqual(insights.of("Pageview").map((view) => view.properties.outcome), ["signing in", "error"]);
     const [error] = insights.of("Exception");
     assert.deepEqual([error.properties.step, error.properties.errorCode, error.properties.errorNo],
-      ["load", "access_denied", "50020"]);
+      ["sign-in page (redirect)", "access_denied", "50020"]);
     assert.match(error.exceptions[0].message, /^access_denied: AADSTS50020: User account '<email>' from identity/);
+    // The page doesn't go back there by itself, but the button does.
+    assert.equal(entra.trips, 1);
+    entra.refuse = null;
+    assert.deepEqual((await pressSignIn(page)).tiles, EXPECTED_TILES);
   });
 
 test("what a load couldn't send goes with the next: without /api/config, or without a network", async (t) => {
   answerInstead(t, () => ({ status: 500, body: { error: "test" } }));
-  const entra = new FakeEntra(origin);
+  const entra = new FakeEntra(origin, { session: true });
   const insights = new FakeInsights();
   const page = await open(t, entra, new FakeDashboardApi(entra),
     { expected: /status of 500|ERR_INTERNET_DISCONNECTED/, insights });
@@ -479,7 +552,7 @@ test("what a load couldn't send goes with the next: without /api/config, or with
   insights.down = true;
   await page.reload();
   shown = await settle(page);
-  assert.match(shown.message, /Sign in to see the runs/);
+  assert.deepEqual(shown.tiles, EXPECTED_TILES);
   assert.equal(shown.facts.Telemetry, "kept for later: couldn't reach Application Insights");
 
   // A copy of the first event, the call to /api/config that failed, from more than 47 hours ago: it goes, since
@@ -493,10 +566,9 @@ test("what a load couldn't send goes with the next: without /api/config, or with
   await page.reload();
   shown = await settle(page);
   assert.match(shown.facts.Telemetry, /^\d+ events sent to Application Insights$/);
-  assert.deepEqual(insights.of("Pageview").map((view) => view.properties.outcome),
-    ["error", "sign-in needed", "sign-in needed"]);
+  assert.deepEqual(insights.of("Pageview").map((view) => view.properties.outcome), ["error", "dashboard", "dashboard"]);
   assert.deepEqual(insights.of("Exception").map((e) => e.exceptions[0].message), ["/api/config answered 500"]);
-  assert.deepEqual(insights.of("RemoteDependency").map((call) => call.resultCode), ["500", "200", "200"]);
+  assert.deepEqual(insights.of("RemoteDependency").map((call) => call.resultCode), ["500", "200", "200", "200", "200"]);
 });
 
 test("if something such as a content blocker stops telemetry.js, the page works without it", async (t) => {

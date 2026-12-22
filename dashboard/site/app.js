@@ -4,6 +4,9 @@
 // Entra app and tenant to sign in with, which scope to ask for (the factory API's .default), and where the dashboard's
 // API is; infra/dashboard.bicep sets them.
 //
+// When it can't sign you in silently, the page goes to Microsoft's sign-in page by itself, once: it shows a button if you
+// come back without being signed in, or once you've had it forget you.
+//
 // The API takes a few seconds, so the page keeps the runs it read last in the browser, and shows them meanwhile.
 //
 // What happens goes to telemetry.js, sign-in above all: each fact under "How you were signed in" but your name, MSAL's
@@ -265,6 +268,31 @@ function showLastRuns(account) {
   return null;
 }
 
+// Why this tab waits for you to press the button, if it does, rather than go to Microsoft's sign-in page by itself:
+// - "left": it went there, and you haven't signed in since. Without this, a sign-in that fails would go round in
+//   circles, and the browser's Back button would take you to Microsoft again.
+// - "forgotten": you had it forget you. It doesn't try silently either, since that could sign you right back in.
+const WAIT = "factory.dashboard.wait";
+
+function whyWait() {
+  try {
+    return sessionStorage.getItem(WAIT);
+  } catch {
+    return null; // Storage is blocked, which stops setWait() too.
+  }
+}
+
+// Keeps the reason, or null once you're signed in. Returns whether the browser let it.
+function setWait(reason) {
+  try {
+    if (reason) sessionStorage.setItem(WAIT, reason);
+    else sessionStorage.removeItem(WAIT);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Signs you in and shows the runs. Resolves to how the load ended, for Application Insights.
 async function main() {
   // A call that the Content Security Policy blocks fails without saying why, so the page says it.
@@ -299,28 +327,58 @@ async function main() {
   forget.addEventListener("click", async () => {
     forgetRuns();
     await pca.clearCache();
+    setWait("forgotten");
     location.reload();
   });
 
+  // Goes to Microsoft's sign-in page, which sends you back here. `by` is what started it: the page, or the button.
+  function signIn(by) {
+    const account = pca.getActiveAccount() || pca.getAllAccounts()[0];
+    report.event("Sign-in started", { by, account: account ? "known" : "none" });
+    say("Signing you in", "Taking you to Microsoft…");
+    pca.acquireTokenRedirect({ scopes, account }).catch((e) => {
+      // MSAL calls it cancelled when the browser's Back button shows this page again as it was. You may have signed in
+      // since, so start over.
+      if (e?.errorCode === "user_cancelled") return location.reload();
+      report.exception(e, { step: "sign-in page (redirect)" });
+      offerSignIn("Couldn't start the sign-in", failure(e));
+    });
+  }
+  function offerSignIn(title = "Sign in to see the runs",
+    text = "Your browser gets them from the dashboard's API, with a token for nothing else.") {
+    const button = el("button", { type: "button" }, "Sign in with Microsoft");
+    button.addEventListener("click", () => signIn("button"));
+    say(title, text, el("p", {}, button));
+  }
+
   const started = performance.now();
-  let result = await pca.handleRedirectPromise();
+  const wait = whyWait();
+  let result;
   let how = "sign-in page (redirect)";
-  if (!result) [result, how] = await silentToken(pca, scopes);
+  try {
+    result = await pca.handleRedirectPromise();
+  } catch (e) {
+    // Microsoft Entra refused, or you declined what it asked.
+    report.exception(e, { step: how });
+    offerSignIn("Couldn't sign you in", failure(e));
+    return "error";
+  }
+  if (!result && wait !== "forgotten") [result, how] = await silentToken(pca, scopes);
   if (!result) {
     forgetRuns();
-    const account = pca.getActiveAccount() || pca.getAllAccounts()[0];
-    const button = el("button", { type: "button" }, "Sign in with Microsoft");
-    button.addEventListener("click", () => {
-      report.event("Sign-in started", { account: account ? "known" : "none" });
-      pca.acquireTokenRedirect({ scopes, account }).catch((e) => {
-        say("Couldn't start the sign-in", failure(e));
-        report.exception(e, { step: "sign-in page (redirect)" });
-      });
-    });
-    say("Sign in to see the runs", "Your browser gets them from the dashboard's API, with a token for nothing else.",
-      el("p", {}, button));
+    if (!wait && setWait("left")) {
+      signIn("page");
+      return "signing in";
+    }
+    if (wait === "forgotten") {
+      offerSignIn("This browser has forgotten you",
+        "Your tokens and the runs are gone from it. Microsoft may still have you signed in here.");
+    } else {
+      offerSignIn();
+    }
     return "sign-in needed";
   }
+  setWait(null);
   pca.setActiveAccount(result.account);
   note("Signed in as", result.account.username);
   note("Token from", how);
@@ -351,5 +409,7 @@ main()
   })
   .then(async (outcome) => {
     report.pageView({ outcome });
+    // The page is leaving for Microsoft, so telemetry.js sends what waits by beacon, or with the next load.
+    if (outcome === "signing in") return;
     note("Telemetry", await report.flush());
   });

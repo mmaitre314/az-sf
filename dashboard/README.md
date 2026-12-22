@@ -4,7 +4,7 @@ A page for your phone that shows what the factory's runs did and what they cost.
 
 ## How it works
 
-1. **The page** ([site/](site/)) is static files on Azure Static Web Apps, on the Free plan. It signs you in with Microsoft Entra through MSAL, in the browser, and without asking whenever it can.
+1. **The page** ([site/](site/)) is static files on Azure Static Web Apps, on the Free plan. It signs you in with Microsoft Entra through MSAL, in the browser, and without asking whenever it can. When it can't, it goes to Microsoft's sign-in page by itself, once: if you come back without signing in, or have the page forget you, it shows a button instead. Anyone can load these files, which are in this repository too: what the sign-in guards is the runs.
 2. **Its one function** ([api/config/](api/config/index.js)) tells the page which tenant and app to sign in with, which scope to ask for, where its API is, and where to send its telemetry. None of that is in the repo: [infra/dashboard.bicep](../infra/dashboard.bicep) keeps it in the site's settings.
 3. **Its API** is a Logic App, `factory-dashboard-api`. It takes a call only with your token, from this page. Today it does one thing: it runs two fixed queries on Log Analytics as its own managed identity, and returns the rows.
 4. **The page shows the rows as text.** It also keeps them in the browser for a day, so that the next load has something to show while it waits for new ones: the API takes a few seconds.
@@ -96,7 +96,7 @@ For the repository's owner, once. Claude can do steps 3 and 4.
    az deployment group show --resource-group <resource-group> --name main --query properties.outputs.dashboardUrl.value --output tsv
    ```
 
-   The first time you sign in, Entra asks you to consent. Tick "Consent on behalf of your organization": the apps require assignment, and Entra won't let anyone consent to such an app for just themselves. The apps still let in only you.
+   The page takes you to Microsoft to sign in. The first time, Entra asks you to consent. Tick "Consent on behalf of your organization": the apps require assignment, and Entra won't let anyone consent to such an app for just themselves. The apps still let in only you.
 
 If a consent screen from this app comes up later, don't accept it: the page asks for nothing new unless the sign-in template changed.
 
