@@ -434,8 +434,8 @@ test("the issue board shows counts and links", async (t) => {
   await page.goto(origin + "/");
   // Wait for the page to settle; this also lets the board fetch finish.
   await settle(page);
-  const lines = await page.locator('#board > div').allTextContents();
-  const links = await page.locator('#board ul.runs li').allTextContents();
+  const lines = await page.locator("#board > div").allTextContents();
+  const titles = await page.locator("#board li").allTextContents();
   assert.deepEqual(lines, [
     "Waiting: 7",
     "Pull request open: 1",
@@ -443,13 +443,12 @@ test("the issue board shows counts and links", async (t) => {
   ]);
   const prIssue = SAMPLE.issues.find((iss) => iss.labels?.some((l) => l.name === "factory:pr-open"));
   const needsIssue = SAMPLE.issues.find((iss) => iss.labels?.some((l) => l.name === "factory:needs-work"));
-  const expectedLinks = [
-    ...extraReady.slice(0, 5).map((i) => i.title),
-    prIssue?.title ?? "",
-    needsIssue?.title ?? "",
-  ];
-  assert.deepEqual(links, expectedLinks);
-  assert.equal(github.calls.length, 1);
+  const listed = [...extraReady.slice(0, 5), prIssue, needsIssue];
+  assert.deepEqual(titles, listed.map((issue) => issue.title));
+  assert.deepEqual(await page.locator("#board a").evaluateAll((links) => links.map((a) => a.href)),
+    listed.slice(1).map((issue) => issue.html_url), "no link to anywhere but GitHub");
+  assert.deepEqual(github.calls, [{ method: "GET",
+    url: "https://api.github.com/repos/mmaitre314/az-sf/issues?state=open&per_page=100" }]);
 });
 
 // When the GitHub API fails, the board should show a fallback message and not break the rest of the page.
@@ -672,10 +671,8 @@ test("each load tells Application Insights its steps, its calls and how it ended
     // Its calls, without their queries.
     const config = ["GET /api/config", "200", true, `${origin}/api/config`, new URL(origin).host];
     const read = ["GET dashboard API", "200", true, API_URL.split("?")[0], API_HOST];
-    const github = ["GET https://api.github.com", "200", true,
-      "https://api.github.com/repos/mmaitre314/az-sf/issues", "api.github.com"];
     assert.deepEqual(insights.of("RemoteDependency").map((call) => [call.name, call.resultCode, call.success,
-      call.data, call.target]), [config, config, github, read, config, github, read]);
+      call.data, call.target]), [config, config, read, config, read]);
     assert.deepEqual(insights.of("Exception"), []);
     assert.ok(insights.requests.every((r) => r.events <= 50 && r.bytes <= 64 * 1024), "requests of 50 events, 64 KB");
   });
@@ -734,7 +731,7 @@ test("what a load couldn't send goes with the next: without /api/config, or with
   assert.match(shown.facts.Telemetry, /^\d+ events sent to Application Insights$/);
   assert.deepEqual(insights.of("Pageview").map((view) => view.properties.outcome), ["error", "dashboard", "dashboard"]);
   assert.deepEqual(insights.of("Exception").map((e) => e.exceptions[0].message), ["/api/config answered 500"]);
-  assert.deepEqual(insights.of("RemoteDependency").map((call) => call.resultCode).slice(0, 5), ["500", "200", "200", "200", "200"]);
+  assert.deepEqual(insights.of("RemoteDependency").map((call) => call.resultCode), ["500", "200", "200", "200", "200"]);
 });
 
 test("if something such as a content blocker stops telemetry.js, the page works without it", async (t) => {
@@ -806,11 +803,7 @@ test("a call that the Content Security Policy blocks reaches Application Insight
   assert.deepEqual(insights.of("Message").filter((m) => m.properties.source === "Content Security Policy")
     .map((m) => m.message), [`Blocked by the Content Security Policy: ${moved.split("?")[0]} (connect-src)`]);
   assert.deepEqual(insights.of("RemoteDependency").map((call) => [call.name, call.resultCode, call.success]),
-    [
-      ["GET /api/config", "200", true],
-      ["GET dashboard API", "0", false],
-      ["GET https://api.github.com", "200", true]
-    ]);
+    [["GET /api/config", "200", true], ["GET dashboard API", "0", false]]);
   assert.deepEqual(insights.of("Pageview").map((view) => view.properties.outcome), ["runs failed"]);
 });
 

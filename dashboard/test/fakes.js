@@ -457,7 +457,7 @@ async function openPage({ browser, origin },
     }
     await context.close();
     assert.deepEqual(problems, [], "script errors or Content Security Policy violations");
-    assert.deepEqual(elsewhere, [], "requests to hosts other than the site, Entra, the API and App Insights");
+    assert.deepEqual(elsewhere, [], "requests to hosts other than the site, Entra, the API, App Insights and GitHub");
     assert.deepEqual(insights.problems, [], "telemetry unlike test/envelopes.schema.json, or without the page's key");
     assertNothingSecret(insights, entra);
   }
