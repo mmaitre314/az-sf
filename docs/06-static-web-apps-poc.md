@@ -4,7 +4,7 @@
 
 Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API, the page's telemetry and its sign-in app on 2026-12-21. Prices, limits and product features change, so check them before relying on them.
 
-**The proof of concept is gone.** On 2026-12-21, the factory's [dashboard](../dashboard/README.md) replaced it, under names of its own, and its Azure resources and files were deleted. The dashboard signs in, gets its runs, reports problems and deploys the same way, so what this note found still holds for it. One thing differs: its deploys wait for your approval. What this note calls the runs API is `factory-dashboard-api` there. The names and settings here are the proof of concept's, and links to its files go to the tag [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21), which keeps them: see [Bring it back](#bring-it-back).
+**The proof of concept is gone.** On 2026-12-21, the factory's [dashboard](../dashboard/README.md) replaced it, under names of its own, and its Azure resources and files were deleted. The dashboard signs in, gets its runs, reports problems and deploys the same way, so what this note found still holds for it. One thing differs: its deploys start by themselves when main changes the page. What this note calls the runs API is `factory-dashboard-api` there. The names and settings here are the proof of concept's, and links to its files go to the tag [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21), which keeps them: see [Bring it back](#bring-it-back).
 
 ## Short answer
 
