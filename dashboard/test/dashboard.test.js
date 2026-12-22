@@ -357,61 +357,55 @@ test("a run shows what it worked on, how it ended in words, how long ago, for ho
   ]);
 });
 
-test("daily spend chart renders correctly", async (t) => {
+// Runs in the page, which can only hand plain objects back: one of the browser's own boxes would arrive empty.
+function boundingBoxes(nodes) {
+  return nodes.map((node) => {
+    const { x, y, width, height } = node.getBBox();
+    return { x, y, width, height };
+  });
+}
+
+test("the chart shows what each of the last 14 days cost, with a table of the same", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
   const page = await open(t, entra, new FakeDashboardApi(entra), UTC);
   await page.clock.setFixedTime(NOW);
   await page.goto(origin + "/");
   await settle(page);
-  const svg = await page.$("#daily svg");
-  assert.ok(svg, "chart SVG should exist");
-  const titles = await page.evaluate(() => [...document.querySelectorAll("#daily svg title")].map(t => t.textContent));
-  assert.equal(titles.length, 14);
-  assert.ok(titles.includes("Nov 30: $0"));
-  assert.ok(titles.includes("Dec 5: $0.12"));
-  const barCount = await page.locator("#daily svg .bar").count();
-  assert.equal(barCount, 4);
-  const highestBBox = await page.evaluate(() => {
-    const bars = [...document.querySelectorAll("#daily svg .bar")];
-    let highest = null;
-    for (const bar of bars) {
-      const bbox = bar.getBBox();
-      if (!highest || bbox.y < highest.y) highest = bbox;
-    }
-    return highest;
-  });
-  assert.equal(Math.round(highestBBox.y), 18);
-  assert.equal(Math.round(highestBBox.height), 82);
-  const textLabels = await page.locator("#daily svg text").allTextContents();
-  assert.equal(textLabels.length, 3);
-  assert.ok(textLabels.some((t) => t.trim() === "$0.45"));
-  assert.ok(textLabels.some((t) => t.trim() === "Nov 30"));
-  assert.ok(textLabels.some((t) => t.trim() === "Dec 13"));
-  const aria = await page.getAttribute("#daily svg", "aria-label");
-  assert.equal(aria, "Spend per day, Nov 30 to Dec 13: $0.89 in all, $0.45 at most.");
-  const rows = await page.evaluate(() => [...document.querySelectorAll("#daily details table tr")].map(tr => tr.textContent.trim()));
-  const lastRow = rows[rows.length - 1];
-  assert.ok(lastRow.includes("Dec 13"));
-  assert.ok(lastRow.includes("$0.28"));
+  const texts = (selector) => page.locator(`#daily ${selector}`).allTextContents();
+  const days = await texts(".chart title");
+  assert.equal(days.length, 14);
+  assert.deepEqual([days[0], days[2], days[5], days[12], days[13]],
+    ["Nov 30: $0", "Dec 2: $0.04", "Dec 5: $0.12", "Dec 12: $0.45", "Dec 13: $0.28"]);
+  assert.deepEqual(await texts(".chart text"), ["$0.45", "Nov 30", "Dec 13"], "the highest amount, then both ends");
+  assert.equal(await page.locator("#daily .bar").count(), 4, "no bar for a day without spend");
+  const boxes = await page.locator("#daily .bar").evaluateAll(boundingBoxes);
+  assert.deepEqual([boxes[2].y, boxes[2].height].map(Math.round), [18, 82], "the highest bar");
+  assert.equal(await page.getByRole("img").getAttribute("aria-label"),
+    "Spend per day, Nov 30 to Dec 13: $0.89 in all, $0.45 at most.");
+  assert.deepEqual((await texts("tr")).slice(-2), ["Dec 12$0.45", "Dec 13$0.28"]);
 });
 
-test("daily empty shows no spend message", async (t) => {
+test("the chart's labels stay inside it, also above the last bar", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
-  const page = await open(t, entra, new FakeDashboardApi(entra, { daily: [] }), UTC);
+  const daily = [{ Day: "2026-12-13T00:00:00Z", CostUsd: 1234.5 }];
+  const page = await open(t, entra, new FakeDashboardApi(entra, { daily }), UTC);
   await page.clock.setFixedTime(NOW);
   await page.goto(origin + "/");
   await settle(page);
-  const content = await page.textContent("#daily");
-  assert.ok(content.includes("No spend in the last 14 days."));
+  const boxes = await page.locator("#daily .chart text").evaluateAll(boundingBoxes);
+  assert.equal(boxes.length, 3);
+  for (const { x, width } of boxes) {
+    assert.ok(Math.round(x) >= 0 && Math.round(x + width) <= 320, `from ${x} to ${x + width}`);
+  }
 });
 
-test("lastDays handles undefined input", async (t) => {
-  const entra = new FakeEntra(origin);
-  const page = await open(t, entra, new FakeDashboardApi(entra));
+test("without spend, or before the API has the query, the chart gives way to a sentence", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const page = await open(t, entra, new FakeDashboardApi(entra, { daily: [] }));
   await page.goto(origin + "/");
-  const days = await page.evaluate(() => lastDays(undefined, new Date(Date.parse('2026-12-13T03:00:00Z'))));
-  assert.equal(days.length, 14);
-  assert.ok(days[0].day.includes('2026-11-30'));
+  await settle(page);
+  assert.equal(await page.locator("#daily").textContent(), "No spend in the last 14 days.");
+  assert.deepEqual(await page.evaluate(() => lastDays(undefined, new Date(0)).map((day) => day.cost)), Array(14).fill(0));
 });
 
 test("what issues wrote shows as text, and a link that isn't GitHub's shows as no link", async (t) => {

@@ -292,9 +292,10 @@ function table(rows, sample) {
 // The dashboard's API as Logic Apps runs it. It answers any origin's preflight, and allows any origin on every answer. It
 // takes GET only, and runs the workflow only for a token Entra issued whose claims all match the policy. `user` is
 // the object ID the policy names; `broken` makes the workflow fail to read Log Analytics; `ready` is a promise that its
-// answers wait for; `totals` and `runs` are the rows it reads.
+// answers wait for; `totals`, `runs` and `daily` are the rows it reads.
 class FakeDashboardApi {
-  constructor(entra, { user = USER.oid, broken = false, ready = null, totals = SAMPLE.totals, runs = SAMPLE.runs, daily = SAMPLE.daily } = {}) {
+  constructor(entra, { user = USER.oid, broken = false, ready = null, totals = SAMPLE.totals, runs = SAMPLE.runs,
+    daily = SAMPLE.daily } = {}) {
     Object.assign(this, { entra, user, broken, ready, totals, runs, daily, calls: [] });
   }
 
@@ -324,7 +325,8 @@ class FakeDashboardApi {
         json: { error: "The dashboard's API couldn't read Log Analytics." } });
     }
     return route.fulfill({ headers: { ...anyOrigin, "Cache-Control": "no-store" },
-      json: { totals: table(this.totals, SAMPLE.totals), runs: table(this.runs, SAMPLE.runs), daily: table(this.daily, SAMPLE.daily) } });
+      json: { totals: table(this.totals, SAMPLE.totals), runs: table(this.runs, SAMPLE.runs),
+        daily: table(this.daily, SAMPLE.daily) } });
   }
 }
 
