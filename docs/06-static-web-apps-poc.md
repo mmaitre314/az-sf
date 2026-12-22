@@ -2,7 +2,7 @@
 
 **Question:** What can Azure Static Web Apps do, and what can't it? Could it host the factory's phone dashboard on the Free plan, signed in with Microsoft Entra, with no keys anywhere? And can GitHub deploy to it with a federated identity rather than a secret?
 
-Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API, the page's telemetry and its sign-in app on 2026-12-21. Prices, limits and product features change, so check them before relying on them.
+Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API, the page's telemetry and its sign-in app on 2026-12-21. Why deploys sometimes fail was looked into on 2026-12-22. Prices, limits and product features change, so check them before relying on them.
 
 **The proof of concept is gone.** On 2026-12-21, the factory's [dashboard](../dashboard/README.md) replaced it, under names of its own, and its Azure resources and files were deleted. The dashboard signs in, gets its runs, reports problems and deploys the same way, so what this note found still holds for it. Two things differ: its deploys start by themselves when main changes the page, and when it can't sign you in silently, it goes to Microsoft's sign-in page by itself rather than show a button first. What this note calls the runs API is `factory-dashboard-api` there. The names and settings here are the proof of concept's, and links to its files go to the tag [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21), which keeps them: see [Bring it back](#bring-it-back).
 
@@ -368,7 +368,7 @@ Every route above goes through Microsoft's deployment client. The GitHub Action 
   - It's a tenant-wide object all the same. Its name, `Static Web Apps publisher (<resource group>)`, has to be unique in the tenant, a tenant holds at most 5,000 custom roles, and deleting the site leaves it behind.
 - **The whole page went up the same way.** With only the custom role, the identity's token, the label and the stand-in, the client uploaded the page and its three functions: "Status: Succeeded" after 30 seconds. The identity first found the site's address through Azure Resource Graph, as the workflow does, given only the site's name: its role on the site was enough for Resource Graph to search the site's subscription.
 - **The workflow does the same from GitHub.** On 2026-12-14, [.github/workflows/swa-poc.yml](https://github.com/mmaitre314/az-sf/blob/swa-poc-2026-12-21/.github/workflows/swa-poc.yml) signed in as the identity with the job's OpenID Connect token, through [factory/bin/github-token](../factory/bin/github-token), found the site in Resource Graph and uploaded the page and its functions: "Status: Succeeded" after 30 seconds. Its public log shows the token, the identity's client ID, the tenant ID and the site's address masked.
-- **Right after ARM redeploys the site, an upload can fail.** On 2026-12-21, a run started while ARM redeployed [infra/swa-poc.bicep](https://github.com/mmaitre314/az-sf/blob/swa-poc-2026-12-21/infra/swa-poc.bicep), which left the site's settings as they were. Its upload, 30 seconds after the deployment finished, got 401 "Unable to authenticate access token": the same answer as a token for the wrong audience. Rerun three minutes later, the same job worked. So start the workflow a few minutes after deploying swa-poc.bicep, and rerun it if it fails that way. It isn't only ARM: on 2026-12-22, a deploy of the dashboard got the same answer almost two hours after the last change to its site, and worked when rerun a minute later.
+- **Now and then, the server refuses a good token,** with 401 "Unable to authenticate access token.", the same answer as for a token with the wrong audience. Run the job again at once: see [below](#when-azure-refuses-a-good-token).
 - **GitHub's subject names the repository by number.** The workflow's first run failed to sign in: "AADSTS700213: No matching federated identity record found for presented assertion subject 'repo:mmaitre314@8584604/az-sf@1494268157:ref:refs/heads/main'".
   - Since July 15, 2026, GitHub writes the subject of its tokens for repositories created, renamed or transferred since then with the owner's and the repository's numeric IDs after their names. Older repositories keep the names alone unless their owner opts in. See GitHub's [changelog](https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/) and [OpenID Connect reference](https://docs.github.com/en/actions/reference/security/oidc).
   - This repository was created in December 2026, but the identity's federated credential expected `repo:mmaitre314/az-sf:ref:refs/heads/main`. [infra/swa-poc.bicep](https://github.com/mmaitre314/az-sf/blob/swa-poc-2026-12-21/infra/swa-poc.bicep) now writes the subject with the IDs, as Microsoft's [migration guide](https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-github-immutable-subjects) shows, and the next run signed in.
@@ -377,6 +377,33 @@ Every route above goes through Microsoft's deployment client. The GitHub Action 
   - The factory's worker had the same problem: [infra/main.bicep](../infra/main.bicep) gave its identity a credential with the old subject. It now writes the new one, which Azure has too.
 - **A repro for Microsoft.** [poc/swa/repro-azure-access-token-500.sh](https://github.com/mmaitre314/az-sf/blob/swa-poc-2026-12-21/poc/swa/repro-azure-access-token-500.sh) shows both misleading answers. It needs only the Azure CLI. It makes a new identity and a site that trusts it, gives the identity no role, runs the client as the identity in a container instance, once with the hostname's first label and once with the full hostname, prints the answers and deletes what it made. `CAPTURE=1` records the exchange as above. Both answers came back on new sites.
 - **No documentation yet.** None of this is in Microsoft's docs, in its SDKs (which target 2025-05-01), in the inputs of the deploy action or the Azure Pipelines task, or in the Static Web Apps CLI 2.1.0. The docs still describe two policies: the deployment token and GitHub.
+
+### When Azure refuses a good token
+
+A deploy of the dashboard failed on 2026-12-22 with "Unable to authenticate access token." Had its token expired, and would a new one be quicker than waiting and trying again? No to both. The content server has spells when it refuses good tokens, and what gets past one fastest is to send the same call again.
+
+- **The token was fresh.** It was 24 seconds old, and the deployer's tokens are good for 24 hours. The server's answer doesn't tell: it's the same for a token that has expired, was tampered with or is for another audience.
+- **The server took and refused the same token in turn.** Watched from a container in Azure, it refused about six calls in ten from 11:22 to 11:33 UTC that day, in no order, even on one connection. Then it took all of the next 119, over 20 minutes.
+- **New tokens fared no better.** Of 64 calls with tokens that were seconds old, it refused 34.
+- **Neither did waiting.** After a refusal, the same call got through as often at once as two seconds later.
+- **Microsoft's client gives up on the call that matters.** It sends its first call, `validateapitoken`, up to four times, and each look at the deployment's progress three times. But it sends the two calls that start and finish an upload, `request` and `updatestatus`, only once.
+  - Of the 12 uploads from GitHub that had the right settings, two failed, on 2026-12-21 and 2026-12-22, both at `request`. Each worked when run again within a minute.
+  - The client got past four more refusals by itself. In all, the server refused about one call in ten.
+- **It isn't ARM,** which these notes blamed first. The first failure came 30 seconds after ARM had redeployed the site, but the second came almost two hours after the site's last change.
+- **Nothing records it.** Azure's activity log doesn't show these calls, and no page about this error turned up.
+- **Don't send this server bad tokens to see what it says.** That was done once, with 14 calls in 10 seconds, and the spell above was first seen seconds later. It may be a coincidence, since the two failed deploys had no such calls near them, but other customers share the server.
+
+### When Azure can't read the config file
+
+Azure takes a broken `staticwebapp.config.json` without a word. The deployment succeeds, and the site runs without the file. On 2026-12-22, the dashboard's files went to two throw-away sites, each time with one mistake in that file:
+
+| Mistake | What the site did | What Microsoft's client does with that file |
+|---|---|---|
+| A status code that isn't a number, routes that aren't a list, or a wildcard in the middle of a route | Sent no headers, so no Content Security Policy, and opened its built-in sign-in again | Stops before it uploads anything |
+| `globalHeaders` misspelled | Sent no headers. It still blocked its built-in sign-in | Uploads it |
+| A runtime that Azure doesn't have | Nothing: Azure refused to deploy the files, and named the runtimes that it has | Stops before it uploads anything |
+
+So look at the site itself after changing this file. The dashboard's [browser test](../dashboard/test/dashboard.test.js) also fails on the mistakes in the first two rows: it knows the routes by heart, and reads the policy out of `globalHeaders`.
 
 ## What Static Web Apps can and can't do
 
@@ -387,7 +414,7 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 | Static files from a global network | Yes | 100 GB of bandwidth a month, 250 MB per environment. No cold start for files |
 | Custom domains, with free TLS certificates | 2 | |
 | Preview environments | 3 | From pull requests or branches |
-| Routes, redirects, roles per route, response headers | Yes | One `staticwebapp.config.json`; this page sets a Content Security Policy with it |
+| Routes, redirects, roles per route, response headers | Yes | One `staticwebapp.config.json`; this page sets a Content Security Policy with it. Azure ignores a file that it can't read, and [says nothing](#when-azure-cant-read-the-config-file) |
 | Built-in sign-in (`/.auth`) | Entra and GitHub, preconfigured | The preconfigured Entra sign-in lets in any Microsoft account, from any tenant or a personal one. Restricting it to your tenant needs your own registration, which needs Standard. A route that answers 404 blocks a provider, but only for the path in lower case: other casings still lead to the provider's sign-in. Custom providers, on Standard, turn the preconfigured ones off |
 | Roles | Invitations, up to 25 people | Shown by [owner.html](https://github.com/mmaitre314/az-sf/blob/swa-poc-2026-12-21/poc/swa/site/owner.html) |
 | Managed functions (the site's `/api`) | Yes | HTTP only, in one of the site's runtimes (Node 22 here). The docs say they can't use a managed identity, so they can't call Azure with Entra. Their environment has an identity endpoint all the same, untried |

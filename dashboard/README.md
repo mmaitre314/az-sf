@@ -44,7 +44,7 @@ node dashboard/test/preview.js dashboard.png dark
 - **Keep scripts and styles in files.** The Content Security Policy refuses inline ones, files from anywhere but the site, and calls to any host that it doesn't name.
 - **To change the icons,** edit the drawings and their `NAME` in [icons.js](icons.js), run `node dashboard/icons.js`, put the new name in manifest.json and index.html, and delete the old pictures. The name has to change because Chrome [looks at an installed app's icons again](https://developer.chrome.com/blog/improvements-to-web-app-updates) only when their addresses do.
 - **To show more of a run,** add the column to the query in infra/dashboard.bicep and to sample.json.
-- **To deploy,** push to main. A change to [site/](site/) or [api/](api/) deploys itself, in about a minute, and nothing asks you first. If the deploy fails with *Unable to authenticate access token*, run the failed job again: Azure sometimes refuses an upload that it takes a minute later. A change to infra/dashboard.bicep takes a deployment of main.bicep instead.
+- **To deploy,** push to main. A change to [site/](site/) or [api/](api/) deploys itself, in about a minute, and nothing asks you first. If the deploy fails with *Unable to authenticate access token*, run the failed job again at once: Azure has spells when it [refuses good tokens](../docs/06-static-web-apps-poc.md#when-azure-refuses-a-good-token). A change to infra/dashboard.bicep takes a deployment of main.bicep instead.
 
 ## Set it up
 
