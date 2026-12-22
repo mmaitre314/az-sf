@@ -9,9 +9,11 @@
 //
 // The API takes a few seconds, so the page keeps the runs it read last in the browser, and shows them meanwhile.
 //
+// Browsers can install the page as an app, which manifest.json describes. It's the same page, in a window of its own.
+//
 // What happens goes to telemetry.js, sign-in above all: each fact under "How you were signed in" but your name, MSAL's
-// warnings, the calls the page makes, its errors, and how each load ended. It sends them to Application Insights if
-// /api/config names a resource.
+// warnings, the calls the page makes, its errors, and how each load ended, in the installed app or in a tab. It sends
+// them to Application Insights if /api/config names a resource.
 "use strict";
 
 // What a refusal from the dashboard's API means. Its queries are in infra/dashboard.bicep.
@@ -401,6 +403,21 @@ async function main() {
   }
 }
 
+// Phones keep the page as you left it, for hours, and an installed app has no reload button. So when you come back more
+// than a minute after the page loaded, it loads again: with new runs, a new token if it needs one, and the latest
+// version of the page. It stays as it is while it waits for you to press the button, and when it can't reach the site,
+// since the browser's error page would take the place of the runs.
+const RELOAD_AFTER = 60e3;
+function reloadWhenBack() {
+  const loaded = Date.now();
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState !== "visible" || Date.now() - loaded < RELOAD_AFTER) return;
+    if ($("message").querySelector("button")) return;
+    const site = await fetch("/", { method: "HEAD", cache: "no-store" }).catch(() => null);
+    if (site?.ok) location.reload();
+  });
+}
+
 main()
   .catch((e) => {
     say("Something went wrong", failure(e));
@@ -408,8 +425,9 @@ main()
     return "error";
   })
   .then(async (outcome) => {
-    report.pageView({ outcome });
+    report.pageView({ outcome, display: matchMedia("(display-mode: standalone)").matches ? "app" : "tab" });
     // The page is leaving for Microsoft, so telemetry.js sends what waits by beacon, or with the next load.
     if (outcome === "signing in") return;
+    reloadWhenBack();
     note("Telemetry", await report.flush());
   });

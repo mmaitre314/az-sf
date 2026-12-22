@@ -98,7 +98,8 @@ async function answerConfig(settings) {
 // Serves the site like Static Web Apps would: its files with the config file's global headers, and the answer that
 // `config` resolves to at /api/config.
 function serveSite(config) {
-  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json" };
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
+    ".png": "image/png", ".ico": "image/x-icon" };
   const server = http.createServer(async (req, res) => {
     const { pathname } = new URL(req.url, "http://localhost");
     if (pathname === "/api/config") {
@@ -122,8 +123,9 @@ function serveSite(config) {
 // sign-in starts a session, as Entra's cookie would, and the silent kind (prompt=none) works only once there is one.
 // `listsDefault` says whether a token's answer lists .default along with the permission granted; `refuse` is the error
 // that an interactive sign-in ends with, if any. `signInPage` is what Entra's sign-in page does: "answers", as if you
-// signed in at once; "waits" for you to; "loses" the sign-in, and sends you back without an answer; or "stays away", and
-// the browser stays on the dashboard's page.
+// signed in at once; "answers elsewhere", which keeps the browser there, and has in `answer` where it would have gone;
+// "waits" for you to sign in; "loses" the sign-in, and sends you back without an answer; or "stays away", and the
+// browser stays on the dashboard's page.
 class FakeEntra {
   constructor(origin, { session = false, lifetime = 3600, listsDefault = true, refuse = null,
     signInPage = "answers" } = {}) {
@@ -134,6 +136,7 @@ class FakeEntra {
     this.grants = [];
     this.accessTokens = new Set();
     this.issued = []; // every code and token it hands out
+    this.answer = null;
   }
 
   async handle(route, url) {
@@ -170,10 +173,17 @@ class FakeEntra {
   authorize(route, q) {
     const p = Object.fromEntries(q);
     this.authorizations.push(p);
+    const waitThere = () =>
+      route.fulfill({ contentType: "text/html", body: "<title>Sign in to your account</title>" });
     const reply = (fields) => {
       const answer = new URLSearchParams({ ...fields, state: p.state }).toString();
       const sep = p.response_mode === "query" ? "?" : "#";
-      return route.fulfill({ status: 302, headers: { Location: `${p.redirect_uri}${sep}${answer}` } });
+      const Location = `${p.redirect_uri}${sep}${answer}`;
+      if (p.prompt !== "none" && this.signInPage === "answers elsewhere") {
+        this.answer = Location;
+        return waitThere();
+      }
+      return route.fulfill({ status: 302, headers: { Location } });
     };
     if (p.client_id !== CONFIG.clientId || p.redirect_uri !== `${this.origin}/redirect.html`) {
       return route.fulfill({ status: 400, body: "AADSTS50011: the redirect URI doesn't match the app's" });
@@ -187,9 +197,7 @@ class FakeEntra {
     if (p.prompt !== "none") {
       if (this.signInPage === "stays away") return route.fulfill({ status: 204 });
       if (this.signInPage === "loses") return route.fulfill({ status: 302, headers: { Location: `${this.origin}/` } });
-      if (this.signInPage === "waits") {
-        return route.fulfill({ contentType: "text/html", body: "<title>Sign in to your account</title>" });
-      }
+      if (this.signInPage === "waits") return waitThere();
       if (this.refuse) return reply(this.refuse);
     }
     this.session = true;
@@ -364,8 +372,9 @@ function keepBeacons() {
 }
 
 // Chromium, and the site. Nothing leaves this computer, not even what the routes below can't catch.
+const STAY_HERE = ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--no-proxy-server"];
 async function start(config = () => answerConfig(SETTINGS)) {
-  const browser = await chromium.launch({ args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"] });
+  const browser = await chromium.launch({ args: STAY_HERE });
   const server = await serveSite(config);
   return { browser, origin: `http://127.0.0.1:${server.address().port}`, async stop() {
     await browser.close();
@@ -373,12 +382,18 @@ async function start(config = () => answerConfig(SETTINGS)) {
   } };
 }
 
-const insightsOf = new WeakMap(); // each page's fake Application Insights, for settle()
+const insightsOf = new WeakMap(); // the fake Application Insights of each profile, for settle()
 
 // A page in a browser profile of its own, whose requests off this computer go to the fakes or fail. `check` closes it,
-// and fails if anything went wrong. Console errors count, except those that match `expected`.
-async function openPage({ browser, origin }, { entra, api, insights = new FakeInsights(), expected = /^$/, ...options }) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, ...options });
+// and fails if anything went wrong. Console errors count, except those that match `expected`. `app` opens it in a
+// window like an installed app's, in all of Chromium: the part of it that Playwright runs otherwise installs nothing.
+async function openPage({ browser, origin },
+  { entra, api, insights = new FakeInsights(), expected = /^$/, app = false, ...options }) {
+  const looks = { viewport: { width: 390, height: 844 }, ...options };
+  const context = app
+    ? await chromium.launchPersistentContext("", { channel: "chromium",
+      args: [...STAY_HERE, `--app=${origin}/manifest.json`], ...looks })
+    : await browser.newContext(looks);
   await context.addInitScript(keepBeacons);
   const problems = [];
   const elsewhere = [];
@@ -391,14 +406,14 @@ async function openPage({ browser, origin }, { entra, api, insights = new FakeIn
     elsewhere.push(url.href);
     return route.abort();
   });
-  const page = await context.newPage();
-  insightsOf.set(page, insights);
-  page.on("console", (m) => {
+  insightsOf.set(context, insights);
+  context.on("console", (m) => {
     const text = m.text();
     if (!["error", "warning"].includes(m.type()) || EXPECTED_WARNING.test(text) || expected.test(text)) return;
     problems.push(text);
   });
-  page.on("pageerror", (e) => problems.push(e.message));
+  context.on("weberror", (e) => problems.push(e.error().message));
+  const page = context.pages()[0] ?? await context.newPage();
   async function check() {
     await context.close();
     assert.deepEqual(problems, [], "script errors or Content Security Policy violations");
@@ -430,7 +445,7 @@ async function settle(page) {
     localStorage.removeItem("test.beacons");
     return kept;
   });
-  for (const { url, body } of beacons) insightsOf.get(page).take(new URL(url), body, "beacon");
+  for (const { url, body } of beacons) insightsOf.get(page.context()).take(new URL(url), body, "beacon");
   return look(page);
 }
 

@@ -8,7 +8,8 @@ A page for your phone that shows what the factory's runs did and what they cost.
 2. **Its one function** ([api/config/](api/config/index.js)) tells the page which tenant and app to sign in with, which scope to ask for, where its API is, and where to send its telemetry. None of that is in the repo: [infra/dashboard.bicep](../infra/dashboard.bicep) keeps it in the site's settings.
 3. **Its API** is a Logic App, `factory-dashboard-api`. It takes a call only with your token, from this page. Today it does one thing: it runs two fixed queries on Log Analytics as its own managed identity, and returns the rows.
 4. **The page shows the rows as text.** It also keeps them in the browser for a day, so that the next load has something to show while it waits for new ones: the API takes a few seconds.
-5. **The page reports what happens** to Application Insights, sign-in above all, so that a problem on your phone can be looked into: see [Telemetry](#telemetry).
+5. **It installs as an app,** from Chrome's menu: the same page and the same sign-in, with an icon and a window of its own. An installed app has no reload button, so when you come back to the page more than a minute after it loaded, it loads again, with new runs. It does that in a tab too.
+6. **The page reports what happens** to Application Insights, sign-in above all, so that a problem on your phone can be looked into: see [Telemetry](#telemetry).
 
 The site holds no identity and no secret, and the one key that it hands out, for telemetry, is public. [docs/07](../docs/07-static-web-apps-threat-model.md) is the threat model. [docs/06](../docs/06-static-web-apps-poc.md) says how the sign-in, the API, the telemetry and a deploy without a key were worked out, and what else was tried.
 
@@ -17,6 +18,7 @@ The site holds no identity and no secret, and the one key that it hands out, for
 | [site/app.js](site/app.js), [index.html](site/index.html), [style.css](site/style.css) | The page. No build step, and no packages but MSAL, which is copied into [site/vendor/](site/vendor/) |
 | [site/redirect.html](site/redirect.html), [redirect.js](site/redirect.js) | Where Entra sends each sign-in back to |
 | [site/telemetry.js](site/telemetry.js) | Sends what happens on the page to Application Insights |
+| [site/manifest.json](site/manifest.json), [icons/](site/icons/), [favicon.ico](site/favicon.ico) | What browsers need to install the page as an app, and its icon in their tabs. [icons.js](icons.js) drew the pictures |
 | [site/staticwebapp.config.json](site/staticwebapp.config.json) | The headers, the Content Security Policy above all, and the block on Static Web Apps' own sign-in |
 | [test/dashboard.test.js](test/dashboard.test.js) | The browser test: the real page and the real MSAL, against the stand-ins in [test/fakes.js](test/fakes.js) for Entra, the dashboard's API and Application Insights |
 | [sample.json](sample.json) | Made-up runs for the test, in the shape of the API's rows |
@@ -39,7 +41,8 @@ node dashboard/test/preview.js dashboard.png dark
 ```
 
 - **Show what issues wrote as text only.** A run's title is its issue's. `el()` in app.js turns strings into text, and `safeUrl()` keeps links on GitHub.
-- **Keep scripts and styles in files.** The Content Security Policy refuses inline ones, and calls to any host that it doesn't name.
+- **Keep scripts and styles in files.** The Content Security Policy refuses inline ones, files from anywhere but the site, and calls to any host that it doesn't name.
+- **To change the icons,** edit the drawing in [icons.js](icons.js), run `node dashboard/icons.js`, and commit the pictures that it writes.
 - **To show more of a run,** add the column to the query in infra/dashboard.bicep and to sample.json.
 - **To deploy,** push to main. A change to [site/](site/) or [api/](api/) deploys itself, in about a minute, and nothing asks you first. A change to infra/dashboard.bicep takes a deployment of main.bicep instead.
 
@@ -98,11 +101,13 @@ For the repository's owner, once. Claude can do steps 3 and 4.
 
    The page takes you to Microsoft to sign in. The first time, Entra asks you to consent. Tick "Consent on behalf of your organization": the apps require assignment, and Entra won't let anyone consent to such an app for just themselves. The apps still let in only you.
 
+   To install the page as an app, open Chrome's menu, then *Add to Home screen*, then *Install*. The names can differ a little from one version of Chrome to the next. *Create shortcut* gives you an icon too, but it opens a tab.
+
 If a consent screen from this app comes up later, don't accept it: the page asks for nothing new unless the sign-in template changed.
 
 ## Telemetry
 
-The page reports what happens on your phone to Application Insights: how each load ended, the sign-in's steps, its calls and its errors. So Claude can look into a problem without you having to describe it. *Telemetry*, the last fact under *How you were signed in*, says whether it got there.
+The page reports what happens on your phone to Application Insights: how each load ended, in the installed app or in a tab, the sign-in's steps, its calls and its errors. So Claude can look into a problem without you having to describe it. *Telemetry*, the last fact under *How you were signed in*, says whether it got there.
 
 - **It sends a key that every visitor can read:** the instrumentation key of `factory-dashboard-insights`. When sign-in fails, the page has no token, and that's when its telemetry matters most. You allowed it on 2026-12-22, as the one exception to the rule of no keys in [AGENTS.md](../AGENTS.md#no-api-keys).
 - **The key adds telemetry, and does nothing else.** Reading the telemetry takes a Microsoft Entra role. A stranger who copies the key can send made-up telemetry, or fill the daily cap of its workspace, 0.05 GB, which stops the page's telemetry until the cap resets, once a day. The factory's runs are in another workspace.

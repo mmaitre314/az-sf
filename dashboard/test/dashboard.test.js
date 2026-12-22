@@ -46,12 +46,46 @@ function assertCalledAsTheUser(api, token) {
   assert.equal(claims.azp, CONFIG.clientId);
 }
 
-test("the site blocks its built-in sign-ins, and lets the page call only Entra, its API and Application Insights", () => {
+test("the site blocks its built-in sign-ins, and the page gets only its own files, and calls only what it needs", () => {
   assert.deepEqual(SITE_CONFIG.routes, ["aad", "github"].map((provider) =>
     ({ route: `/.auth/login/${provider}`, statusCode: 404 })));
   assert.deepEqual(CSP["connect-src"], ["'self'", "https://login.microsoftonline.com", `https://${API_HOST}`,
     `https://${INSIGHTS_HOST}`]);
-  assert.deepEqual(CSP["script-src"], ["'self'"]);
+  for (const files of ["script-src", "style-src", "img-src", "manifest-src"]) {
+    assert.deepEqual(CSP[files], ["'self'"], files);
+  }
+  assert.deepEqual(CSP["default-src"], ["'none'"]);
+});
+
+test("browsers can install the page as an app, with its name and icons", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const insights = new FakeInsights();
+  const page = await open(t, entra, new FakeDashboardApi(entra), { app: true, insights });
+  const devtools = await page.context().newCDPSession(page);
+  const missing = async () => (await devtools.send("Page.getInstallabilityErrors")).installabilityErrors
+    .map((e) => e.errorId);
+  await page.goto("about:blank");
+  assert.notDeepEqual(await missing(), [], "Chromium would find nothing missing whatever the page");
+  await page.goto(origin + "/");
+  assert.deepEqual((await settle(page)).tiles, EXPECTED_TILES);
+  assert.deepEqual(await missing(), []);
+  assert.deepEqual(insights.of("Pageview").map((view) => view.properties.display), ["app"]);
+
+  const { data, errors } = await devtools.send("Page.getAppManifest");
+  assert.deepEqual(errors, []);
+  const { name, start_url: opens, display, icons } = JSON.parse(data);
+  assert.deepEqual([name, opens, display], ["Factory", "/", "standalone"]);
+  assert.deepEqual(icons.map((icon) => `${icon.sizes} ${icon.purpose ?? "any"}`),
+    ["192x192 any", "512x512 any", "512x512 maskable"], "the icons that Chrome asks for, and one that Android can cut");
+  // Browsers ask for favicon.ico by themselves on any page that names no icon, such as redirect.html. Playwright stops
+  // every request for it, but not one with a query.
+  const sizes = await page.evaluate((files) => Promise.all(files.map(async (file) => {
+    const image = new Image();
+    image.src = `${file}?`;
+    await image.decode();
+    return `${image.naturalWidth}x${image.naturalHeight}`;
+  })), ["/favicon.ico", ...icons.map((icon) => icon.src)]);
+  assert.deepEqual(sizes, ["48x48", ...icons.map((icon) => icon.sizes)]);
 });
 
 // Telemetry's connection string comes even when sign-in isn't set up: that's when the page has the most to report.
@@ -245,6 +279,22 @@ test("back from Entra to the page as the browser kept it, the page starts over",
   assert.deepEqual(insights.of("Exception"), [], "going back isn't an error");
 });
 
+// Once the page is installed, Android may open Entra's answer in the app though a browser's tab asked. The app has the
+// tab's localStorage and cookies, but not its sessionStorage, where MSAL keeps what it takes to finish the sign-in.
+test("when Entra's answer opens in another window than the one that asked, that window signs in silently",
+  async (t) => {
+    const entra = new FakeEntra(origin, { signInPage: "answers elsewhere" });
+    const page = await open(t, entra, new FakeDashboardApi(entra));
+    await goToEntra(page, () => page.goto(origin + "/"));
+    const app = await page.context().newPage();
+    await app.goto(entra.answer);
+    await app.waitForURL(`${origin}/`);
+    const shown = await settle(app);
+    assert.deepEqual(shown.tiles, EXPECTED_TILES);
+    assert.equal(shown.facts["Token from"], "hidden iframe, with your Entra session (ssoSilent)");
+    assert.equal(entra.trips, 1);
+  });
+
 test("where the browser can't keep the note that stops the page from going round in circles, the page waits",
   async (t) => {
     const entra = new FakeEntra(origin);
@@ -409,6 +459,51 @@ test("while new runs load, the page shows the last ones and when they were read,
   assert.equal(plain(shown.age), "As of 5:00 AM");
 });
 
+// Tells the page that you left it or came back to it, as phones do when you switch apps.
+const tellThatYou = (page, action) => page.evaluate((value) => {
+  Object.defineProperty(document, "visibilityState", { value, configurable: true });
+  document.dispatchEvent(new Event("visibilitychange"));
+}, { leave: "hidden", comeBack: "visible" }[action]);
+
+test("when you come back to it after a minute, the page loads again, but not over the button or without a network",
+  async (t) => {
+    const entra = new FakeEntra(origin, { session: true });
+    const api = new FakeDashboardApi(entra);
+    const page = await open(t, entra, api, { ...UTC, expected: /ERR_INTERNET_DISCONNECTED/ });
+    let loads = 0;
+    page.on("load", () => loads++);
+    const staysAsItWas = async (action, when) => {
+      const before = loads;
+      await tellThatYou(page, action);
+      await page.waitForTimeout(300);
+      assert.equal(loads, before, `${action} ${when}`);
+    };
+    await page.clock.setFixedTime(NOW);
+    await page.goto(origin + "/");
+    await settle(page);
+    await page.clock.setFixedTime(NOW + 59e3);
+    await staysAsItWas("leave", "within a minute");
+    await staysAsItWas("comeBack", "within a minute");
+
+    // Two hours later, without a network and then with one.
+    await page.clock.setFixedTime(NOW + 2 * HOUR);
+    api.totals = [{ ...SAMPLE.totals[0], Runs24h: 6 }];
+    await staysAsItWas("leave", "after two hours");
+    await page.context().setOffline(true);
+    await staysAsItWas("comeBack", "without a network");
+    assert.deepEqual((await look(page)).tiles, EXPECTED_TILES);
+    await page.context().setOffline(false);
+    await Promise.all([page.waitForEvent("load"), tellThatYou(page, "comeBack")]);
+    const shown = await settle(page);
+    assert.deepEqual([plain(shown.age), shown.tiles.runs24h], ["As of 5:00 AM", "6"]);
+
+    await page.locator("#signin summary").click();
+    await Promise.all([page.waitForEvent("load"), page.locator("#forget").click()]);
+    assert.match((await settle(page)).message, /This browser has forgotten you/);
+    await page.clock.setFixedTime(NOW + 4 * HOUR);
+    await staysAsItWas("comeBack", "while it waits for the button");
+  });
+
 test("the last runs show to the account that read them only, and go when it has to sign in again, or with its tokens",
   async (t) => {
     const entra = new FakeEntra(origin, { session: true });
@@ -476,6 +571,7 @@ test("each load tells Application Insights its steps, its calls and how it ended
     // Three loads, each an operation of its own, in one session of one user. The first went to Entra.
     const views = insights.of("Pageview");
     assert.deepEqual(views.map((view) => view.properties.outcome), ["signing in", "dashboard", "dashboard"]);
+    assert.deepEqual(views.map((view) => view.properties.display), ["tab", "tab", "tab"]);
     const loads = views.map((view) => view.load);
     assert.equal(new Set(loads).size, 3);
     for (const view of views) assert.equal(view.id, view.load);
