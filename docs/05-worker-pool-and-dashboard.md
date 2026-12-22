@@ -2,7 +2,7 @@
 
 **Question:** How can the factory turn GitHub issues into pull requests with nobody at a keyboard, record what every run does and costs, and show that on a phone? And how should the workers' first real project, that dashboard, be set up?
 
-Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static web app replaced the first dashboard, and on 2026-12-22, when the guard against strangers replaced GitHub's environments. Prices, limits and product features change, so check them before relying on them.
+Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static web app replaced the first dashboard, and on 2026-12-22, when the guard against strangers replaced GitHub's environments and the worker was rehearsed in Azure. Prices, limits and product features change, so check them before relying on them.
 
 ## Short answer
 
@@ -11,7 +11,7 @@ Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static w
 - **The dashboard is a static web page, and a Logic App serves its data,** both behind Microsoft Entra sign-in. They cost about nothing. Portal dashboards and workbooks are hard to use on a phone, and the Azure mobile app doesn't show them.
 - **Status:**
   - The telemetry is live and verified.
-  - The worker is built and tested against stand-ins, and GitHub is set up for it. Its first live run comes next: [TODO.md](TODO.md#the-factory) has the steps.
+  - The worker is built, and GitHub is set up for it. [Rehearsed in Azure](#rehearsals) with the real model, it did all four of its first issues, for 19 to 61 cents each. Its first live run comes next: [TODO.md](TODO.md#the-factory) has the steps.
   - The dashboard is deployed, and shows its owner the runs on their phone since 2026-12-22.
 
 ## Telemetry
@@ -67,10 +67,11 @@ The shim counts every try, including the retries it makes when the model sends b
 
 1. **Start.** The owner labels an issue that they wrote `factory:ready`, or runs the workflow by hand with its number.
 2. **The work job.** Its GitHub token can only read.
-   - It installs Codex and creates a Linux user `agent` with a copy of the repository.
+   - It installs what an agent needs for this repository, at pinned versions ([factory/install-tools.sh](../factory/install-tools.sh)), and creates a Linux user `agent` with a copy of the repository.
    - It starts the shim. The shim gets an Entra token by trading the job's OpenID Connect token, and signs the agent's model calls with it.
-   - The agent works on the issue, for at most 30 minutes and 200 model calls.
-   - The checks then run as the agent, using `factory/checks.sh` from main, which the agent can't change.
+   - The agent works on the issue.
+   - The checks then run as the agent, using `factory/checks.sh` from main, which the agent can't change. If one fails, the agent gets its output and goes on, for three rounds at most.
+   - All rounds together get 30 minutes and 200 model calls.
    - The job saves the agent's changes as a patch, with its summary and the run's record, and sends the record to Log Analytics.
 3. **The publish job.** Its token can push, and it runs none of the agent's code.
    - It applies the patch to a fresh checkout and pushes it to a branch `factory/issue-<number>-<run>`.
@@ -82,7 +83,7 @@ The shim counts every try, including the retries it makes when the model sends b
 | Risk | What stops it |
 |---|---|
 | The agent reads or misuses the job's credentials | It runs as another Linux user, with an empty environment and no sudo. The job's OpenID Connect and GitHub tokens stay in the runner's environment, which other users can't read. The shim holds the Azure token, and replaces the dummy one Codex sends. |
-| The agent spends without limit | The shim stops it after 200 model calls, and the agent is stopped after 30 minutes and the job after 45. At $0.15 and $0.60 per million input and output tokens, 200 calls cost at most about $5, and only if every one filled the model's 128K-token context. The smoke tasks cost 1 to 8 cents. Behind that is the subscription's [spending limit](https://learn.microsoft.com/azure/cost-management-billing/manage/spending-limit): when the month's credit runs out, Azure stops everything in it until the next month. |
+| The agent spends without limit | The shim stops it after 200 model calls, and the agent is stopped after 30 minutes and the job after 45. At $0.15 and $0.60 per million input and output tokens, 200 calls cost at most about $5, and only if every one filled the model's 128K-token context. In the rehearsals, an issue cost $0.14 to $1.20. Behind that is the subscription's [spending limit](https://learn.microsoft.com/azure/cost-management-billing/manage/spending-limit): when the month's credit runs out, Azure stops everything in it until the next month. |
 | The agent pushes code, or changes the workflows | It has no token. The publish job applies its patch and never runs it. Changes to `.github/workflows/` aren't published, and GitHub wouldn't let the job's token push them anyway. Every pull request is a draft, for a person to review. |
 | Someone else starts a run | Labeling an issue or starting a workflow takes write access, which on a personal repository is the owner's alone, unless they invite someone. The work job also checks that the owner is the one who did it. |
 | The agent works on a stranger's issue | Only people with write access can open issues. If the owner lets others open them again, the agent still gets only the owner's. The owner's label isn't enough, because an issue's author can still change it after it's labeled. The workflow checks the author of an issue that you label, and the job checks again before the agent starts, which covers starts by hand. The job doesn't give the agent the issue's comments, which anyone can write. For someone else's idea, open an issue of your own. |
@@ -104,12 +105,36 @@ Locally, with stand-ins for the model, the Logs Ingestion API, GitHub and the Az
   - It stops before the agent starts when someone else wrote the issue. [Its test](../factory/tests/test_worker.py) runs with the repository's checks, like the ones for the workflows and the setup.
 - **publish.sh:** a normal patch, a patch that changes a workflow, a patch that doesn't apply, and no patch. Testing turned up two gaps, both fixed: a failed apply used to stop the job without telling anyone, and a failed run used to get the `factory:pr-open` label. If GitHub refuses the pull request, the job links to its branch instead.
 - **The workflow's condition:** [its test](../factory/tests/test_workflows.py) works it out for the owner and for strangers, by label and by hand.
+- **The rounds:** the agent gets the output of the checks that failed, and what it changed in the earlier rounds stays.
 - **setup-github.sh:** [its tests](../factory/tests/test_setup_github.py) check that it makes the right calls, keeps strangers out before it stores anything, and passes the secrets' values on stdin. It warns when Azure doesn't trust the repository, when GitHub refuses a setting, and when someone else has write access. Its requests, sent by the real GitHub CLI to a local server, matched GitHub's published description of its API.
 
 In GitHub, once the owner had run setup-github.sh on 2026-12-22, without a warning:
 
 - **The rule on main** lets through a Claude Code session, which pushes as the owner.
 - **The dashboard's deploy** signed in to Azure from main and uploaded the page: first when started by hand, then on a push that changed the page.
+
+### Rehearsals
+
+On 2026-12-22, the work job ran in Azure containers with the real model, on this repository's first four issues for the worker. Only GitHub had a stand-in. Each passed all 8 checks in its first round:
+
+| Issue | Time | Commands | Model calls | Cost |
+|---|---|---|---|---|
+| [#2](https://github.com/mmaitre314/az-sf/issues/2), a pass rate | 4.6 min | 26 | 38 | $0.19 |
+| [#3](https://github.com/mmaitre314/az-sf/issues/3), a spend chart | 11.4 min | 85 | 104 | $0.61 |
+| [#4](https://github.com/mmaitre314/az-sf/issues/4), each run's model calls | 11.8 min | 51 | 69 | $0.52 |
+| [#5](https://github.com/mmaitre314/az-sf/issues/5), the issue board | 6.6 min | 51 | 64 | $0.45 |
+
+The changes do what the issues ask. A reviewer would still find small things, such as a comment that gives the wrong reason for the code below it.
+
+It took six failed or flawed rehearsals to get there. What they changed:
+
+- **The agent stopped before it had changed anything,** because Azure had dropped its tool calls six times in a row. The shim now asks in a way that gets every call back ([docs/04](04-codex-on-azure.md#what-gets-them-back)).
+- **Whole functions came out two spaces too far right.** It depended on how the shim numbers a file's lines.
+- **Four agents at once ran into the model's rate limit,** and one gave up after 20 seconds. The shim now waits.
+- **A change to a Bicep file didn't compile,** and the agent couldn't work out why. The issue now has the exact text.
+- **#4 ran out of time,** at $1.20. Every failing browser test waited 30 seconds, and didn't say that the test's own stand-in had refused the page's new address. Now a test waits 10 seconds and says what the page showed. `factory/checks.sh` runs its parts side by side, in 35 seconds instead of 80.
+
+So most of it was about what the agent sees, not about the model.
 
 Not yet tested:
 
@@ -120,7 +145,7 @@ Not yet tested:
 
 - **No CI on the pull requests.** Pull requests opened with the job's GitHub token don't start other workflows. The worker runs the checks itself and reports them in the pull request.
 - **No record until the end.** A run's record is sent when the run ends, so a run in progress doesn't show anywhere yet.
-- **One run per issue at a time.** Runs on different issues go in parallel. Standard GitHub-hosted runners are free and unlimited for public repositories, and GitHub Free allows 20 jobs at once ([GitHub's Actions limits](https://docs.github.com/en/actions/reference/limits)). Model quota will run out first: the deployment has 1,000 units, about a million tokens a minute.
+- **One run per issue at a time.** Runs on different issues go in parallel. Standard GitHub-hosted runners are free and unlimited for public repositories, and GitHub Free allows 20 jobs at once ([GitHub's Actions limits](https://docs.github.com/en/actions/reference/limits)). The model runs out first: the deployment takes about a million tokens a minute, and an agent uses about 0.4 million. So two can work at a time. With more, the shim waits for its turn, and the agents get less done in their 30 minutes.
 
 ## The phone dashboard
 
@@ -154,12 +179,12 @@ The first version was one Python file on Container Apps, behind the platform's o
 - **Claude, in this repository:** the infrastructure, the sign-in, the guard rails and a first page.
 - **The worker:** the dashboard's features, one small issue at a time.
   - Each issue comes with tests that run without Azure, against [dashboard/sample.json](../dashboard/sample.json).
-  - The issues are labeled `dashboard`, and wait for the owner to add `factory:ready`.
-  - The first four describe changes to the old dashboard's Python file, so Claude has to rewrite them first:
+  - The issues are labeled `dashboard`, and wait for the owner to add `factory:ready`:
     - a 30-day pass rate ([#2](https://github.com/mmaitre314/az-sf/issues/2));
     - a 14-day spend chart ([#3](https://github.com/mmaitre314/az-sf/issues/3));
-    - a page for each run ([#4](https://github.com/mmaitre314/az-sf/issues/4));
+    - each run's model calls ([#4](https://github.com/mmaitre314/az-sf/issues/4));
     - the issue board ([#5](https://github.com/mmaitre314/az-sf/issues/5)).
+  - The first three also change the queries of the dashboard's API. The page deploys itself after a merge, but the API doesn't: that takes a redeploy of infra/main.bicep. Until then, the page has to cope with answers from the old API, and the issues say so.
 
 ## Steps for the owner
 
@@ -171,11 +196,11 @@ The first version was one Python file on Container Apps, behind the platform's o
 
    It reads everything from the deployment, so nothing is pasted. It keeps strangers out first, then stores the secrets and creates the labels. It also warns if the agents' identity or the dashboard's deployer doesn't trust the subject of GitHub's tokens for main. For this repository, the subject names the owner and the repository by their numeric IDs as well as their names, as [docs/06](06-static-web-apps-poc.md#the-azureaccesstoken-policy) explains. infra/main.bicep writes it that way since 2026-12-14.
 2. **Set up the dashboard's sign-in, once.** [dashboard/README.md](../dashboard/README.md#set-it-up) has the steps, with this script among them.
-3. **Label an issue `factory:ready`,** once Claude has rewritten the first ones for the new dashboard. It has to be one that you wrote. Those that Claude opens for you count: GitHub names you as their author. [#2](https://github.com/mmaitre314/az-sf/issues/2) is the smallest, so it suits the first live run.
+3. **Label an issue `factory:ready`.** It has to be one that you wrote. Those that Claude opens for you count: GitHub names you as their author. [#2](https://github.com/mmaitre314/az-sf/issues/2) is the smallest, so it suits the first live run.
 
 ## Next
 
-- **More workers.** Runs on different issues already go in parallel.
+- **Reviews.** Four of each draft pull request, by two models, for about 2 cents. [docs/08](08-workers-and-trust.md#do-several-reviews-find-more) has the test behind that.
+- **Workers for untrusted reports,** such as vulnerability reports from strangers. They need locked machines, which docs/08 designs and tries out. This worker isn't built for that: it can reach the internet.
 - **A planning skill.** Claude would split a goal into small issues with tests.
-- **A reviewer.** gpt-oss-120b would review the draft pull requests.
 - **Measure on the dashboard:** the pass rate, and the cost per merged pull request.

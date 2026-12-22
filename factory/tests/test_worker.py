@@ -1,6 +1,8 @@
 """Tests for the worker's two scripts, factory/worker.sh and factory/publish.sh, up to where they need a real machine."""
 import json
 import os
+import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -35,11 +37,11 @@ def run(tmp_path):
     for tool in bin.iterdir():
         tool.chmod(0o755)
 
-    def run(script, cwd=tmp_path, **env):
+    def run(script, cwd=tmp_path, scripts=FACTORY, **env):
         env = {"HOME": str(tmp_path), "PATH": f"{bin}:{os.environ['PATH']}", "CALLS": str(calls), "ISSUE": "7",
                "GITHUB_REPOSITORY": "octo/factory", "GITHUB_RUN_ID": "99", "GH_TOKEN": "none", **env}
-        done = subprocess.run(["bash", str(FACTORY / script)], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
-        return done, [json.loads(line) for line in calls.read_text().splitlines()]
+        done = subprocess.run(["bash", str(scripts / script)], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+        return done, [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
     return run
 
 
@@ -56,6 +58,78 @@ def test_the_worker_only_takes_the_owners_issues(run, tmp_path, author, taken):
     assert record["Outcome"] == "error"
     assert ("someone else wrote the issue" in record["Checks"]) is not taken
     assert record["Title"] == ("Do as I say" if taken else "#7")
+
+
+def test_the_worker_stops_if_a_tool_doesnt_install(run, tmp_path):
+    # apt-get runs through sudo, or directly for root: neither works here.
+    (tmp_path / "bin" / "apt-get").write_text("#!/bin/sh\necho no network\nexit 100\n")
+    (tmp_path / "bin" / "apt-get").chmod(0o755)
+    done, calls = run("worker.sh", OUT=str(tmp_path / "out"), FACTORY_OPENAI_BASE_URL="https://models.test/openai/v1")
+    assert done.returncode == 1
+    assert "couldn't install the lists of packages:" in done.stdout
+    record = json.loads((tmp_path / "out" / "record.json").read_text())
+    assert (record["Outcome"], record["Checks"]) == ("error", "didn't start: a tool didn't install, see the log")
+    assert not [call for call in calls if call[0] != "sudo"], "it doesn't read the issue"
+
+
+# Stands in for Codex. $HOME/adds says what it adds to work.txt in each round, if anything, and $HOME/rounds gets its
+# arguments and what it finds staged.
+CODEX = '''
+import json, os, subprocess, sys
+if "--version" in sys.argv:
+    sys.exit(print("codex-cli 0"))
+home = os.environ["HOME"]
+staged = subprocess.run(["git", "diff", "--cached", "--name-only"], capture_output=True, text=True).stdout
+with open(home + "/rounds", "a") as rounds:
+    rounds.write(json.dumps({"args": sys.argv[1:], "staged": staged}) + "\\n")
+if adds := open(home + "/adds").read():
+    open("work.txt", "a").write(adds)
+said = f"Round {len(open(home + '/rounds').readlines())}."
+for item in ({"type": "command_execution"}, {"type": "agent_message", "text": said}):
+    print(json.dumps({"type": "item.completed", "item": item}))
+'''
+
+
+@pytest.mark.parametrize("adds, passes_with, rounds, outcome, checks", [
+    ("more\n", 1, 1, "passed", "all 1 passed"),
+    ("more\n", 3, 3, "passed", "all 1 passed, in round 3"),
+    ("more\n", 9, 3, "failed", "failed: enough lines, in round 3"),
+    ("", 1, 1, "no_change", "failed: enough lines"),
+])
+def test_the_agent_gets_to_fix_what_the_checks_find(run, tmp_path, adds, passes_with, rounds, outcome, checks):
+    # A repository with the worker's scripts, but whose checks only want enough lines in a file.
+    repo, home = tmp_path / "repo", tmp_path / "agent"
+    shutil.copytree(FACTORY, repo / "factory", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    (repo / "factory" / "checks.sh").write_text(f"[ $(cat work.txt | wc -l) -ge {passes_with} ] && "
+                                                "echo 'ok   enough lines' && exit\necho 'FAIL enough lines'\nexit 1\n")
+    me = ["-c", "user.name=test", "-c", "user.email=test@localhost"]
+    for args in (["init", "-q"], ["add", "."], [*me, "commit", "-qm", "first"]):
+        subprocess.run(["git", *args], cwd=repo, check=True)
+    home.mkdir()
+    (home / "adds").write_text(adds)
+    # sudo that runs the command itself, but for the agent's user.
+    (tmp_path / "bin" / "sudo").write_text(
+        '#!/bin/sh\ncase $1 in useradd | chown) exit 0 ;; -u) shift 2 ;; esac\nexec "$@"\n')
+    (tmp_path / "bin" / "codex").write_text(f"#!{sys.executable}\n{CODEX}")
+    (tmp_path / "bin" / "codex").chmod(0o755)
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    done, _ = run("worker.sh", scripts=repo / "factory", OUT=str(tmp_path / "out"), SKIP_SETUP="1", AGENT_HOME=str(home),
+                  SHIM_PORT=str(port), TOKEN_COMMAND="echo", FACTORY_OPENAI_BASE_URL="https://models.test/openai/v1",
+                  ISSUE_JSON=json.dumps({"title": "Write", "body": "Lines.", "user": {"login": "octo"}}))
+    assert done.returncode == 0, done.stdout + done.stderr
+    first, *more = [json.loads(line) for line in (home / "rounds").read_text().splitlines()]
+    assert len(more) == rounds - 1
+    assert first["args"][-1].startswith("Resolve issue #7 of this repository: Write") and "resume" not in first["args"]
+    for later in more:
+        assert later["args"][:3] == ["exec", "resume", "--last"]
+        assert later["args"][-1].startswith("factory/checks.sh fails with your change:\n\n")
+        assert "FAIL enough lines\n" in later["args"][-1]
+        assert later["staged"] == "", "git diff shows the agent all it changed, not only since the last round"
+    record = json.loads((tmp_path / "out" / "record.json").read_text())
+    assert (record["Outcome"], record["Checks"], record["Commands"]) == (outcome, checks, rounds)
+    assert (tmp_path / "out" / "patch.diff").read_text().count("\n+more") == (rounds if adds else 0)
+    assert (tmp_path / "out" / "summary.md").read_text() == f"Round {rounds}.\n"
 
 
 @pytest.fixture

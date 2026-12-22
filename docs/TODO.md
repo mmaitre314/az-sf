@@ -1,6 +1,6 @@
 # To-do
 
-What's left to do on the factory and its experiments. It was gathered on 2026-12-21 from the chat that built notes 03 to 07, checked against Azure and GitHub that day, and updated when the new [dashboard](../dashboard/README.md) was deployed, and on 2026-12-22, when its deploys stopped waiting for an approval.
+What's left to do on the factory and its experiments. It was gathered on 2026-12-21 from the chat that built notes 03 to 07, checked against Azure and GitHub that day, and updated when the new [dashboard](../dashboard/README.md) was deployed, and on 2026-12-22, when its deploys stopped waiting for an approval and the worker was rehearsed.
 
 **You** means the repository's owner. **Claude** means a Claude Code session in the cloud environment, which does its part when you ask. Tick an item off when it's done.
 
@@ -68,25 +68,28 @@ What's left to do on the factory and its experiments. It was gathered on 2026-12
 
 ## The factory
 
-- [ ] **Start the worker's first live run.** GitHub is set up for it since 2026-12-22.
-  - Claude, when you say so, first rewrites its issues, [#2](https://github.com/mmaitre314/az-sf/issues/2), [#3](https://github.com/mmaitre314/az-sf/issues/3), [#4](https://github.com/mmaitre314/az-sf/issues/4) and [#5](https://github.com/mmaitre314/az-sf/issues/5). They describe changes to the old dashboard's Python file.
-  - It also has the worker install Playwright. Without it, [checks.sh](../factory/checks.sh) skips the dashboard's test, and the worker's changes to the page would go untested.
-  - You then label #2, the smallest, `factory:ready`.
+- [ ] **Start the worker's first live run.** You. Everything is ready for it since 2026-12-22: GitHub is set up, the first four issues are rewritten for today's dashboard, and the worker did all four [in rehearsals](05-worker-pool-and-dashboard.md#rehearsals).
+  - Label [#2](https://github.com/mmaitre314/az-sf/issues/2), the smallest, `factory:ready`. It takes about 10 minutes, set-up included, and about 20 cents.
   - Watch whether its pull request opens. GitHub lets only people with write access open one, and doesn't say whether a workflow's token counts. If it doesn't, the worker comments with a link to its branch, and you open the pull request yourself.
+  - Then [#5](https://github.com/mmaitre314/az-sf/issues/5), [#3](https://github.com/mmaitre314/az-sf/issues/3) and [#4](https://github.com/mmaitre314/az-sf/issues/4), one at a time, each once the one before is merged: they change the same files.
+  - After #2, #3 or #4 is merged, deploy [infra/main.bicep](../infra/main.bicep) again, or ask Claude to. They change the queries of the dashboard's API, which GitHub doesn't deploy.
 - [ ] **Measure the worker on 10–20 real issues.**
   - Record the pass rate, the cost per merged pull request, and how much fixing each one needed.
   - This answers an open question in the [README](../README.md#open-questions), and is step 3 in [docs/03](03-gpt-oss-120b.md#next-steps).
-- [ ] **Build what comes next,** from [docs/05](05-worker-pool-and-dashboard.md#next):
-  - a planning skill that splits a goal into small issues with tests;
-  - a gpt-oss-120b reviewer for the draft pull requests;
-  - more workers, once one has a known pass rate.
+- [ ] **Have models review the worker's pull requests.** Claude, when you say so. Three reviews of a change by gpt-oss-120b and one by gpt-4.1-mini cost about 2 cents, and [docs/08](08-workers-and-trust.md#do-several-reviews-find-more) has the test behind that.
+- [ ] **Get ready for untrusted reports,** such as vulnerability reports from strangers. [docs/08](08-workers-and-trust.md#next) has the design and the steps.
+  - You decide where the reports arrive, where their fixes go and which code they're about. It can't be this repository, where everything is public.
+  - You also decide whether to turn off web search for the whole subscription.
+  - Claude then builds it, starting with the locked sandboxes and a model account of their own in Bicep.
+- [ ] **Build a planning skill** that splits a goal into small issues with tests. Claude, when you say so.
 - [ ] **Answer the README's other open questions.** You:
   - In Cost Management, check that the model's charges come out of the Visual Studio credit.
   - Choose between Claude Pro and Max.
 
 ## Each time you upgrade
 
-- **Codex** is pinned to 0.177.3 in [factory/worker.sh](../factory/worker.sh) and [evals/codex-smoke/run.sh](../evals/codex-smoke/run.sh). The shim depends on that version's behavior, so run the smoke test before you move.
+- **The worker's tools** are pinned in [factory/install-tools.sh](../factory/install-tools.sh): Codex 0.177.3, Playwright 1.63.0 and Bicep 0.49.2. [evals/codex-smoke/run.sh](../evals/codex-smoke/run.sh) pins the same Codex. The shim depends on that version's behavior, so run the [smoke test](../evals/codex-smoke/README.md) before you move: 4 minutes and 5 cents.
+- **The model** is version 1 of gpt-oss-120b, in [infra/main.bicep](../infra/main.bicep). Azure has versions 2 to 4 too, and version 4 does no better ([docs/04](04-codex-on-azure.md#what-it-means-for-the-factory)). Run the smoke test when you change it.
 - **The dashboard's deploy** makes the calls of Microsoft's deployment client itself, in [deploy.py](../dashboard/deploy.py). There's nothing to upgrade, but Microsoft doesn't document those calls. If deploys fail day after day, compare them with what a newer client sends: [docs/06](06-static-web-apps-poc.md#without-microsofts-client) has the calls, and how to go back to the client.
 - **MSAL,** which signs you in to the dashboard, is copied into the repository at version 5.31.2. [Its README](../dashboard/site/vendor/README.md) says how to update it. Look when Microsoft announces a security fix.
 

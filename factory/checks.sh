@@ -1,28 +1,40 @@
 #!/bin/bash
 # The checks every change must pass: the Python tests, the dashboard's browser test, and a build of every Bicep file. The
-# worker runs them after the agent finishes, and agents run them before they do. Prints one line per check and exits
-# with 1 if any failed. The Python tests need pytest and PyYAML. The browser test needs Node and Playwright with
-# Chromium, and is skipped without them.
+# worker runs them after the agent finishes, and agents run them before they do. Prints one line per check, with the end
+# of its output if it failed, and exits with 1 if any did. The Python tests need pytest and PyYAML. The browser test needs
+# Node and Playwright with Chromium, and is skipped without them.
 cd "$(git rev-parse --show-toplevel)" || exit 1
-failed=0
-check() { # NAME COMMAND...: runs one check
-  local name=$1 out
+out=$(mktemp -d) jobs=() failed=0
+trap 'rm -rf "$out"' EXIT
+check() { # NAME COMMAND...: runs one check, for 5 minutes at most
+  local name=$1 log
   shift
-  if out=$("$@" 2>&1); then
+  if log=$(timeout 300 "$@" 2>&1); then
     echo "ok   $name"
   else
     echo "FAIL $name"
-    tail -25 <<<"$out" | sed 's/^/     /'
-    failed=1
+    tail -60 <<<"$log" | sed 's/^/     /'
   fi
 }
-check "python tests" python3 -m pytest -q -p no:cacheprovider
-if node -e 'process.exit(require("fs").existsSync(require("playwright").chromium.executablePath()) ? 0 : 1)' 2>/dev/null
-then
-  check "dashboard test" node --test dashboard/test/dashboard.test.js
-else
-  echo "skip dashboard test: needs Node and Playwright with Chromium"
-fi
-for f in infra/*.bicep; do check "bicep build $f" bicep build "$f" --stdout; done
-for f in infra/*.bicepparam; do check "bicep build-params $f" bicep build-params "$f" --stdout; done
+browser_test() {
+  if node -e 'process.exit(require("fs").existsSync(require("playwright").chromium.executablePath()) ? 0 : 1)' 2>/dev/null
+  then
+    check "dashboard test" node --test dashboard/test/dashboard.test.js
+  else
+    echo "skip dashboard test: needs Node and Playwright with Chromium"
+  fi
+}
+bicep_builds() {
+  for f in infra/*.bicep; do check "bicep build $f" bicep build "$f" --stdout; done
+  for f in infra/*.bicepparam; do check "bicep build-params $f" bicep build-params "$f" --stdout; done
+}
+# All three at the same time: whoever makes a change waits for them.
+check "python tests" python3 -m pytest -q -p no:cacheprovider >"$out/0" & jobs+=($!)
+browser_test >"$out/1" & jobs+=($!)
+bicep_builds >"$out/2" & jobs+=($!)
+for i in "${!jobs[@]}"; do
+  wait "${jobs[i]}"
+  cat "$out/$i"
+  ! grep -q '^FAIL ' "$out/$i" || failed=1
+done
 exit $failed

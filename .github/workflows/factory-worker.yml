@@ -37,7 +37,7 @@ jobs:
       github.event.sender.login == github.repository_owner &&
       (github.event_name == 'workflow_dispatch' ||
       (github.event.label.name == 'factory:ready' && github.event.issue.user.login == github.repository_owner))
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04  # what factory/install-tools.sh was tried on
     timeout-minutes: 45
     permissions:
       contents: read

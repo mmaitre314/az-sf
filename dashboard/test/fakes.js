@@ -394,6 +394,7 @@ async function openPage({ browser, origin },
     ? await chromium.launchPersistentContext("", { channel: "chromium",
       args: [...STAY_HERE, `--app=${origin}/manifest.json`], ...looks })
     : await browser.newContext(looks);
+  context.setDefaultTimeout(10_000);
   await context.addInitScript(keepBeacons);
   const problems = [];
   const elsewhere = [];
@@ -414,7 +415,11 @@ async function openPage({ browser, origin },
   });
   context.on("weberror", (e) => problems.push(e.error().message));
   const page = context.pages()[0] ?? await context.newPage();
-  async function check() {
+  async function check(t) {
+    if (t?.error) {  // the test failed: what the page showed says more than which element didn't come
+      const text = await page.innerText("body", { timeout: 1000 }).catch((e) => e.message);
+      Object.assign(t.error.cause, { thePageShowed: text, problems, elsewhere });
+    }
     await context.close();
     assert.deepEqual(problems, [], "script errors or Content Security Policy violations");
     assert.deepEqual(elsewhere, [], "requests to hosts other than the site, Entra, the API and App Insights");
