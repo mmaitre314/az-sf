@@ -68,6 +68,11 @@ FactoryRuns_CL
 | project TimeGenerated, Source, Task, Title, Outcome, Checks, DurationSec, ModelCalls, InputTokens, OutputTokens,
     CostUsd, Url
 '''
+  daily: '''
+FactoryRuns_CL
+| where TimeGenerated >= startofday(ago(13d))
+| summarize CostUsd = sum(CostUsd) by Day = startofday(TimeGenerated)
+''' 
 }
 
 // Who may call it. Logic Apps checks the token's signature and compares each claim listed here as a whole string. The
@@ -177,6 +182,7 @@ resource api 'Microsoft.Logic/workflows@2019-05-01' = {
             body: {
               totals: '@body(\'totals\')'
               runs: '@body(\'runs\')'
+              daily: '@body(\'daily\')'
             }
           }
         }

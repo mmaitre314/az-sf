@@ -11,6 +11,7 @@ async function main([file, scheme = "light"]) {
     const entra = new FakeEntra(site.origin, { session: true });
     const { page, check } = await openPage(site, { entra, api: new FakeDashboardApi(entra), colorScheme: scheme,
       deviceScaleFactor: 2 });
+    await page.clock.setFixedTime(Date.parse('2026-12-13T03:00:00Z'));
     await page.goto(site.origin);
     await settle(page);
     await page.screenshot({ path: file, fullPage: true });

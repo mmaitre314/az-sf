@@ -1,7 +1,9 @@
 :root { color-scheme: light; --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --bar: #257de0;
   --line: rgba(11, 11, 11, 0.10); --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --neutral: #c2c2c2; }
 @media (prefers-color-scheme: dark) {
   :root { color-scheme: dark; --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --bar: #338ced;
     --line: rgba(255, 255, 255, 0.10); --neutral: #474747; }
 }
 * { box-sizing: border-box; }

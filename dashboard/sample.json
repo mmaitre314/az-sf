@@ -26,6 +26,12 @@
      "Checks": "failed: python tests", "DurationSec": 1800, "ModelCalls": 200, "InputTokens": 1800000,
      "OutputTokens": 80000, "CostUsd": 0.3180, "Url": "https://github.com/mmaitre314/az-sf/actions/runs/998"}
   ],
+  "daily": [
+    {"Day": "2026-12-02T00:00:00Z", "CostUsd": 0.0412},
+    {"Day": "2026-12-05T00:00:00Z", "CostUsd": 0.1207},
+    {"Day": "2026-12-12T00:00:00Z", "CostUsd": 0.4520},
+    {"Day": "2026-12-13T00:00:00Z", "CostUsd": 0.2768}
+  ],
   "issues": [
     {
       "title": "Issue needs work",
