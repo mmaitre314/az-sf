@@ -18,7 +18,8 @@ Researched with Claude on 2026-12-21, first for the proof of concept in [docs/06
   - A session pushes as you. If something it reads misleads it, what it pushes goes live.
   - Its service principal is Owner of the resource group. It can change whom the uploading identity trusts, or read the site's deployment token. So can any other Owner or Contributor, you among them.
 - **Static Web Apps' own sign-in leads to nothing.** The site blocks it, but Azure matches the block in lower case only, so any Microsoft or GitHub account can still sign in through `/.auth/login/AAD` or `/.auth/login/GitHub`. Nothing on the site looks at that sign-in.
-- **Text from issues can't run in the page.** Run titles come from issues. The worker takes only yours, and the page would show a stranger's the same way: as text, with links only to GitHub, under a strict Content Security Policy.
+- **Text from issues can't run in the page.** Run titles come from issues, and the page lists the open ones. The worker takes only yours, and the page would show a stranger's the same way: as text, with links only to GitHub, under a strict Content Security Policy.
+- **GitHub learns when you open the page.** To list the open issues, your browser asks GitHub's public API each time that the page loads with you signed in. It sends no token, but GitHub sees your IP address and the site's address.
 - **Whoever can change the dashboard's API can change its queries,** which can read anything in factory-logs, or whom it lets in. That's Owners and Contributors of the resource group, who can read the workspace anyway.
 - **Anyone can add to the page's telemetry, but reading it takes an Entra role.** The key adds telemetry to factory-dashboard-insights and does nothing else. A stranger can send made-up telemetry, to mislead whoever looks into a problem, or fill its workspace's daily cap of 0.05 GB, which stops the page's telemetry for the rest of the day and leaves factory-logs alone. The page sends no tokens or codes, and not your name or email address. See threats 19 to 21.
 - **What would help most:**
@@ -48,7 +49,7 @@ Researched with Claude on 2026-12-21, first for the proof of concept in [docs/06
 | The page, in your browser | MSAL, as a public client | An authorization code with PKCE, as you | Call the factory API's Logic Apps as you: today, the dashboard's API | Get a token for another API, or another permission, without a new consent screen: it asks only for the factory API's `.default`, which gets what you granted, and sign-in |
 | The page's app registration | Entra app registration, for a single-page app | Nothing: a public client has no secret | Let Entra issue the page tokens, for you, within what you've consented to. It declares what the page asks for, but that list doesn't stop a page from asking for more | Let anyone else in: it requires assignment, and only you are assigned. Global Administrators skip that check. Whoever owns this app or the API's, or administers the tenant's apps, can change that. The template makes you the owner of both |
 | The factory API's app registration | Entra app registration, with one permission, `access_as_user` | Nothing: it only names the API | Be the audience of the page's tokens, for every Logic App that serves the page | Have tokens issued for anyone but you and Global Administrators: it requires assignment too |
-| The dashboard's API (factory-dashboard-api) | Logic App on the Consumption plan, with a system-assigned managed identity | Its managed identity's token, to Log Analytics. Callers prove themselves to it with an Entra token | Read factory-logs, as Log Analytics Reader, and run the dashboard's two queries for a caller whose token matches its policy: your tenant, its audience, the page as the client, and your object ID | Take a call with a signed URL, which is off, or without a matching token. Read other workspaces |
+| The dashboard's API (factory-dashboard-api) | Logic App on the Consumption plan, with a system-assigned managed identity | Its managed identity's token, to Log Analytics. Callers prove themselves to it with an Entra token | Read factory-logs, as Log Analytics Reader, and run the dashboard's four queries for a caller whose token matches its policy: your tenant, its audience, the page as the client, and your object ID | Take a call with a signed URL, which is off, or without a matching token. Read other workspaces |
 | factory-dashboard-deployer | User-assigned managed identity | GitHub's ID token, through a federated credential | Upload to factory-dashboard and read it, through a custom role on that site only | Read the deployment token, change the site's settings, or touch anything else |
 | The jobs on main: the deploy ([dashboard.yml](../.github/workflows/dashboard.yml)) and the worker ([factory-worker.yml](../.github/workflows/factory-worker.yml)) | GitHub Actions jobs | GitHub's ID token, with the subject `repo:mmaitre314@8584604/az-sf@1494268157:ref:refs/heads/main` | Sign in as the deployer or as factory-agents. Azure trusts each job on main as either, but each workflow uses its own | Do so from another branch: pull requests, forks, and a repository that takes this name later get tokens with other subjects. Give the worker's agent the token: it runs as another Linux user |
 | Claude Code sessions | AI agents in Anthropic's cloud | The environment's proxy, which holds Azure credentials, and your GitHub connection | Push to main as you, which deploys the page, start workflows, and deploy Bicep through ARM | See the service principal's credential. Change the repository's settings, its rules or its secrets, which their GitHub access doesn't cover |
@@ -116,7 +117,8 @@ flowchart LR
   page -->|"files, /api/config"| site
   page -->|"GET, with your token"| dashapi
   page -->|"telemetry, with the key"| insights
-  dashapi -->|"two fixed queries,<br/>as its own identity"| logs
+  page -->|"lists the open ones,<br/>without a token"| issues
+  dashapi -->|"four fixed queries, one of them<br/>for the run that the page names,<br/>as its own identity"| logs
   insights --> pagelogs
   visitor -->|"comments only"| issues
   visitor -->|"files, /api/config, /.auth"| site
@@ -144,6 +146,7 @@ sequenceDiagram
   participant Entra as Microsoft Entra ID
   participant Api as Dashboard's API, a Logic App
   participant Logs as Log Analytics API
+  participant GitHub as GitHub's public API
   participant Insights as Application Insights
 
   You->>Page: open the site
@@ -157,12 +160,17 @@ sequenceDiagram
   Entra-->>Page: access token for the factory's API, 60 to 90 minutes<br/>refresh token, 24 hours
   Note over Page: MSAL keeps both in localStorage,<br/>encrypted, under the site's address
   Page->>You: the last runs this account read, if less than a day old
+  Page->>GitHub: which issues are open, without a token
+  GitHub-->>Page: their titles, links and labels
   Page->>Api: GET, with the access token
   Note over Api: Issuer, audience, client and object ID<br/>must all match its policy
-  Api->>Logs: the two queries, as its own managed identity
+  Api->>Logs: its queries, as its own managed identity
   Logs-->>Api: runs and costs
-  Api-->>Page: both answers
-  Page->>You: tiles and run list, built as text
+  Api-->>Page: the rows
+  Page->>You: tiles, issues, spend and runs, built as text
+  You->>Page: open a run's model calls
+  Page->>Api: GET with the run's ID, and the access token
+  Api-->>Page: that run's calls too
   Page->>Insights: what happened, with the key,<br/>and without tokens, codes or your name
 ```
 
@@ -239,7 +247,7 @@ By STRIDE category: spoofing, tampering, repudiation, information disclosure, de
 | 5 | Tampering | Someone else's code in the deploy job takes the deployer's token | There's little of it. The job runs one GitHub action, checkout, which is pinned to a commit, and then the repository's own [deploy.py](../dashboard/deploy.py), with no packages and no container image. Azure hands that script two addresses that each take one file for two minutes, and it never prints them | **Low.** GitHub's runner itself has to be trusted |
 | 6 | Spoofing | Someone else signs in to the page's app, or gets a token for the factory's API | Single-tenant apps, assignment required, only you assigned, PKCE, and one exact redirect URI. Global Administrators skip the assignment check, but the dashboard's API checks your object ID | **Low.** Another Global Administrator can sign in to the page, which then shows nothing |
 | 7 | Spoofing | Any Microsoft or GitHub account signs in through Static Web Apps' built-in sign-in | Both providers' routes answer 404 in lower case, and nothing on the site looks at that sign-in | **Low.** Other casings still lead to the provider ([docs/06](06-static-web-apps-poc.md#on-the-site)) |
-| 8 | Tampering, disclosure | Script injected through run data that issues feed | The worker takes only your issues. The page builds its HTML from text only, links only to `https://github.com/`, and its CSP allows only the site's own scripts, styles and pictures | **Low.** The CSP can't stop injected script from sending data out: the Logic Apps host it allows runs other people's Logic Apps too, and the Application Insights host takes telemetry for other people's resources. Keeping script out is what counts |
+| 8 | Tampering, disclosure | Script injected through what issues hold: the runs' titles, and the list of open issues | Only people with write access can open an issue, and the worker takes only yours. The page builds its HTML from text only, links only to `https://github.com/`, and its CSP allows only the site's own scripts, styles and pictures | **Low.** The CSP can't stop injected script from sending data out: the Logic Apps host it allows runs other people's Logic Apps too, the Application Insights host takes telemetry for other people's resources, and GitHub's API takes posts from anyone who has a token there. Keeping script out is what counts |
 | 9 | Disclosure | `/api/config` shows identifiers | The IDs aren't credentials, and the address of the dashboard's API takes a call only with a matching token. It shows none of them until all four are set. The instrumentation key it always shows: threats 19 and 20 | **Low** |
 | 10 | Tampering | The resource group's tags point the page at another app, or the dashboard's API at another caller | Writing tags takes a role that could change the site's settings and the Logic App directly, and nobody has Tag Contributor | **Low** |
 | 11 | Denial of service | Traffic uses up the Free plan's bandwidth | The Free plan can't run up a bill | **Low.** The dashboard would go dark |
@@ -258,6 +266,8 @@ By STRIDE category: spoofing, tampering, repudiation, information disclosure, de
 | 24 | Spoofing, tampering | Someone else changes main: a collaborator, a workflow, an app, or whoever gets into your GitHub account | The rule on main lets only the repository's admin role update it, which is you alone, and refuses workflows' tokens. setup-github.sh lists who else has write access, and which deploy keys do | **Low-medium.** Your account is what's left to guard, with its tokens and the apps that act as you |
 | 25 | Denial of service | Someone, or an agent that runs away, uses up the month's credit | The subscription's [spending limit](https://learn.microsoft.com/azure/cost-management-billing/manage/spending-limit) is on, so there's no bill past the credit, not even for threats 16 and 20. The worker stops after 200 model calls or 30 minutes | **Accepted** on 2026-12-22. Everything in the subscription would stop until the next month, the dashboard included |
 | 26 | Tampering | A mistake in staticwebapp.config.json turns off the Content Security Policy and the block on the built-in sign-in: Azure runs the site without a file that it can't read, and [says nothing](06-static-web-apps-poc.md#when-azure-cant-read-the-config-file) | The browser test pins the file's routes and policy. The deploy fails if the site doesn't send the file's headers | **Low.** After a push that skipped the checks, the site would run without them until the next deploy |
+| 27 | Disclosure | GitHub learns when you open the page, from which IP address, and the site's address | The page asks GitHub for the open issues only once you're signed in, without a token or anything about you, and the site's `Referrer-Policy` holds back the page's address. But browsers name the site in such a request's `Origin` header | **Low.** The repository is yours, so GitHub knows you already |
+| 28 | Tampering, disclosure | A run's ID in a request to the dashboard's API carries a query of its own, to read more than that run's calls | The API turns the ID into base64 before it puts it into the query, so nothing in the ID can end the string that it's in. None of 17 attempts from Azure got a call out of it, among them IDs that end the string, that hold Logic Apps' own syntax, and two at once. And a caller needs your token first | **Low** |
 
 ## Recommendations
 
@@ -290,7 +300,6 @@ Three more things are possible, and this note doesn't recommend them:
 - **Whether Logic Apps bills refused calls** to the dashboard's API.
 - **How far past its cap a flood of telemetry gets.** The cap was never reached.
 - **Most of GitHub's settings.** Claude Code can read the repository's rules and its limit on pull requests, and on 2026-12-22 both were as setup-github.sh sets them. It can't read the limit on issues, who has write access, the deploy keys, the apps or the Actions settings. For those, there's what the script said when you ran it: no warning, and it warns when GitHub refuses or ignores a setting, and when someone else can write.
-- **What the limit on pull requests does to the worker.** Its token should still be able to open them, though GitHub doesn't say so. If it can't, the worker links to its branch instead.
 - **The deployment token.** Whether the site still takes it under the AzureAccessToken policy is untested.
 - **An identity endpoint in the functions.** The proof of concept's functions found one, although Microsoft says that managed functions can't use a managed identity. The site has no identity and no role, so it's likely worth nothing, but what it gives is untested. The dashboard's one function doesn't look for it.
 - **Out of scope:** your devices, and the security of Microsoft's and GitHub's own services.

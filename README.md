@@ -25,7 +25,7 @@ This is a personal, low-cost take on the AI "software factory" AWS described in 
 
 - Do Foundry model charges come out of the Visual Studio credit as expected? Check Cost Management after the first day.
 - Claude Pro or Max? Max adds a separate Fable allowance and $100–$200 a month of API credit.
-- How many real issues can Codex with gpt-oss-120b resolve, and how many of its pull requests would pass review? In rehearsals it did the first four, for 19 to 61 cents each, once what it sees and how it's tested were fixed ([docs/05](docs/05-worker-pool-and-dashboard.md#rehearsals)). Its first live run did one of them again, for 26 cents. Those four were written for it, step by step. The worker and the dashboard are there to measure it on more.
+- How many real issues can Codex with gpt-oss-120b resolve, and how many of its pull requests would pass review? In rehearsals it did the first four, for 19 to 61 cents each, once what it sees and how it's tested were fixed ([docs/05](docs/05-worker-pool-and-dashboard.md#rehearsals)). Live, on the same four, one of its pull requests was ready to merge, two needed a fix, and one wasn't usable. Those four were written for it, step by step. The worker and the dashboard are there to measure it on more.
 
 ## Answered
 
@@ -34,6 +34,6 @@ This is a personal, low-cost take on the AI "software factory" AWS described in 
 - **Codex with gpt-oss-120b on Azure:** it works only with a shim, because Azure loses most of the model's tool calls. With the shim it gets three small coding tasks right every time, in about half a minute and for 1 to 2 cents each ([docs/04](docs/04-codex-on-azure.md)).
 - **Tracking runs and spend:** every run and model call goes to Log Analytics without keys, and the records match Azure's own metering ([docs/05](docs/05-worker-pool-and-dashboard.md)). A phone-first [dashboard](dashboard/) shows them.
 - **Static Web Apps for the dashboard:** yes, on the Free plan, with no key but a public one that only adds telemetry. The page signs in with MSAL and gets the runs from a Logic App, which reads Log Analytics as its own managed identity and takes only the owner's token, one that's good for that API alone. GitHub deploys the page as a managed identity, through a deployment policy that Azure accepts but doesn't document. A proof of concept showed the runs on a phone, and the tag [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21) keeps it ([docs/06](docs/06-static-web-apps-poc.md)). On 2026-12-21, this combination replaced the dashboard on Container Apps.
-- **Cost of a review or a coding task:** with gpt-oss-120b, about a cent per review ([docs/08](docs/08-workers-and-trust.md#do-several-reviews-find-more)) and $0.19–$0.61 for each of the worker's first four issues ([docs/05](docs/05-worker-pool-and-dashboard.md#rehearsals)).
+- **Cost of a review or a coding task:** with gpt-oss-120b, about a cent per review ([docs/08](docs/08-workers-and-trust.md#do-several-reviews-find-more)) and $0.26–$1.78 for each of the worker's first four issues ([docs/05](docs/05-worker-pool-and-dashboard.md#the-live-runs)).
 
 The notes were researched with Claude between 2026-12-12 and 2026-12-22. Prices, quotas and terms change often.

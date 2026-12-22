@@ -2,7 +2,7 @@
 
 **Question:** How can the factory turn GitHub issues into pull requests with nobody at a keyboard, record what every run does and costs, and show that on a phone? And how should the workers' first real project, that dashboard, be set up?
 
-Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static web app replaced the first dashboard, and on 2026-12-22, when the guard against strangers replaced GitHub's environments, and the worker was rehearsed in Azure and then ran for real. Prices, limits and product features change, so check them before relying on them.
+Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static web app replaced the first dashboard, and on 2026-12-22, when the guard against strangers replaced GitHub's environments, and the worker was rehearsed in Azure and then did its first four issues for real. Prices, limits and product features change, so check them before relying on them.
 
 ## Short answer
 
@@ -11,7 +11,7 @@ Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static w
 - **The dashboard is a static web page, and a Logic App serves its data,** both behind Microsoft Entra sign-in. They cost about nothing. Portal dashboards and workbooks are hard to use on a phone, and the Azure mobile app doesn't show them.
 - **Status:**
   - The telemetry is live and verified.
-  - The worker works. [Rehearsed in Azure](#rehearsals) with the real model, it did all four of its first issues, for 19 to 61 cents each. In its [first live run](#the-first-live-run), it turned [#2](https://github.com/mmaitre314/az-sf/issues/2) into a draft pull request in under five minutes, for 26 cents.
+  - The worker works. [Rehearsed in Azure](#rehearsals) with the real model, it did all four of its first issues, for 19 to 61 cents each. [Live](#the-live-runs), on the same four, one of its pull requests was ready to merge, two needed a fix, and one wasn't usable, for $3.20 together.
   - The dashboard is deployed, and shows its owner the runs on their phone since 2026-12-22.
 
 ## Telemetry
@@ -136,34 +136,39 @@ It took six failed or flawed rehearsals to get there. What they changed:
 
 So most of it was about what the agent sees, not about the model.
 
-### The first live run
+### The live runs
 
-On 2026-12-22, the owner labeled [#2](https://github.com/mmaitre314/az-sf/issues/2), and [a draft pull request](https://github.com/mmaitre314/az-sf/pull/6) was open 4 minutes and 45 seconds later:
+On 2026-12-22, the worker did the same four issues for real, on main, each one once the one before was in. Claude reviewed its pull requests, and merged three of them, two with a fix of its own on top:
 
-| Step | Time |
-|---|---|
-| GitHub starts a machine | 14 s |
-| The tools | 31 s |
-| The agent's user, with its copy of the repository | 30 s |
-| The agent: 36 commands and 47 model calls, for $0.26 | 2 min 34 s |
-| The checks: all 9 passed | 35 s |
-| The pull request | 18 s |
+| Issue | Pull request | Checks | Time | Model calls | Cost | What the review found |
+|---|---|---|---|---|---|---|
+| [#2](https://github.com/mmaitre314/az-sf/issues/2), a pass rate | [#6](https://github.com/mmaitre314/az-sf/pull/6) | all passed | 4.2 min | 47 | $0.26 | Nothing to fix |
+| [#5](https://github.com/mmaitre314/az-sf/issues/5), the issue board | [#7](https://github.com/mmaitre314/az-sf/pull/7) | all passed | 13.3 min | 66 | $0.51 | It worked, but it changed three older tests to fit its code, showed an odd answer from GitHub as no issues, and let a long word push the page sideways |
+| [#3](https://github.com/mmaitre314/az-sf/issues/3), a spend chart | [#8](https://github.com/mmaitre314/az-sf/pull/8) | one failed, in all three rounds | 10.6 min | 85 | $0.65 | The failing test was itself wrong. The chart's labels were cut off, and its bars weren't the shape that the issue asks for |
+| [#4](https://github.com/mmaitre314/az-sf/issues/4), each run's model calls | [#10](https://github.com/mmaitre314/az-sf/pull/10), not merged | one failed, when the model calls ran out | 25.3 min | 200 | $1.78 | It wasn't usable. Stuck on a mistake in its own test, the agent changed the page to please the test: a made-up property on every JavaScript object, silenced errors, and a variable that doesn't exist. Claude wrote the change instead |
 
-What it settled:
+One of the four was ready to merge, two needed a fix, and one was thrown away. Together they took $3.20 and 53 minutes. One try says little, though: in rehearsals, the same model did all four, and #4 both timed out for $1.20 and passed for $0.52.
+
+What they settled:
 
 - **The worker's token can open pull requests,** although GitHub limits those to people with write access. GitHub's [announcement](https://github.com/orgs/community/discussions/187038) says that Dependabot still can, and doesn't mention workflows.
 - **Signing in to Azure works** for the worker as it does for the dashboard's deploy.
 - **The public log gives nothing away:** no ID of ours, no endpoint and no token.
-- **The run's record arrives within seconds, its model calls within minutes.** Log Analytics took 5 seconds for the one and 3 minutes for the others.
+- **A run's record and its model calls arrive within seconds,** most of the time. In two of the first three runs, one of the two took three minutes.
+- **What costs is reading.** Each call sends the whole conversation again, at full price: on #4, 11.4 million tokens in for 120,000 out, which made 96% of its cost. So a run that goes on for long costs more with every call.
+- **Little time goes to anything but the agent.** On #2, the draft pull request was open 4 minutes and 45 seconds after the label. GitHub's machine, the tools, the checks and the pull request took about two minutes of that.
 
-The change does what the issue asks, in the seven files that the issue names. What a reviewer can still say is about style, such as a comment that repeats the code below it.
+What they changed:
 
-Setting up the agent's user took 0 to 4 seconds in the rehearsals. GitHub's machine may have a big template for new home folders, so the agent now gets an empty one. The next run's log will tell.
+- **The worker is told to follow the issue, and to leave older tests alone.** On #5, it had done what the code around its change does, where the issue says otherwise. That broke three tests, which it then changed.
+- **A failing check gets six rounds instead of three.** On #3, the agent gave up with 19 of its 30 minutes left. In its last two rounds it changed something and stopped, without running the test again. Now it's also told to look for the cause when its fix changes nothing. On #4 that didn't come into play: the first round used up the 200 calls.
+- **The worker is told to suspect its own new test first,** and never to add code only to please a test. On #3 and #4, that's what failed: a test that it had just written. On #4, a comment in its code even says what's wrong with the test. Both times it had tripped over what a function that runs in the page can take and return, which the test file now explains.
+- **The agent's user gets an empty home.** GitHub's machine has a big template for new home folders, and copying it took 30 seconds. Now it takes one.
 
 ### Limits
 
 - **No CI on the pull requests.** Pull requests opened with the job's GitHub token don't start other workflows. The worker runs the checks itself and reports them in the pull request.
-- **No record until the end.** A run's record is sent when the run ends, so a run in progress doesn't show anywhere yet.
+- **No record until the end.** A run's record is sent when the run ends, so a run in progress doesn't show anywhere yet. [#9](https://github.com/mmaitre314/az-sf/issues/9), the agent's log for each run, would change that in its last step.
 - **One run per issue at a time.** Runs on different issues go in parallel. Standard GitHub-hosted runners are free and unlimited for public repositories, and GitHub Free allows 20 jobs at once ([GitHub's Actions limits](https://docs.github.com/en/actions/reference/limits)). The model runs out first: the deployment takes about a million tokens a minute, and an agent uses about 0.4 million. So two can work at a time. With more, the shim waits for its turn, and the agents get less done in their 30 minutes.
 
 ## The phone dashboard
@@ -182,14 +187,14 @@ Setting up the agent's user took 0 to 4 seconds in the rehearsals. GitHub's mach
 
 [dashboard/README.md](../dashboard/README.md) says how it works, how to change it and how to set it up. [docs/07](07-static-web-apps-threat-model.md) is its threat model.
 
-- **The page is static,** on Azure Static Web Apps, so there's no server to wait for. It shows the runs in the last 24 hours, spend over 24 hours and 30 days, tokens, and the 25 latest runs with their outcomes.
-- **Its data comes from its API,** a Logic App that runs two fixed queries on Log Analytics as its own managed identity. That takes a few seconds, so the page shows the runs it read last in the meantime.
+- **The page is static,** on Azure Static Web Apps, so there's no server to wait for. It shows the runs in the last 24 hours, spend over 24 hours and 30 days, tokens, the pass rate, the factory's open issues, spend per day for two weeks, and the 25 latest runs with their outcomes and model calls.
+- **Its data comes from its API,** a Logic App that runs four fixed queries on Log Analytics as its own managed identity. That takes a few seconds, so the page shows the runs it read last in the meantime.
 - **Sign-in is MSAL in the page,** with two app registrations that let in only you, and no secret. The token that the page gets is good for that API and nothing else.
 - **It installs as an app,** with an icon and a window of its own. Chrome on Android [asks for](https://web.dev/articles/install-criteria) a manifest with a name, a start address, a display mode, and icons of 192 and 512 pixels. Since version 108 it [doesn't ask for a service worker](https://developer.chrome.com/blog/update-install-criteria), and the page has none. So it doesn't work offline, and it can't tell you when a run ends: push notifications take a service worker, and [a private key](https://web.dev/articles/push-notifications-web-push-protocol) on a server.
 - **It reports problems to Application Insights,** sign-in above all, with a key that every visitor can read. The key adds telemetry and does nothing else. It's the one exception to the repository's rule of no keys.
 - **What issues wrote shows as text.** The page never parses it as HTML, links only to github.com, and has a strict Content Security Policy.
 - **It deploys without a key.** main.bicep deploys the site and the Logic App. A GitHub workflow uploads the page as a managed identity, whenever main changes it.
-- **It costs about nothing.** The site is on the Free plan. Each visit runs five of the Logic App's operations, and the first few thousand a month are free. Queries on the workspace's tables are free.
+- **It costs about nothing.** The site is on the Free plan. Each visit runs seven of the Logic App's operations, and the first few thousand a month are free. Queries on the workspace's tables are free.
 
 The first version was one Python file on Container Apps, behind the platform's own sign-in, which was never set up. It took about 13 seconds to wake up after a quiet spell. [docs/06](06-static-web-apps-poc.md) compares the two, and the tag [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/tree/swa-poc-2026-12-21) keeps the first.
 
@@ -198,12 +203,8 @@ The first version was one Python file on Container Apps, behind the platform's o
 - **Claude, in this repository:** the infrastructure, the sign-in, the guard rails and a first page.
 - **The worker:** the dashboard's features, one small issue at a time.
   - Each issue comes with tests that run without Azure, against [dashboard/sample.json](../dashboard/sample.json).
-  - The issues are labeled `dashboard`, and wait for the owner to add `factory:ready`:
-    - a 30-day pass rate ([#2](https://github.com/mmaitre314/az-sf/issues/2)), which has [its pull request](https://github.com/mmaitre314/az-sf/pull/6);
-    - a 14-day spend chart ([#3](https://github.com/mmaitre314/az-sf/issues/3));
-    - each run's model calls ([#4](https://github.com/mmaitre314/az-sf/issues/4));
-    - the issue board ([#5](https://github.com/mmaitre314/az-sf/issues/5)).
-  - The first three also change the queries of the dashboard's API. The page deploys itself after a merge, but the API doesn't: that takes a redeploy of infra/main.bicep. Until then, the page has to cope with answers from the old API, and the issues say so.
+  - The issues are labeled `dashboard`, and wait for the owner to add `factory:ready`. The first four are [done](#the-live-runs): the pass rate, the issue board, the spend chart and each run's model calls.
+  - Some also change the queries of the dashboard's API. The page deploys itself after a merge, but the API doesn't: that takes a redeploy of infra/main.bicep. Until then, the page has to cope with answers from the old API, and the issues say so.
 
 ## Steps for the owner
 
@@ -219,7 +220,7 @@ The first version was one Python file on Container Apps, behind the platform's o
 
 ## Next
 
-- **Reviews.** Four of each draft pull request, by two models, for about 2 cents. [docs/08](08-workers-and-trust.md#do-several-reviews-find-more) has the test behind that.
+- **Reviews.** Four of each draft pull request, by two models, for about 2 cents. [docs/08](08-workers-and-trust.md#do-several-reviews-find-more) has the test behind that. In the live runs, most of what was wrong could be seen by comparing the change with its issue, and one change had it although all its checks passed.
 - **Workers for untrusted reports,** such as vulnerability reports from strangers. They need locked machines, which docs/08 designs and tries out. This worker isn't built for that: it can reach the internet.
 - **A planning skill.** Claude would split a goal into small issues with tests.
 - **Measure on the dashboard:** the pass rate, and the cost per merged pull request.

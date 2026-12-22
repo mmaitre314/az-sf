@@ -68,16 +68,13 @@ What's left to do on the factory and its experiments. It was gathered on 2026-12
 
 ## The factory
 
-- [x] **Start the worker's first live run.** Done on 2026-12-22, by you, on [#2](https://github.com/mmaitre314/az-sf/issues/2). Its [draft pull request](https://github.com/mmaitre314/az-sf/pull/6) was open in under five minutes, for 26 cents. [docs/05](05-worker-pool-and-dashboard.md#the-first-live-run) has the details.
-- [ ] **Merge the worker's first pull request,** [#6](https://github.com/mmaitre314/az-sf/pull/6), if you like it. You. Claude read it, ran the checks on it and tried its query on the real table, and found nothing to fix.
-  - It's a draft: press "Ready for review", then merge. The page then deploys itself.
-  - The new tile shows an en dash until the dashboard's API has the new query. That takes another deployment of [infra/main.bicep](../infra/main.bicep), which Claude does when you ask.
-- [ ] **Have the worker do the next three issues.** You: label [#5](https://github.com/mmaitre314/az-sf/issues/5), then [#3](https://github.com/mmaitre314/az-sf/issues/3), then [#4](https://github.com/mmaitre314/az-sf/issues/4) `factory:ready`, each once the one before is merged, since they change the same files.
-  - #3 and #4 change the queries of the dashboard's API too, so infra/main.bicep needs a deployment after each.
+- [x] **Start the worker's first live run.** Done on 2026-12-22, by you, on [#2](https://github.com/mmaitre314/az-sf/issues/2). Its [draft pull request](https://github.com/mmaitre314/az-sf/pull/6) was open in under five minutes, for 26 cents. [docs/05](05-worker-pool-and-dashboard.md#the-live-runs) has the details.
+- [x] **Merge the worker's first pull request, and have it do the next three issues.** Done on 2026-12-22, by Claude, once you said so. It opened a pull request for each, for $3.20 together: one was right as it was, two needed a fix, and one wasn't usable, so Claude wrote that change. [docs/05](05-worker-pool-and-dashboard.md#the-live-runs) has the details.
+- [ ] **Show each run's agent log on the dashboard,** [#9](https://github.com/mmaitre314/az-sf/issues/9), which you asked for on 2026-12-22. You decide where the logs go: the Log Analytics workspace that holds the runs, as the issue proposes, or a storage account. Claude then builds the store and the query, and the worker the page's part.
 - [ ] **Measure the worker on 10–20 real issues.**
-  - Record the pass rate, the cost per merged pull request, and how much fixing each one needed.
+  - Record the pass rate, the cost per merged pull request, and how much fixing each one needed. The first four are in [docs/05](05-worker-pool-and-dashboard.md#the-live-runs).
   - This answers an open question in the [README](../README.md#open-questions), and is step 3 in [docs/03](03-gpt-oss-120b.md#next-steps).
-- [ ] **Have models review the worker's pull requests.** Claude, when you say so. Three reviews of a change by gpt-oss-120b and one by gpt-4.1-mini cost about 2 cents, and [docs/08](08-workers-and-trust.md#do-several-reviews-find-more) has the test behind that.
+- [ ] **Have models review the worker's pull requests.** Claude, when you say so. Three reviews of a change by gpt-oss-120b and one by gpt-4.1-mini cost about 2 cents, and [docs/08](08-workers-and-trust.md#do-several-reviews-find-more) has the test behind that. The three of the first four that weren't right are good cases to try it on.
 - [ ] **Get ready for untrusted reports,** such as vulnerability reports from strangers. [docs/08](08-workers-and-trust.md#next) has the design and the steps.
   - You decide where the reports arrive, where their fixes go and which code they're about. It can't be this repository, where everything is public.
   - You also decide whether to turn off web search for the whole subscription.

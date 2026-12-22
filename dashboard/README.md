@@ -6,10 +6,11 @@ A page for your phone that shows what the factory's runs did and what they cost.
 
 1. **The page** ([site/](site/)) is static files on Azure Static Web Apps, on the Free plan. It signs you in with Microsoft Entra through MSAL, in the browser, and without asking whenever it can. When it can't, it goes to Microsoft's sign-in page by itself, once: if you come back without signing in, or have the page forget you, it shows a button instead. Anyone can load these files, which are in this repository too: what the sign-in guards is the runs.
 2. **Its one function** ([api/config/](api/config/index.js)) tells the page which tenant and app to sign in with, which scope to ask for, where its API is, and where to send its telemetry. None of that is in the repo: [infra/dashboard.bicep](../infra/dashboard.bicep) keeps it in the site's settings.
-3. **Its API** is a Logic App, `factory-dashboard-api`. It takes a call only with your token, from this page. Today it does one thing: it runs two fixed queries on Log Analytics as its own managed identity, and returns the rows.
+3. **Its API** is a Logic App, `factory-dashboard-api`. It takes a call only with your token, from this page. Today it does one thing: it runs four fixed queries on Log Analytics as its own managed identity, and returns the rows. One of them reads a run's model calls, for the run that the request names.
 4. **The page shows the rows as text.** It also keeps them in the browser for a day, so that the next load has something to show while it waits for new ones: the API takes a few seconds.
-5. **It installs as an app,** from Chrome's menu: the same page and the same sign-in, with an icon and a window of its own. An installed app has no reload button, so when you come back to the page more than a minute after it loaded, it loads again, with new runs. It does that in a tab too.
-6. **The page reports what happens** to Application Insights, sign-in above all, so that a problem on your phone can be looked into: see [Telemetry](#telemetry).
+5. **It asks GitHub for the open issues** itself, from the public API, once you're signed in. That takes no token, but GitHub answers 60 such requests an hour from one address. If it refuses, that card says so, and the rest of the page works.
+6. **It installs as an app,** from Chrome's menu: the same page and the same sign-in, with an icon and a window of its own. An installed app has no reload button, so when you come back to the page more than a minute after it loaded, it loads again, with new runs. It does that in a tab too.
+7. **The page reports what happens** to Application Insights, sign-in above all, so that a problem on your phone can be looked into: see [Telemetry](#telemetry).
 
 The site holds no identity and no secret, and the one key that it hands out, for telemetry, is public. [docs/07](../docs/07-static-web-apps-threat-model.md) is the threat model. [docs/06](../docs/06-static-web-apps-poc.md) says how the sign-in, the API, the telemetry and a deploy without a key were worked out, and what else was tried.
 
@@ -20,8 +21,8 @@ The site holds no identity and no secret, and the one key that it hands out, for
 | [site/telemetry.js](site/telemetry.js) | Sends what happens on the page to Application Insights |
 | [site/manifest.json](site/manifest.json), [icons/](site/icons/), [favicon.ico](site/favicon.ico) | What browsers need to install the page as an app, and its icon in their tabs. [icons.js](icons.js) drew the pictures |
 | [site/staticwebapp.config.json](site/staticwebapp.config.json) | The headers, the Content Security Policy above all, and the block on Static Web Apps' own sign-in |
-| [test/dashboard.test.js](test/dashboard.test.js) | The browser test: the real page and the real MSAL, against the stand-ins in [test/fakes.js](test/fakes.js) for Entra, the dashboard's API and Application Insights |
-| [sample.json](sample.json) | Made-up runs for the test, in the shape of the API's rows |
+| [test/dashboard.test.js](test/dashboard.test.js) | The browser test: the real page and the real MSAL, against the stand-ins in [test/fakes.js](test/fakes.js) for Entra, the dashboard's API, GitHub and Application Insights |
+| [sample.json](sample.json) | Made-up runs, costs, model calls and issues for the test, in the shape of the API's rows and GitHub's answer |
 | [infra/dashboard.bicep](../infra/dashboard.bicep) | The site, its API, its Application Insights, the identity that deploys the page, and their settings and roles. A module of [main.bicep](../infra/main.bicep) |
 | [infra/dashboard-signin.bicep](../infra/dashboard-signin.bicep) | The two app registrations in Entra. Only you can deploy it |
 | [.github/workflows/dashboard.yml](../.github/workflows/dashboard.yml) | The deploy, which runs when main changes the page, or by hand |
@@ -47,7 +48,7 @@ To see the page as a phone shows it, with the sample's runs:
 node dashboard/test/preview.js dashboard.png dark
 ```
 
-- **Show what issues wrote as text only.** A run's title is its issue's. `el()` in app.js turns strings into text, and `safeUrl()` keeps links on GitHub.
+- **Show what issues wrote as text only.** A run's title is its issue's, and the page lists the open ones. `el()` in app.js turns strings into text, and `safeUrl()` keeps links on GitHub.
 - **Keep scripts and styles in files.** The Content Security Policy refuses inline ones, files from anywhere but the site, and calls to any host that it doesn't name.
 - **To change the icons,** edit the drawings and their `NAME` in [icons.js](icons.js), run `node dashboard/icons.js`, put the new name in manifest.json and index.html, and delete the old pictures. The name has to change because Chrome [looks at an installed app's icons again](https://developer.chrome.com/blog/improvements-to-web-app-updates) only when their addresses do.
 - **To show more of a run,** add the column to the query in infra/dashboard.bicep and to sample.json.
