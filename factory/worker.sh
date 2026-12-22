@@ -34,7 +34,7 @@ log() { echo "[$(date -u +%T)] $*"; }
 
 started=$(date +%s) title="#$ISSUE" agent=codex-cli outcome=error checks="the run stopped before the checks"
 run_url="${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}"
-agent_env=()  # until the agent's user is there
+agent_env=(HOME="$AGENT_HOME")  # and more, once the agent's user is there
 as_agent() { sudo -u agent env -i "${agent_env[@]}" bash -c "cd ~/work && $1"; }
 
 note() { # adds a step of the worker's own to the run's log: note KIND TEXT [FILE_WITH_OUTPUT EXIT_CODE MILLISECONDS]

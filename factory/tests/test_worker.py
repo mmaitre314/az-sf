@@ -182,9 +182,10 @@ def test_the_owner_can_follow_a_run(work, ingestion):  # noqa: F811
 
 def test_the_agent_reads_its_session_files_itself(work, tmp_path):
     """It could have put a link to a file of the job's user there, and what the worker reads ends up in public."""
-    work("more\n", 1)
+    _, home, _ = work("more\n", 1)
     reads = [line for line in (tmp_path / "sudo").read_text().splitlines() if ".codex/sessions" in line]
-    assert reads and all(line.startswith("-u agent env -i ") for line in reads)
+    # In its own home from the start, or this test finds the sessions of whoever runs it, such as the worker's agent.
+    assert reads and all(line.startswith(f"-u agent env -i HOME={home} ") for line in reads)
 
 
 @pytest.fixture
