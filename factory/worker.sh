@@ -77,7 +77,8 @@ title=$(jq -r .title "$OUT/issue.json")
 
 log "== agent user"
 base=$(git rev-parse HEAD)
-sudo useradd --create-home --shell /bin/bash agent || exit 1
+# With an empty home: the machine's template for new ones may be big, and the agent needs nothing from it.
+sudo useradd --create-home --skel "$(mktemp -d)" --shell /bin/bash agent || exit 1
 sudo cp -a "$REPO" "$AGENT_HOME/work" && sudo cp "$OUT/prompt.md" "$AGENT_HOME/prompt.md" &&
   sudo mkdir -p "$AGENT_HOME/.codex" "$AGENT_HOME/bin" || exit 1
 # Codex asks this command for a token; the shim replaces it with a real one on the way to Azure.
