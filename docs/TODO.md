@@ -6,12 +6,12 @@ What's left to do on the factory and its experiments. It was gathered on 2026-12
 
 ## The dashboard
 
-[dashboard/README.md](../dashboard/README.md#set-it-up) has the steps. Installing the page on your phone is the one that's left.
+[dashboard/README.md](../dashboard/README.md#set-it-up) has the steps, all done since 2026-12-22.
 
 - [x] **Create the sign-in apps.** Done on 2026-12-22, by you: step 1.
 - [x] **Turn the sign-in on.** Done on 2026-12-22, by Claude: step 3.
 - [x] **Sign in from your phone.** Done on 2026-12-22, by you: step 5. The page went to Microsoft by itself, the API took your token, and a reload reused it.
-- [ ] **Install the dashboard on your phone,** as an app. You: step 5. It was tested with Chromium on a computer only, so yours is the first phone. The page's telemetry says whether each load ran in the app, and how it ended.
+- [x] **Install the dashboard on your phone,** as an app. Done on 2026-12-22. The page's telemetry shows it opening in a window of its own, already signed in, with the runs there in under a second.
 - [x] **Turn on the page's telemetry.** Done on 2026-12-22, once you allowed its key. The deployed page, loaded from Azure in Chromium and WebKit, had its events in the workspace within about four minutes. [dashboard/README.md](../dashboard/README.md#telemetry) says what bounds the key and how to read what arrives.
 - [ ] **Get an email when the telemetry's daily cap is reached.** Optional, and Claude can write it. Anyone can flood the telemetry with the key that the page hands out, and an alert on the workspace's `Operation` table can tell you. It needs your email address, which you'd pass in when you deploy rather than keep in the repo.
 - [x] **Decide whether changes to the page start their own deploy.** Done on 2026-12-22: a push to main that changes the page deploys it, and nothing asks you first. You accepted what's left of threat 1 in [docs/07](07-static-web-apps-threat-model.md#threats).
