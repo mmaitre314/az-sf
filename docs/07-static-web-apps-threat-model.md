@@ -284,7 +284,7 @@ Three more things are possible, and this note doesn't recommend them:
 
 ## What isn't covered or verified
 
-- **Some of the sign-in's limits.** On the proof of concept, which signed in the same way, you signed in twice, from a computer and from a phone. Its API took your token, so the token's claims matched the policy, and a reload reused it. Three things weren't observed, and come from [infra/dashboard-signin.bicep](../infra/dashboard-signin.bicep) and Microsoft's documentation: the assignment check turning someone away, what the consent screen asks for, and the refresh token's 24-hour limit.
+- **Some of the sign-in's limits.** You signed in to the dashboard from a phone on 2026-12-22, and before that to the proof of concept, from a computer and from a phone. Each time, the API took your token, so the token's claims matched the policy, and a reload reused it. Three things weren't observed, and come from [infra/dashboard-signin.bicep](../infra/dashboard-signin.bicep) and Microsoft's documentation: the assignment check turning someone away, what the consent screen asks for, and the refresh token's 24-hour limit.
 - **Whether Logic Apps bills refused calls** to the dashboard's API.
 - **How far past its cap a flood of telemetry gets.** The cap was never reached.
 - **Most of GitHub's settings.** Claude Code can read the repository's rules and its limit on pull requests, and on 2026-12-22 both were as setup-github.sh sets them. It can't read the limit on issues, who has write access, the deploy keys, the apps or the Actions settings. For those, there's what the script said when you ran it: no warning, and it warns when GitHub refuses or ignores a setting, and when someone else can write.

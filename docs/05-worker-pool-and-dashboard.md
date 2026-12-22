@@ -11,8 +11,8 @@ Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static w
 - **The dashboard is a static web page, and a Logic App serves its data,** both behind Microsoft Entra sign-in. They cost about nothing. Portal dashboards and workbooks are hard to use on a phone, and the Azure mobile app doesn't show them.
 - **Status:**
   - The telemetry is live and verified.
-  - The worker is built and tested against stand-ins. Its first live run waits on a one-time GitHub setup.
-  - The dashboard is deployed. It shows the runs once its sign-in is set up, which takes [a few steps from you](../dashboard/README.md#set-it-up).
+  - The worker is built and tested against stand-ins, and GitHub is set up for it. Its first live run comes next: [TODO.md](TODO.md#the-factory) has the steps.
+  - The dashboard is deployed, and shows its owner the runs on their phone since 2026-12-22.
 
 ## Telemetry
 
