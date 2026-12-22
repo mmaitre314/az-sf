@@ -1,5 +1,6 @@
-// A Foundry resource with one project and a pay-as-you-go gpt-oss-120b deployment, a Log Analytics workspace where the
-// factory records its runs and token use (telemetry.bicep), and a phone-first dashboard of them (dashboard.bicep).
+// A Foundry resource with one project and a pay-as-you-go gpt-oss-120b deployment, an Azure OpenAI resource with
+// gpt-4.1-mini, which helps review what gpt-oss-120b writes, a Log Analytics workspace where the factory records its runs,
+// their logs and token use (telemetry.bicep), and a phone-first dashboard of them (dashboard.bicep).
 // No API keys: callers sign in with Microsoft Entra ID, and policies deny AI Services, AI Search, storage accounts,
 // Log Analytics workspaces or Application Insights in this resource group that turn keys back on.
 // Deploy at resource-group scope: see AGENTS.md for the commands.
@@ -18,6 +19,12 @@ param gptOssVersion string = '1'
 
 @description('Quota to give the deployment, in units of 1,000 tokens and 1 request per minute. The subscription\'s gpt-oss-120b pool is 5,000 units.')
 param gptOssCapacity int = 1000
+
+@description('Region for gpt-4.1-mini, which westus2 doesn\'t offer. Its deployment is global, so requests go where Azure has room.')
+param reviewerLocation string = 'westus3'
+
+@description('Quota to give gpt-4.1-mini, in units of 1,000 tokens and 1 request per minute. The subscription\'s pool is 200 units.')
+param reviewerCapacity int = 200
 
 @description('GitHub repository whose jobs on main may sign in as the agents\' identity and the dashboard\'s deployer, as owner/name.')
 param githubRepository string = 'mmaitre314/az-sf'
@@ -155,6 +162,39 @@ resource gptOss 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = 
   ]
 }
 
+// The second model that reviews the worker's changes: another family finds what the author's own model misses, and the
+// subscription has quota for no other that's as good at it (docs/08). factory/review.py makes this resource's address from
+// the first one's.
+resource reviewers 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
+  name: '${accountName}-reviewer'
+  location: reviewerLocation
+  kind: 'OpenAI'
+  sku: {
+    name: 'S0'
+  }
+  properties: {
+    customSubDomainName: '${accountName}-reviewer'
+    publicNetworkAccess: 'Enabled'
+    disableLocalAuth: true
+  }
+}
+
+resource reviewer 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = {
+  parent: reviewers
+  name: 'gpt-4.1-mini'
+  sku: {
+    name: 'GlobalStandard'
+    capacity: reviewerCapacity
+  }
+  properties: {
+    model: {
+      format: 'OpenAI'
+      name: 'gpt-4.1-mini'
+      version: '2025-04-14' // retires on April 14, 2027
+    }
+  }
+}
+
 // Identity for coding agents, in Azure containers or in the worker's GitHub Actions jobs. It can call the models and
 // record runs (telemetry.bicep), and nothing else.
 resource agents 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
@@ -179,6 +219,16 @@ resource agentsFromGitHub 'Microsoft.ManagedIdentity/userAssignedIdentities/fede
 resource agentsUseModels 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: foundry
   name: guid(foundry.id, agents.id, modelUserRoleId)
+  properties: {
+    principalId: agents.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', modelUserRoleId)
+  }
+}
+
+resource agentsUseReviewers 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: reviewers
+  name: guid(reviewers.id, agents.id, modelUserRoleId)
   properties: {
     principalId: agents.properties.principalId
     principalType: 'ServicePrincipal'
