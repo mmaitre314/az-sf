@@ -77,13 +77,14 @@ Guardrails:
 
 ## Connecting it to Codex
 
-Tested on 2026-12-12: see [note 04](04-codex-on-azure.md).
+Tested on 2026-12-12, and with a better shim on 2026-12-22: see [note 04](04-codex-on-azure.md).
 
 - Codex CLI only speaks the Responses API now; its Chat Completions mode was [deprecated](https://github.com/openai/codex/discussions/7782). The gpt-oss model page lists only Chat Completions, but the Responses API works with `gpt-oss-120b`, as Microsoft's Responses API guide says ([supported models](https://learn.microsoft.com/azure/foundry/foundry-models/how-to/generate-responses#supported-foundry-models)).
 - Point Codex at the resource's endpoint, `https://<resource>.openai.azure.com/openai/v1`, with `wire_api = "responses"`. The project endpoint answered `DeploymentNotFound`.
 - Codex signs in with Entra ID through a token command, so it doesn't need an API key, whatever Microsoft's [Codex page](https://learn.microsoft.com/azure/foundry/openai/how-to/codex#troubleshooting) says.
-- Azure loses most of gpt-oss-120b's tool calls, which stalls Codex after a step or two. It drops calls to tools the model was trained with but Codex doesn't offer, `apply_patch` included, and returns most other calls as reasoning text. A small shim between them works around both, and with it the pair got three small tasks right, twice. Chat Completions drops the first kind too, so switching to a harness that uses it, such as OpenCode, wouldn't help.
-- Azure also doesn't give the model back its reasoning between tool calls, so it plans from scratch at every step. That costs tokens, and will hurt more on longer tasks.
+- Azure loses most of gpt-oss-120b's tool calls, which stalls Codex after a step or two. It drops calls to tools the model was trained with but Codex doesn't offer, `apply_patch` included, and returns most other calls as reasoning text. Chat Completions drops them too, so switching to a harness that uses it, such as OpenCode, wouldn't help. But it can list every token the model wrote, and a small shim between Codex and Azure reads the calls from those.
+- Through the Responses API, Azure also doesn't give the model back its reasoning between tool calls, so it plans from scratch at every step. The shim passes it back.
+- With the shim, the pair gets three small tasks right every time.
 
 ## How far $100 goes
 
@@ -95,18 +96,19 @@ These are estimates. They assume agents resend their whole context on every turn
 | Small coding task | 20 turns averaging 25K tokens of context: 0.5M in, 30K out | about $0.09 | about 1,000 |
 | Larger coding task | 60 turns averaging 60K: 3.6M in, 120K out | about $0.61 | about 160 |
 
+- Measured on 2026-12-22, the worker's first four issues cost $0.19 to $0.61 each, with 1.2M to 3.9M tokens in ([note 05](05-worker-pool-and-dashboard.md#rehearsals)).
 - Failed attempts cost as much as successful ones, so with a weak model each merged change costs a few attempts' worth. Even so, note 02's $90 night-shift budget covers roughly 150 large or 1,000 small attempts a month, more than one person can review.
-- Quota isn't a constraint either: 5M tokens a minute allows about 80 requests a minute at 60K tokens each.
+- Quota isn't a constraint either: 5M tokens a minute allows about 80 requests a minute at 60K tokens each. The deployment takes 1M of them, which keeps two agents busy.
 - So the real limits are the model's quality, the Claude plan's capacity for planning and review, and your attention.
 
 ## Other options
 
-- **`gpt-4.1-mini`** is the only other usable OpenAI model. It doesn't reason, its 200K tokens a minute allows only about three 60K-token requests a minute, and it retires in April 2027. It's not worth building on.
+- **`gpt-4.1-mini`** is the only other usable OpenAI model. It doesn't reason, its 200K tokens a minute allows only about three 60K-token requests a minute, and it retires in April 2027. It's not worth building on, except as a second reviewer: it finds bugs that gpt-oss-120b misses ([note 08](08-workers-and-trust.md#do-several-reviews-find-more)).
 - **Claude through Max's API credit.** If you choose Max, its $100–$200 a month of API credit could pay for a Claude worker, which is stronger than gpt-oss but billed outside Azure ([note 01](01-factory-plan.md)).
 - **A higher quota tier** would unlock the GPT-5 Codex models. Check the subscription's quotas every month or so.
 
 ## Next steps
 
 1. Done: a Foundry resource and project with `gpt-oss-120b` on Global Standard, with API keys turned off ([infra/main.bicep](../infra/main.bicep)).
-2. Done: Codex CLI on three small tasks, signed in with Entra ID ([note 04](04-codex-on-azure.md)). With a shim for Azure's lost tool calls, it got all three right in both of two runs.
+2. Done: Codex CLI on three small tasks, signed in with Entra ID ([note 04](04-codex-on-azure.md)). With a shim for Azure's lost tool calls, it gets all three right every time.
 3. Run 10–20 real issues from a project through Codex and the shim, and record the pass rate, cost and review effort.

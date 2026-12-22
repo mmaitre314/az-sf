@@ -24,16 +24,14 @@ mkdir -p out ~/.codex
 TASKS=${TASKS:-/tasks}; GRADING=$(mktemp -d)
 mkdir -p "$TASKS" && cp -r tasks/. "$TASKS"/ && mv hidden/* "$GRADING"/
 CODEX_BASE_URL=$OPENAI_BASE_URL
-if [ -n "${DEBUG:-}" ]; then
+if [ -n "${SHIM:-}" ]; then
+  # Asks the model in its own terms, and gets its tool calls to Codex: see factory/gpt_oss_shim.py.
+  python3 factory/gpt_oss_shim.py 8090 "${OPENAI_BASE_URL%%/openai/*}" "${SHIM_ATTEMPTS:-6}" $W/out/shim.log ${DEBUG:+debug} & sleep 1
+  CODEX_BASE_URL=http://127.0.0.1:8090/openai/v1
+elif [ -n "${DEBUG:-}" ]; then
   # Route Codex through a local proxy that logs what goes to and comes back from Azure.
   python3 debug/proxy.py 8080 "${OPENAI_BASE_URL%%/openai/*}" $W/out/proxy.jsonl & sleep 1
   CODEX_BASE_URL=http://127.0.0.1:8080/openai/v1
-fi
-if [ -n "${SHIM:-}" ]; then
-  # Offer the tools gpt-oss-120b was trained with and map them to exec_command, and retry empty replies: see factory/gpt_oss_shim.py.
-  # With DEBUG too, the shim sends its requests through the logging proxy, so the log shows every try.
-  python3 factory/gpt_oss_shim.py 8090 "$([ -n "${DEBUG:-}" ] && echo http://127.0.0.1:8080 || echo "${OPENAI_BASE_URL%%/openai/*}")" "${SHIM_ATTEMPTS:-6}" $W/out/shim.log ${DEBUG:+debug} & sleep 1
-  CODEX_BASE_URL=http://127.0.0.1:8090/openai/v1
 fi
 sed -e "s#__OPENAI_BASE_URL__#$CODEX_BASE_URL#" -e "s#__TOKEN_COMMAND__#$W/factory/bin/entra-token#" factory/codex-config.toml > ~/.codex/config.toml
 
@@ -130,13 +128,13 @@ for t in ${ONLY:-t1-durations t2-orders t3-todo}; do
   jq -r 'select(.type=="item.completed" and (.item.type != "error" or (.item.text // "") != "")) | .item | if .type=="command_execution" then "$ \(.command | .[0:250]) -> exit \(.exit_code)"
     elif .type=="reasoning" then "(thinks) \(.text | gsub("\n"; " ") | .[0:250])" elif .type=="agent_message" then "(says) \(.text | gsub("\n"; " ") | .[0:250])"
     else "(\(.type)) \(.text // "" | .[0:150])" end' $W/out/$t.jsonl
-  if [ -n "${DEBUG:-}" ]; then
+  if [ -n "${DEBUG:-}" ] && [ -z "${SHIM:-}" ]; then
     echo "-- traffic:"; python3 debug/digest.py $W/out/proxy.jsonl; : > $W/out/proxy.jsonl
   fi
   if [ -n "${SHIM:-}" ]; then
-    shim=$(jq -s -r --arg n "${SHIM_ATTEMPTS:-6}" '[.[] | select(.path|endswith("/responses"))] | "\(length) model calls, \([.[].tries|length]|add // 0) tries, \([.[].rewritten|length]|add // 0) trained-tool calls mapped, \([.[].recovered // [] | length]|add // 0) calls recovered from reasoning, \([.[] | select(.tries[-1]=="empty")]|length) gave up after \($n) empty replies"' $W/out/shim.log 2>/dev/null)
+    shim=$(jq -s -r --arg n "${SHIM_ATTEMPTS:-6}" '[.[] | select(.path|endswith("/responses"))] | "\(length) model calls, \([.[].tries|length]|add // 0) tries, \([.[].rewritten|length]|add // 0) tool calls, of which \([.[].recovered // [] | length]|add // 0) that Azure had dropped, \([.[] | select(.tries[-1]=="empty")]|length) gave up after \($n) empty replies"' $W/out/shim.log 2>/dev/null)
     echo "-- shim: $shim"
-    [ -n "${DEBUG:-}" ] && jq -r 'select(.empty_reasoning_ends) | .empty_reasoning_ends[] | "(empty reply) ...\(gsub("\n"; " "))"' $W/out/shim.log 2>/dev/null
+    [ -n "${DEBUG:-}" ] && jq -r '"\(.tries | join(", ")), \(.usage | tojson)", (.wrote // [] | .[] | "   \(gsub("\n"; "\\n") | .[0:3000])")' $W/out/shim.log 2>/dev/null
     mv $W/out/shim.log $W/out/shim-$t.log 2>/dev/null
   fi
   res=$(grade $t); outcome=${res%% *}

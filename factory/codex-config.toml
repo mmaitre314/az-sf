@@ -2,6 +2,8 @@ model = "gpt-oss-120b"
 model_provider = "azure"
 model_reasoning_effort = "high"
 web_search = "disabled"
+# The model's window is 131,072 tokens, of which the shim keeps 16,384 for a reply. Codex sums up a longer history.
+model_context_window = 114688
 
 [model_providers.azure]
 name = "Azure AI Foundry (Entra ID)"
@@ -13,10 +15,14 @@ wire_api = "responses"
 command = "__TOKEN_COMMAND__"
 refresh_interval_ms = 1800000
 
-# Fewer tools for a smaller model: no hosted web search, goals or sub-agents.
+# No goals or sub-agents for a smaller model, and no plugins or apps, which Codex would fetch at each start.
 [features]
 goals = false
-multi_agent = false
+plugins = false
+apps = false
+
+[agents]
+enabled = false
 
 # No usage analytics sent to OpenAI.
 [analytics]

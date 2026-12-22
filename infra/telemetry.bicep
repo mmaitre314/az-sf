@@ -34,10 +34,10 @@ var runColumns = [
   { name: 'DurationSec', type: 'real', description: 'How long the agent worked, in seconds.' }
   { name: 'Commands', type: 'int', description: 'Shell commands the agent ran.' }
   { name: 'ModelCalls', type: 'int', description: 'Requests the agent made to the model.' }
-  { name: 'Tries', type: 'int', description: 'Requests sent to Azure, counting the shim\'s retries of empty replies.' }
+  { name: 'Tries', type: 'int', description: 'Requests sent to Azure, counting the shim\'s retries of empty replies and busy answers.' }
   { name: 'EmptyReplies', type: 'int', description: 'Model calls that still came back empty after every retry.' }
-  { name: 'Rewritten', type: 'int', description: 'Calls to tools the model was trained with that the shim rewrote as shell commands.' }
-  { name: 'Recovered', type: 'int', description: 'Tool calls the shim recovered from the end of the reasoning text.' }
+  { name: 'Rewritten', type: 'int', description: 'Tool calls that the shim handed to the agent, as shell commands.' }
+  { name: 'Recovered', type: 'int', description: 'Tool calls that Azure had dropped, and that the shim read from the model\'s tokens.' }
   { name: 'InputTokens', type: 'long', description: 'Input tokens of every try, retries included.' }
   { name: 'CachedTokens', type: 'long', description: 'Input tokens served from the prompt cache.' }
   { name: 'OutputTokens', type: 'long', description: 'Output tokens of every try, reasoning included.' }
@@ -57,8 +57,8 @@ var callColumns = [
   { name: 'CachedTokens', type: 'long', description: 'Input tokens served from the prompt cache.' }
   { name: 'OutputTokens', type: 'long', description: 'Output tokens of every try, reasoning included.' }
   { name: 'ReasoningTokens', type: 'long', description: 'Output tokens spent on reasoning.' }
-  { name: 'Rewritten', type: 'int', description: 'Calls to trained tools in the reply that the shim rewrote.' }
-  { name: 'Recovered', type: 'int', description: 'Calls the shim recovered from the reasoning text of the reply.' }
+  { name: 'Rewritten', type: 'int', description: 'Tool calls in the reply that the shim handed to the agent, as shell commands.' }
+  { name: 'Recovered', type: 'int', description: 'Tool calls in the reply that Azure had dropped, and that the shim read from the model\'s tokens.' }
 ]
 
 var tables = [
