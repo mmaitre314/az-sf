@@ -6,10 +6,10 @@ What's left to do on the factory and its experiments. It was gathered on 2026-12
 
 ## The dashboard
 
-The first three come next, in this order. [dashboard/README.md](../dashboard/README.md#set-it-up) has the commands. They don't wait for GitHub's setup, below: Claude has already uploaded the page from Azure, and until the sign-in is on, it says that it isn't set up.
+[dashboard/README.md](../dashboard/README.md#set-it-up) has the steps. Signing in is the next one.
 
-- [ ] **Create the sign-in apps.** You, in Azure Cloud Shell: step 1.
-- [ ] **Turn the sign-in on.** Claude, when you say that the apps are there: step 3.
+- [x] **Create the sign-in apps.** Done on 2026-12-22, by you: step 1.
+- [x] **Turn the sign-in on.** Done on 2026-12-22, by Claude: step 3.
 - [ ] **Sign in from your phone.** You: step 5.
 - [x] **Turn on the page's telemetry.** Done on 2026-12-22, once you allowed its key. The deployed page, loaded from Azure in Chromium and WebKit, had its events in the workspace within about four minutes. [dashboard/README.md](../dashboard/README.md#telemetry) says what bounds the key and how to read what arrives.
 - [ ] **Get an email when the telemetry's daily cap is reached.** Optional, and Claude can write it. Anyone can flood the telemetry with the key that the page hands out, and an alert on the workspace's `Operation` table can tell you. It needs your email address, which you'd pass in when you deploy rather than keep in the repo.
@@ -34,13 +34,7 @@ The first three come next, in this order. [dashboard/README.md](../dashboard/REA
 
 ## Access to Azure and GitHub
 
-- [ ] **Set up GitHub.** You, once, in Azure Cloud Shell: step 2 of [dashboard/README.md](../dashboard/README.md#set-it-up). One script does it all:
-  - it keeps strangers out: they can't change main, or open pull requests or issues. That addresses threats 22 to 24 in [docs/07](07-static-web-apps-threat-model.md#threats);
-  - it lets the page's deploys and the worker sign in to Azure. Until then, both fail;
-  - it creates the worker's labels.
-- [ ] **Check GitHub's setup.** Claude, when you say that the script has run:
-  - read the rule on main back, and see that a push to main still goes through. If GitHub refuses it, you add the Claude app to the rule's bypass list;
-  - start one deploy.
+- [x] **Set up GitHub.** Done on 2026-12-22: you ran [setup-github.sh](../factory/setup-github.sh), without a warning. Strangers can't change main anymore, or open pull requests or issues, which addresses threats 22 to 24 in [docs/07](07-static-web-apps-threat-model.md#threats). Claude then read the rule on main back, pushed to main under it, and ran the first deploy from GitHub.
 - [ ] **Delete the repository's secret `SWA_POC_CLIENT_ID`.** You, any time: only the proof of concept used it. Keep `AZURE_TENANT_ID`, which the workflows use.
 - [ ] **Give Claude's service principal less than Owner.** You. This addresses threats 4, 12, 14 and 18 in docs/07.
   - Replace its Owner role on the resource group with Contributor. Add Role Based Access Control Administrator, with a condition that allows only the roles the templates assign. Claude can write the condition.
@@ -73,7 +67,7 @@ The first three come next, in this order. [dashboard/README.md](../dashboard/REA
 
 ## The factory
 
-- [ ] **Start the worker's first live run,** once GitHub is set up.
+- [ ] **Start the worker's first live run.** GitHub is set up for it since 2026-12-22.
   - Claude, when you say so, first rewrites its issues, [#2](https://github.com/mmaitre314/az-sf/issues/2), [#3](https://github.com/mmaitre314/az-sf/issues/3), [#4](https://github.com/mmaitre314/az-sf/issues/4) and [#5](https://github.com/mmaitre314/az-sf/issues/5). They describe changes to the old dashboard's Python file.
   - It also has the worker install Playwright. Without it, [checks.sh](../factory/checks.sh) skips the dashboard's test, and the worker's changes to the page would go untested.
   - You then label #2, the smallest, `factory:ready`.

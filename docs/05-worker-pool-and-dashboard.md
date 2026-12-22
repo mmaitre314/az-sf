@@ -106,10 +106,15 @@ Locally, with stand-ins for the model, the Logs Ingestion API, GitHub and the Az
 - **The workflow's condition:** [its test](../factory/tests/test_workflows.py) works it out for the owner and for strangers, by label and by hand.
 - **setup-github.sh:** [its tests](../factory/tests/test_setup_github.py) check that it makes the right calls, keeps strangers out before it stores anything, and passes the secrets' values on stdin. It warns when Azure doesn't trust the repository, when GitHub refuses a setting, and when someone else has write access. Its requests, sent by the real GitHub CLI to a local server, matched GitHub's published description of its API.
 
-Not yet tested, because it needs the one-time setup below:
+In GitHub, once the owner had run setup-github.sh on 2026-12-22, without a warning:
 
-- **A live run** in GitHub Actions.
-- **What GitHub makes of the settings.** Two things matter: that the rule on main lets through the agents that push as the owner, and that the worker's token can still open pull requests. GitHub limits those to people with write access. It [says](https://github.com/orgs/community/discussions/187038) that Dependabot counts as one, and doesn't mention workflows.
+- **The rule on main** lets through a Claude Code session, which pushes as the owner.
+- **The dashboard's deploy,** started by hand, signed in to Azure from main and uploaded the page.
+
+Not yet tested:
+
+- **A live run** of the worker in GitHub Actions.
+- **Whether the worker's token can open pull requests.** GitHub limits those to people with write access. It [says](https://github.com/orgs/community/discussions/187038) that Dependabot counts as one, and doesn't mention workflows.
 
 ### Limits
 
