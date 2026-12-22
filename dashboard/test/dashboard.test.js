@@ -1,6 +1,10 @@
 // A browser test of the dashboard: how the page signs you in, reads the runs, shows them and reports what happened, with
 // the real MSAL and no Azure. Chromium runs dashboard/site from a local server that sends the config file's headers, and
-// the stand-ins in fakes.js answer for Microsoft Entra, the dashboard's API and Application Insights.
+// the stand-ins in fakes.js answer for Microsoft Entra, the dashboard's API, GitHub and Application Insights.
+//
+// The functions given to page.evaluate() and page.waitForFunction() run in the page. They can't take a locator, so find
+// the element in there. waitForFunction() takes the function, then its argument, then the options. What they return
+// arrives as plain data: an SVG element's getBBox() comes out empty, but the numbers in it don't.
 //
 // Needs Node and Playwright with Chromium. factory/checks.sh runs it when they're installed:
 //
