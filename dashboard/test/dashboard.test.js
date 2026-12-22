@@ -343,7 +343,7 @@ test("a run shows what it worked on, how it ended in words, how long ago, for ho
   const items = await page.evaluate(() => [...document.querySelectorAll("#runs .run")].map((run) => [
     run.querySelector(".title").textContent, run.querySelector(".title a")?.href,
     run.querySelector(".status").className, run.querySelector(".status").lastChild.textContent,
-    run.querySelector(".meta > span:last-child").textContent, run.querySelector(".checks").textContent]));
+    run.querySelector(".facts").textContent, run.querySelector(".checks").textContent]));
   const link = (id) => `https://github.com/mmaitre314/az-sf/actions/runs/${id}`;
   assert.deepEqual(items, [
     ["Show the last 14 days of spend as a bar chart", link(1001), "status good", "passed",
@@ -449,6 +449,307 @@ test("opening a run's model calls gets them from the API, once", async (t) => {
   await calls.nth(2).locator("table").waitFor();
   assert.match(await calls.nth(2).innerText(), /HTTP <b>429<\/b>/);
   assert.deepEqual(asked(), [SAMPLE.runs[0].RunId, SAMPLE.runs[1].RunId, SAMPLE.runs[1].RunId, odd]);
+});
+
+// The run whose log the sample has.
+const LOGGED = SAMPLE.runs[0];
+
+// Opens the first run's log from the list, and waits for its first step.
+async function openLogOf(page) {
+  await page.getByRole("link", { name: "Log", exact: true }).first().click();
+  await page.locator("#log .step").first().waitFor();
+}
+
+// What an item of the log says while it's closed, after its kind.
+const linesOf = (items) => items.evaluateAll((all) => all.map((item) => `${item.className.replace("step ", "")}: ${
+  (item.querySelector("summary") ?? item).innerText.trim().replace(/\s+/g, " ")}`));
+const logItems = (page) => page.locator("#log .card > .steps > .step");
+const logState = (page) => page.locator("#log [role=status]").textContent();
+
+// The runs and steps that the page asked the API for, after the runs that it read first.
+const asksFor = (api) => api.calls.slice(1).map((call) => {
+  const query = new URL(call.url).searchParams;
+  return query.has("log") ? [query.get("log"), Number(query.get("after"))] : "runs";
+});
+
+test("a run's log shows what the agent thought and did, a line for each step, which opens to what came out", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const api = new FakeDashboardApi(entra);
+  const page = await open(t, entra, api, UTC);
+  await page.clock.install({ time: NOW });
+  await page.goto(origin + "/");
+  await settle(page);
+  assert.equal(await page.getByRole("link", { name: "Log" }).count(), 1, "none for a run without steps");
+  await openLogOf(page);
+  assert.equal((await page.locator("#log .run").innerText()).replace(/\s+/g, " "),
+    `${LOGGED.Title} ✓ passed 18 min ago · 7 min · 58 calls · $0.09 worker · all 6 passed`);
+  assert.deepEqual(await linesOf(logItems(page)), [
+    "stage: Setting up 0:00",
+    "stage: Writing the change 0:37",
+    "look: Read 1 file, searched 2 times 0:47",
+    "thought: One bar per day. Add the query first, then the page.",
+    "edit: Edited dashboard.bicep +6 −1 1:29",
+    "edit failed: Couldn't edit app.js apply_patch verification failed: Failed to find expected lines in " +
+      "dashboard/site/app.js: 2:43",
+    "edit: Edited app.js, style.css +3 −0 3:05",
+    "command failed: node --test dashboard/test/dashboard.test.js 41 s · exit 1 ✖ the chart shows what each of the " +
+      "last 14 days cost (812.1ms) 3:16",
+    "thought: 13 days, not 14: today is missing, because it has no runs yet.",
+    "edit: Edited app.js +1 −1 4:05",
+    "command: factory/checks.sh 68 s 4:09",
+    "said: Added a chart of the spend per day to the dashboard. - API: a daily query, with the spend of each of the " +
+      "last 14 days. - Page: chart() draws a bar per day, and a day without runs has none. I ran factory/checks.sh, and " +
+      "all checks passed.",
+    "checks: The factory's checks: all 6 passed · 70 s 5:28",
+  ]);
+  assert.equal(await logState(page), "");
+  assert.deepEqual(await logItems(page).nth(11).locator("b, code").allTextContents(),
+    ["API", "daily", "Page", "chart()", "factory/checks.sh"]);
+
+  // Looks in a row share a line, which opens to each of them, and each of those to what it found.
+  assert.equal(await page.locator("#log pre").count(), 0, "what's inside a line is built when it opens");
+  const press = (item) => item.locator("summary").first().click();
+  const looks = logItems(page).nth(2);
+  await press(looks);
+  const inside = looks.locator(".step");
+  await inside.nth(4).waitFor();
+  assert.deepEqual(await linesOf(inside), [
+    "thought: We need to add a chart of the spend per day. Let's look at the page first. Then the API's queries, in " +
+      "infra/dashboard.bicep.",
+    "look: Listed dashboard 0:47", "look: Searched all files for Cost24h|Cost30d 0:51",
+    "thought: The tiles are filled in showRuns. Open app.js there.", "look: Read app.js, lines 190–214 0:55"]);
+  await press(inside.nth(4));
+  await inside.nth(4).locator("pre").waitFor();
+  assert.equal(await inside.nth(4).locator(".label").textContent(), "dashboard/site/app.js");
+  assert.match(await inside.nth(4).locator("pre").textContent(), /^190:function showRuns[^]+\n199:.*\n$/);
+  assert.equal(await inside.nth(4).locator(".more summary").textContent(), "… 15 more lines");
+  await press(inside.nth(4).locator(".more"));
+  await inside.nth(4).locator(".more pre").waitFor();
+  assert.match(await inside.nth(4).locator(".more pre").textContent(), /^200:[^]+\n214: {2}\}\n$/);
+
+  // A diff shows what's added and removed, and a long output its end, with what came before in a fold.
+  const edited = logItems(page).nth(4);
+  await press(edited);
+  await edited.locator("pre").waitFor();
+  assert.deepEqual(await edited.locator("pre span").evaluateAll((lines) => lines.map((line) => line.className)),
+    ["place", "", "", "removed", ...Array(6).fill("added")]);
+  const failed = logItems(page).nth(7);
+  await press(failed);
+  await failed.locator("pre").waitFor();
+  assert.match(await failed.locator("details > pre").first().textContent(), /AssertionError[^]+ℹ fail 1\n$/);
+  await press(failed.locator(".more"));
+  await failed.locator(".more pre").waitFor();
+  assert.match(await failed.locator(".more pre").textContent(), /^✔ test number 1 /);
+
+  // A log that's all there is read once.
+  await page.clock.fastForward(20 * 60e3);
+  await page.waitForTimeout(100);
+  assert.deepEqual(asksFor(api), [[LOGGED.RunId, 0]]);
+});
+
+test("the way back from a log leads to the runs as you left them, and they're read again after a while", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const api = new FakeDashboardApi(entra);
+  const page = await open(t, entra, api, { ...UTC, expected: /status of 502/ });
+  await page.clock.setFixedTime(NOW);
+  await page.goto(origin + "/");
+  await settle(page);
+  await page.locator("#runs details summary").first().click();
+  await page.locator("#runs table").waitFor();
+  const shows = () => page.evaluate(() => ({ log: document.getElementById("log").offsetHeight > 0,
+    runs: document.getElementById("dashboard").offsetHeight > 0, y: scrollY, table: !!document.querySelector("#runs table"),
+    open: document.querySelector("#runs details").open }));
+  const link = page.getByRole("link", { name: "Log", exact: true });
+  await link.scrollIntoViewIfNeeded();
+  const before = await shows();
+  assert.ok(before.y > 0 && before.open && before.table, JSON.stringify(before));
+  assert.equal(before.log, false);
+  for (const back of [() => page.goBack(), () => page.getByRole("link", { name: "‹ Runs" }).click()]) {
+    await openLogOf(page);
+    const { log, runs, y } = await shows();
+    assert.deepEqual({ log, runs, y }, { log: true, runs: false, y: 0 });
+    await back();
+    await page.locator("#runs").waitFor();
+    assert.deepEqual(await shows(), before);
+    // Chromium remembers where you were on the page by itself. The second time, it's like a browser that doesn't.
+    await page.evaluate(() => { history.scrollRestoration = "manual"; });
+  }
+  await page.goForward();
+  assert.equal((await shows()).log, true, "the link went back, as the button does");
+
+  // An open log stays, however long you were away. The runs were read with it, so they're old by then.
+  await page.locator("#log .step").first().waitFor();
+  await page.clock.setFixedTime(NOW + 2 * HOUR);
+  const called = api.calls.length;
+  await tellThatYou(page, "leave");
+  await tellThatYou(page, "comeBack");
+  await page.waitForTimeout(300);
+  assert.deepEqual([(await shows()).log, api.calls.length], [true, called]);
+  api.totals = [{ ...SAMPLE.totals[0], Runs24h: 6 }];
+  await page.goBack();
+  await page.waitForFunction(() => document.getElementById("runs24h").textContent === "6");
+  assert.equal(plain((await look(page)).age), "As of 5:00 AM");
+  assert.deepEqual(asksFor(api).slice(-1), ["runs"]);
+
+  // When they can't be read again, the old ones stay.
+  await openLogOf(page);
+  await page.clock.setFixedTime(NOW + 4 * HOUR);
+  api.broken = true;
+  await page.goBack();
+  await page.waitForFunction(() => /couldn't update/.test(document.getElementById("age").textContent));
+  assert.equal((await look(page)).runs, SAMPLE.runs.length);
+});
+
+test("the log of a run that goes on follows it to its end, and what you opened stays open", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const steps = SAMPLE.steps;
+  const at = (seconds) => new Date(NOW + seconds * 1000).toISOString();
+  const run = { ...LOGGED, Outcome: "running", Checks: "Writing the change", TimeGenerated: at(-20), Steps: 5 };
+  const logs = { [run.RunId]: steps.slice(0, 5) };
+  const api = new FakeDashboardApi(entra, { runs: [run], logs });
+  const page = await open(t, entra, api, { ...UTC, expected: /status of 502/ });
+  await page.clock.install({ time: NOW });
+  await page.goto(origin + "/");
+  await settle(page);
+  assert.equal(await page.locator("#runs .status").getAttribute("class"), "status active");
+  assert.match(await page.locator("#runs .run").innerText(), /running\s+just now[^]+worker · Writing the change/);
+  await openLogOf(page);
+  const GOES_ON = "The run goes on. New steps show up here.";
+  assert.equal(await logState(page), GOES_ON);
+  const items = logItems(page);
+  assert.equal((await linesOf(items)).at(-1), "look: Searched 2 times 0:47");
+  await items.last().locator("summary").first().click();
+  await items.last().locator(".step", { hasText: "Searched all files" }).locator("summary").click();
+  await items.last().locator("pre").waitFor();
+
+  // Every 20 seconds, it asks for what follows the last step, and only the end of the list changes.
+  const waitFor = (text) => page.waitForFunction((words) => document.getElementById("log").innerText.includes(words), text);
+  await items.first().evaluate((item) => { item.dataset.same = "yes"; });
+  Object.assign(logs, { [run.RunId]: steps.slice(0, 8) });
+  Object.assign(run, { TimeGenerated: at(18), Steps: 8 });
+  await page.clock.fastForward(20e3);
+  await waitFor("One bar per day.");
+  assert.equal((await linesOf(items)).at(-2), "look: Read 1 file, searched 2 times 0:47");
+  assert.equal(await items.nth(2).locator("pre").isVisible(), true, "the search is still open, in the group that grew");
+  assert.equal(await items.first().getAttribute("data-same"), "yes");
+  assert.deepEqual(asksFor(api), [[run.RunId, 0], [run.RunId, 5]]);
+
+  // A step that's late: the ones after it show, and it finds its place when it comes.
+  Object.assign(logs, { [run.RunId]: [...steps.slice(0, 8), ...steps.slice(9, 11)] });
+  await page.clock.fastForward(20e3);
+  await waitFor("Edited app.js, style.css");
+  logs[run.RunId] = steps.slice(0, 11);
+  api.broken = true;
+  await page.clock.fastForward(20e3);
+  await waitFor("Couldn't read on. Trying again in 40 s. The dashboard's API answered 502.");
+  api.broken = false;
+  await page.clock.fastForward(40e3);
+  await waitFor("Edited dashboard.bicep +6 −1");
+  assert.deepEqual((await linesOf(items)).slice(4, 6).map((line) => line.split(" ").slice(0, 3).join(" ")),
+    ["edit: Edited dashboard.bicep", "edit failed: Couldn't"]);
+  assert.deepEqual(asksFor(api).slice(2), [[run.RunId, 8], [run.RunId, 8], [run.RunId, 8]]);
+  assert.equal(await logState(page), GOES_ON);
+
+  // It ended, and its last steps come later. At the end of the page, you stay there.
+  Object.assign(run, { Outcome: "passed", Checks: "all 6 passed", TimeGenerated: at(100), Steps: steps.length });
+  await page.getByRole("button", { name: "Last step" }).click();
+  await page.clock.fastForward(20e3);
+  await waitFor("The last steps are on their way.");
+  assert.match(await page.locator("#log .run").innerText(), /passed/);
+  logs[run.RunId] = steps;
+  await page.clock.fastForward(20e3);
+  await waitFor("The factory's checks: all 6 passed");
+  assert.equal(await logState(page), "");
+  assert.ok(await page.evaluate(() => innerHeight + scrollY >= document.documentElement.scrollHeight - 1));
+  const called = api.calls.length;
+  await page.clock.fastForward(60e3);
+  await page.waitForTimeout(100);
+  assert.equal(api.calls.length, called, "nothing more to ask for");
+});
+
+test("a log stops following a run that stopped reporting, or whose steps got lost, and doesn't ask while it's hidden",
+  async (t) => {
+    const entra = new FakeEntra(origin, { session: true });
+    const run = { ...LOGGED, Outcome: "running", Checks: "Writing the change", Steps: SAMPLE.steps.length + 2,
+      TimeGenerated: new Date(NOW - 9.5 * 60e3).toISOString() };
+    const api = new FakeDashboardApi(entra, { runs: [run] });
+    const page = await open(t, entra, api, UTC);
+    await page.clock.install({ time: NOW });
+    await page.goto(origin + "/");
+    await settle(page);
+    await openLogOf(page);
+    assert.match(await logState(page), /The run goes on/);
+    await tellThatYou(page, "leave");
+    await page.clock.fastForward(60e3);
+    await page.waitForTimeout(100);
+    assert.equal(asksFor(api).length, 1, "nobody's looking");
+    await tellThatYou(page, "comeBack");
+    await page.waitForFunction(() => /stopped reporting/.test(document.querySelector("#log .run").innerText));
+    assert.equal(await logState(page), "2 steps of this log didn't arrive.");
+    assert.equal(asksFor(api).length, 2);
+    await page.clock.fastForward(10 * 60e3);
+    await page.waitForTimeout(100);
+    assert.equal(asksFor(api).length, 2);
+    await page.goBack();
+    assert.match(await page.locator("#runs .status").innerText(), /stopped reporting/);
+  });
+
+test("a log's address opens it, also through Microsoft's sign-in, and a log that isn't there says so", async (t) => {
+  const entra = new FakeEntra(origin);
+  const odd = "a&b='c'|d+e";
+  const api = new FakeDashboardApi(entra, { logs: { [LOGGED.RunId]: SAMPLE.steps,
+    [odd]: [{ ...SAMPLE.steps[0], Text: "Odd" }] } });
+  const page = await open(t, entra, api, { ...UTC, expected: /status of 502/ });
+  await page.clock.setFixedTime(NOW);
+  const address = (id) => `${origin}/#log=${encodeURIComponent(id)}`;
+  await Promise.all([page.waitForURL((url) => url.pathname === "/redirect.html"), page.goto(address(LOGGED.RunId))]);
+  await page.waitForURL(address(LOGGED.RunId));
+  await settle(page);
+  await page.locator("#log .step").first().waitFor();
+  assert.equal(await page.locator("#log .run .title").textContent(), LOGGED.Title);
+  assert.equal(entra.trips, 1);
+  await page.getByRole("link", { name: "‹ Runs" }).click();
+  await page.locator("#runs").waitFor();
+  assert.equal(new URL(page.url()).hash, "");
+
+  // A run that isn't among the last ones, with an odd ID.
+  await page.goto(address(odd));
+  await page.locator("#log .step").first().waitFor();
+  assert.deepEqual([await page.locator("#log .title").textContent(), await linesOf(logItems(page))],
+    [odd, ["stage: Odd 0:00"]]);
+  assert.deepEqual(asksFor(api).at(-1), [odd, 0]);
+  await page.goto(address("worker-0-1"));
+  await page.waitForFunction(() => /No log of this run/.test(document.getElementById("log").innerText));
+
+  // An API that's older than the page has no logs, and says how to get them.
+  api.withoutLogs = true;
+  await page.goto(address(LOGGED.RunId));
+  await page.waitForFunction(() => /Couldn't read the log\. .*Deploy infra\/main\.bicep again/
+    .test(document.getElementById("log").innerText));
+});
+
+test("what a log quotes shows as text, whatever the kind of step, and nothing in it pushes the page sideways", async (t) => {
+  const odd = "<script>alert(1)</script><img src=x onerror=alert(2)><i>`<u>x</u>`</i> **<s>y</s>** " + "w".repeat(300);
+  const kinds = ["thought", "said", "read", "search", "list", "edit", "command", "compacted", "error", "stage", "checks",
+    "review", "<u>new</u>"];
+  const odder = kinds.flatMap((Kind) => [0, 3].map((ExitCode) => ({ Kind, ExitCode, Text: odd, Path: `${odd}/${odd}`,
+    Output: `${odd}\n`.repeat(30), Added: 1, Removed: 2, DurationMs: 6000 })));
+  const steps = odder.map((step, i) => ({ ...step, Step: i + 1, TimeGenerated: "2026-12-13T02:00:00Z" }));
+  const entra = new FakeEntra(origin, { session: true });
+  const api = new FakeDashboardApi(entra, { runs: [{ ...LOGGED, Title: odd, Checks: odd }], logs: { [LOGGED.RunId]: steps } });
+  const page = await open(t, entra, api);
+  await page.goto(origin + "/");
+  await settle(page);
+  await openLogOf(page);
+  // Opens every line, and then what's in it.
+  for (let closed = 1; closed;) {
+    closed = await page.locator("#log details:not([open])").evaluateAll((all) => all.map((d) => { d.open = true; }).length);
+    await page.waitForTimeout(50);
+  }
+  assert.equal(await page.locator("#log :is(script, img, i, u, s)").count(), 0);
+  assert.equal(await page.locator("#log .step").count(), steps.length + 1, "one line for the looks in a row, and each");
+  assert.equal((await page.locator("#log").textContent()).split("<img src=x onerror=alert(2)>").length > 100, true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
 });
 
 test("what issues wrote shows as text, and a link that isn't GitHub's shows as no link", async (t) => {

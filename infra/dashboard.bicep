@@ -52,22 +52,24 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2025-02-01' existin
 // return, and that's what the dashboard shows. What else the page comes to need can go here, or in another Logic App with
 // the same policy, once its host is in the page's Content Security Policy.
 
-// The dashboard's queries. The workspace keeps the runs and calls for 30 days. dashboard/sample.json has rows in their
-// shape.
+// The dashboard's queries. The workspace keeps the runs, their calls and their steps for 30 days. A run that was recorded
+// while it went on has several rows, of which the last one counts. dashboard/sample.json has rows in the queries' shape.
 var queries = {
   totals: '''
 FactoryRuns_CL
+| summarize arg_max(TimeGenerated, *) by RunId
 | summarize Runs24h = countif(TimeGenerated > ago(1d)),
     Passed24h = countif(TimeGenerated > ago(1d) and Outcome == 'passed'),
     Cost24h = sumif(CostUsd, TimeGenerated > ago(1d)),
     Tokens24h = sumif(InputTokens + OutputTokens, TimeGenerated > ago(1d)),
-    Runs30d = count(), Passed30d = countif(Outcome == 'passed'), Cost30d = sum(CostUsd)
+    Runs30d = countif(Outcome != 'running'), Passed30d = countif(Outcome == 'passed'), Cost30d = sum(CostUsd)
 '''
   runs: '''
 FactoryRuns_CL
+| summarize arg_max(TimeGenerated, *) by RunId
 | top 25 by TimeGenerated desc
 | project TimeGenerated, RunId, Source, Task, Title, Outcome, Checks, DurationSec, ModelCalls, InputTokens, OutputTokens,
-    CostUsd, Url
+    CostUsd, Url, Steps
 '''
   // The model calls of the run that the request's run parameter names, or none. The run's ID comes from the request. It
   // goes through base64 so that, whatever it holds, it can't end the string and add to the query.
@@ -78,9 +80,21 @@ FactoryCalls_CL
 | order by TimeGenerated asc
 | project TimeGenerated, Status, Tries, LatencyMs, InputTokens, OutputTokens, Recovered
 '''
+  // The log of the run that the request's log parameter names: its steps, or with an after parameter, those that follow
+  // that step. A step can be there twice, if the worker didn't hear that the first one had arrived.
+  steps: '''
+let run = base64_decode_tostring('@{base64(coalesce(triggerOutputs()?['queries']?['log'], ''))}');
+let after = toint(base64_decode_tostring('@{base64(coalesce(triggerOutputs()?['queries']?['after'], '0'))}'));
+FactorySteps_CL
+| where isnotempty(run) and RunId == run and Step > after
+| summarize arg_max(TimeGenerated, *) by Step
+| order by Step asc
+| project Step, TimeGenerated, Kind, Path, Text, Output, ExitCode, Added, Removed, DurationMs
+'''
   daily: '''
 FactoryRuns_CL
 | where TimeGenerated >= startofday(ago(13d))
+| summarize arg_max(TimeGenerated, CostUsd) by RunId
 | summarize CostUsd = sum(CostUsd) by Day = startofday(TimeGenerated)
 '''
 }
@@ -193,6 +207,7 @@ resource api 'Microsoft.Logic/workflows@2019-05-01' = {
               totals: '@body(\'totals\')'
               runs: '@body(\'runs\')'
               calls: '@body(\'calls\')'
+              steps: '@body(\'steps\')'
               daily: '@body(\'daily\')'
             }
           }

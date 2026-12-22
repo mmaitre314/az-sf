@@ -292,11 +292,12 @@ function table(rows, sample) {
 // The dashboard's API as Logic Apps runs it. It answers any origin's preflight, and allows any origin on every answer. It
 // takes GET only, and runs the workflow only for a token Entra issued whose claims all match the policy. `user` is
 // the object ID the policy names; `broken` makes the workflow fail to read Log Analytics; `ready` is a promise that its
-// answers wait for; `totals`, `runs` and `daily` are the rows it reads.
+// answers wait for; `totals`, `runs` and `daily` are the rows it reads, and `modelCalls` and `logs` those of each run.
 class FakeDashboardApi {
   constructor(entra, { user = USER.oid, broken = false, ready = null, totals = SAMPLE.totals, runs = SAMPLE.runs,
-    daily = SAMPLE.daily, modelCalls = { [SAMPLE.runs[0].RunId]: SAMPLE.calls } } = {}) {
-    Object.assign(this, { entra, user, broken, ready, totals, runs, daily, modelCalls, calls: [] });
+    daily = SAMPLE.daily, modelCalls = { [SAMPLE.runs[0].RunId]: SAMPLE.calls },
+    logs = { [SAMPLE.runs[0].RunId]: SAMPLE.steps } } = {}) {
+    Object.assign(this, { entra, user, broken, ready, totals, runs, daily, modelCalls, logs, calls: [] });
   }
 
   async handle(route, url) {
@@ -310,8 +311,8 @@ class FakeDashboardApi {
     const token = (request.headers()["authorization"] || "").replace(/^Bearer /, "");
     this.calls.push({ method: request.method(), url: url.href, token });
     const refuse = (status, code) => route.fulfill({ status, headers: anyOrigin, json: { error: { code } } });
-    const run = url.searchParams.get("run");
-    if (url.href.replace(/&run=.*$/, "") !== API_URL) return refuse(404, "WorkflowNotFound");
+    const [run, log, after] = ["run", "log", "after"].map((name) => url.searchParams.get(name));
+    if (url.href.replace(/&(run|log)=.*$/, "") !== API_URL) return refuse(404, "WorkflowNotFound");
     if (request.method() !== "GET") return refuse(400, "TriggerRequestMethodNotValid");
     if (!token) return refuse(401, "DirectApiAuthorizationRequired");
     const claims = this.entra.accessTokens.has(token) ? claimsOf(token) : {};
@@ -327,7 +328,8 @@ class FakeDashboardApi {
     }
     return route.fulfill({ headers: { ...anyOrigin, "Cache-Control": "no-store" },
       json: { totals: table(this.totals, SAMPLE.totals), runs: table(this.runs, SAMPLE.runs),
-        daily: table(this.daily, SAMPLE.daily), calls: table(this.modelCalls[run] || [], SAMPLE.calls) } });
+        daily: table(this.daily, SAMPLE.daily), calls: table(this.modelCalls[run] || [], SAMPLE.calls),
+        ...(!this.withoutLogs && { steps: table((this.logs[log] || []).filter((step) => step.Step > after), SAMPLE.steps) }) } });
   }
 }
 

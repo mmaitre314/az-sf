@@ -9,6 +9,8 @@
 //
 // The API takes a few seconds, so the page keeps the runs it read last in the browser, and shows them meanwhile.
 //
+// A run's log has a view of its own, in log.js.
+//
 // Browsers can install the page as an app, which manifest.json describes. It's the same page, in a window of its own.
 //
 // What happens goes to telemetry.js, sign-in above all: each fact under "How you were signed in" but your name, MSAL's
@@ -28,7 +30,12 @@ const OUTCOMES = {
   error: ["critical", "!", "error"],
   timeout: ["warning", "⌛", "timed out"],
   no_change: ["neutral", "–", "no change"],
+  running: ["active", "…", "running"],
 };
+const LOST = ["critical", "!", "stopped reporting"];
+// The worker records a run every 30 seconds while it goes on. After this long without a record, in milliseconds, the run
+// has ended without saying so, as when GitHub cancels its job.
+const LOST_AFTER = 10 * 60e3;
 const DOT = " · ";
 
 const $ = (id) => document.getElementById(id);
@@ -150,19 +157,20 @@ async function askApi(url, token) {
   return response.json();
 }
 
-async function readRuns(url, token) {
-  const answer = await askApi(url, token);
+// The runs, which every answer of the API has.
+function runsIn(answer) {
   return { totals: rows(answer.totals), runs: rows(answer.runs), daily: answer.daily ? rows(answer.daily) : [] };
 }
 
-// The address of the dashboard's API, and a function that gets a token for it. main() sets it once you're signed in.
-let api = null;
-
-async function readCalls(runId) {
-  const answer = await askApi(`${api.url}&run=${encodeURIComponent(runId)}`, await api.token());
-  if (!answer.calls) throw new Error("The dashboard's API doesn't return them yet. Deploy infra/main.bicep again.");
-  return rows(answer.calls);
+// The rows that a request asked for besides the runs, unless the API is older than the page.
+function rowsOf(answer, name) {
+  if (!answer[name]) throw new Error("The dashboard's API doesn't return them yet. Deploy infra/main.bicep again.");
+  return rows(answer[name]);
 }
+
+// Asks the dashboard's API, with what the request adds to its address, and a token for it. main() sets it once you're
+// signed in.
+let api = null;
 
 // A count for a tile: 1,284, 12.9K, 558K, 4.2M.
 function compact(n) {
@@ -292,7 +300,7 @@ function modelCalls(runId) {
     asked = true;
     calls.replaceChildren("Loading…");
     try {
-      const read = await readCalls(runId);
+      const read = rowsOf(await api.ask(`&run=${encodeURIComponent(runId)}`), "calls");
       calls.replaceChildren(read.length ? el("table", {},
         el("tr", {}, ...["Time", "Reply"].map((name) => el("th", {}, name)),
           ...["Took", "In", "Out"].map((name) => el("th", { class: "number" }, name))),
@@ -306,19 +314,35 @@ function modelCalls(runId) {
   return details;
 }
 
-function runItem(run, now) {
+function lost(run, now) {
+  return run.Outcome === "running" && now - parseTime(run.TimeGenerated) > LOST_AFTER;
+}
+
+// What a run worked on, how it went and what its checks said, in the list of runs and on top of its log.
+function runHead(run, now, ...links) {
   const title = run.Title || run.Task || "Untitled run";
   const url = safeUrl(run.Url);
-  const [state, icon, words] = OUTCOMES[run.Outcome] || ["neutral", "?", run.Outcome || "unknown"];
+  const [state, icon, words] = lost(run, now) ? LOST
+    : OUTCOMES[run.Outcome] || ["neutral", "?", run.Outcome || "unknown"];
   const facts = [ago(parseTime(run.TimeGenerated), now), duration(run.DurationSec), `${compact(run.ModelCalls)} calls`,
     money(run.CostUsd)];
-  return el("li", { class: "run" },
+  return [
     el("div", { class: "title" }, url ? el("a", { href: url }, title) : title),
     el("div", { class: "meta" },
       el("span", { class: `status ${state}` }, el("span", { class: "icon", "aria-hidden": "true" }, icon), words),
-      el("span", {}, facts.join(DOT))),
-    el("div", { class: "checks" }, `${run.Source ?? ""}${DOT}${run.Checks ?? ""}`),
-    ...(run.RunId ? [modelCalls(run.RunId)] : []));
+      el("span", { class: "facts" }, facts.join(DOT))),
+    el("div", { class: "meta" }, el("div", { class: "checks" }, `${run.Source ?? ""}${DOT}${run.Checks ?? ""}`), ...links),
+  ];
+}
+
+// The model calls of each run, which stay open when the page reads the runs again, unless there are more by then.
+const callsOf = new Map();
+
+function runItem(run, now) {
+  const log = run.Steps ? [el("a", { class: "to-log", href: `#log=${encodeURIComponent(run.RunId)}` }, "Log")] : [];
+  const key = `${run.RunId} ${run.ModelCalls}`;
+  if (run.RunId && !callsOf.has(key)) callsOf.set(key, modelCalls(run.RunId));
+  return el("li", { class: "run" }, ...runHead(run, now, ...log), ...(run.RunId ? [callsOf.get(key)] : []));
 }
 
 // When the runs shown were read, such as "2:41 PM", or "Sun 2:41 PM" on another day, and what's up with newer ones.
@@ -329,7 +353,9 @@ function showAge(time, newer = "") {
     minute: "2-digit" }) + (newer && DOT + newer);
 }
 
+let shown = null; // the runs on the page, and when they were read
 function showRuns({ time, totals, runs, daily }, newer) {
+  shown = { runs, time };
   const t = totals[0] || {};
   $("runs24h").textContent = compact(t.Runs24h);
   $("passed24h").textContent = `${compact(t.Passed24h)} passed`;
@@ -369,6 +395,17 @@ async function showBoard() {
   } catch (e) {
     board.textContent = "GitHub didn't answer.";
     report.exception(e, { step: "issues" });
+  }
+}
+
+// Reads the runs again, as when you come back from a log that you read for a while.
+async function updateRuns() {
+  showAge(shown.time, "updating…");
+  try {
+    showRuns({ ...runsIn(await api.ask("")), time: Date.now() });
+  } catch (e) {
+    showAge(shown.time, "couldn't update");
+    report.exception(e, { step: "runs" });
   }
 }
 
@@ -526,19 +563,20 @@ async function main() {
   note("Token expires", result.expiresOn ? result.expiresOn.toLocaleTimeString() : "unknown");
   note("Sign-in took", `${Math.round(performance.now() - started)} ms`);
   api = {
-    url: config.apiUrl,
-    token: async () => {
+    ask: async (query) => {
       const [fresh] = await silentToken(pca, scopes);
       if (!fresh) throw new Error("Your sign-in has run out. Reload the page.");
-      return fresh.accessToken;
+      return askApi(config.apiUrl + query, fresh.accessToken);
     },
   };
   const account = result.account.homeAccountId;
   const last = showLastRuns(account);
+  showView();
+  addEventListener("hashchange", showView);
   const asked = performance.now();
   const board = showBoard();
   try {
-    const read = { ...await readRuns(config.apiUrl, result.accessToken), account, time: Date.now() };
+    const read = { ...runsIn(await askApi(config.apiUrl, result.accessToken)), account, time: Date.now() };
     note("Runs read in", `${Math.round(performance.now() - asked)} ms`);
     showRuns(read);
     keepRuns(read);
@@ -554,14 +592,14 @@ async function main() {
 
 // Phones keep the page as you left it, for hours, and an installed app has no reload button. So when you come back more
 // than a minute after the page loaded, it loads again: with new runs, a new token if it needs one, and the latest
-// version of the page. It stays as it is while it waits for you to press the button, and when it can't reach the site,
-// since the browser's error page would take the place of the runs.
+// version of the page. It stays as it is while it waits for you to press the button, while you read a log, and when it
+// can't reach the site, since the browser's error page would take the place of the runs.
 const RELOAD_AFTER = 60e3;
 function reloadWhenBack() {
   const loaded = Date.now();
   document.addEventListener("visibilitychange", async () => {
     if (document.visibilityState !== "visible" || Date.now() - loaded < RELOAD_AFTER) return;
-    if ($("message").querySelector("button")) return;
+    if (openedLog || $("message").querySelector("button")) return;
     const site = await fetch("/", { method: "HEAD", cache: "no-store" }).catch(() => null);
     if (site?.ok) location.reload();
   });
