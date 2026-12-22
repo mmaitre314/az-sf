@@ -19,7 +19,8 @@ check() { # NAME COMMAND...: runs one check, for 5 minutes at most
 browser_test() {
   if node -e 'process.exit(require("fs").existsSync(require("playwright").chromium.executablePath()) ? 0 : 1)' 2>/dev/null
   then
-    check "dashboard test" node --test dashboard/test/dashboard.test.js
+    # The spec reporter ends with the tests that failed. Before Node 23, the default one buries them in the middle.
+    check "dashboard test" node --test --test-reporter=spec dashboard/test/dashboard.test.js
   else
     echo "skip dashboard test: needs Node and Playwright with Chromium"
   fi
