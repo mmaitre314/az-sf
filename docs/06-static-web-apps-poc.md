@@ -422,7 +422,8 @@ So look at the site itself after changing this file. The dashboard's [browser te
 - **Repeating a call does no harm.** With each call sent twice, the deploy worked.
 - **The deploy ends when the site serves the new version.** Its answers have the version as their `ETag`, and that was still the old one for up to 7 seconds after Azure had said `Succeeded`.
 - **It was tried 22 times,** as the deployer, from containers in Azure, on two throw-away sites. Azure deployed the files each time, in 15 to 31 seconds. The client took 33, on top of about 12 to download its image. The files, headers, blocked routes and function came out the same.
-- **Azure refused none of those calls,** so the repeats are only tested against [a stand-in](../dashboard/test/test_deploy.py) that does.
+- **The first deploy from GitHub worked too,** on 2026-12-22. The whole job took 25 seconds. The last four that worked with the client took 41 to 60.
+- **Azure refused no call in any of these,** so the repeats are only tested against [a stand-in](../dashboard/test/test_deploy.py) that does.
 - **It has a price:**
   - Microsoft doesn't document these calls. If it changes them, deploys fail until deploy.py follows, and the site stays as it was.
   - The client stops at most mistakes in the config file, before it uploads anything. deploy.py fails once it sees that the site [runs without that file](#when-azure-cant-read-the-config-file), so until the next deploy, the site does.
