@@ -271,7 +271,7 @@ In order of value for the effort:
 4. **Reset the deployment token** if the activity log shows a `listSecrets` call on the site that you can't explain. This addresses threat 3.
 5. **Replace the page's Application Insights resource** if someone floods it day after day. That gives it a new key: [dashboard/README.md](../dashboard/README.md#telemetry) says how. This addresses threat 20.
 
-You could also require pull requests on main, but Claude Code commits to main directly by design. And you could limit issues to people with write access, in the repository's settings. No stranger's text would then reach an agent that reads them, but nobody could report a problem either.
+You could also require pull requests on main, but Claude Code commits to main directly by design. And you can limit new issues to people with write access: [TODO.md](TODO.md#access-to-azure-and-github) has the command. Strangers can then still comment on the issues that exist. GitHub's [interaction limits](https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository) stop that too, but last six months at most.
 
 [TODO.md](TODO.md) tracks these steps and who does each.
 

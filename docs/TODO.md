@@ -67,7 +67,18 @@ The first three come next, in this order. [dashboard/README.md](../dashboard/REA
     ```
 
   - The second one leaves out the dashboard page's Application Insights, as main.bicep does.
-- [ ] **Limit issues to people with write access.** Optional. You, in the repository's settings, under General, Features. The worker takes only your issues, but a stranger's can still reach a Claude Code session that reads them. Nobody could report a problem anymore, though.
+- [ ] **Limit new issues to people with write access,** since the repository is mostly for yourself. You, with GitHub's CLI. The REST API doesn't have this setting, so the command uses GraphQL. It prints `COLLABORATORS_ONLY` once it's set, and the same command with `ALL` undoes it.
+
+  ```bash
+  gh api graphql -f id="$(gh api repos/mmaitre314/az-sf --jq .node_id)" -f query='
+    mutation($id: ID!) {
+      updateRepository(input: {repositoryId: $id, issueCreationPolicy: COLLABORATORS_ONLY}) {
+        repository { issueCreationPolicy }
+      }
+    }' --jq .data.updateRepository.repository.issueCreationPolicy
+  ```
+
+  Strangers can still comment on the issues that exist. GitHub's interaction limits stop that too, but last six months at most, and GitHub doesn't say whether they'd stop the worker's own comments.
 - [ ] **Check what Claude can't see from here.** You:
   - the tokens and apps that can act as you, in your GitHub account's settings, under Applications and Developer settings. Each one that can write to this repository can change main;
   - that the fine-grained GitHub token you made on 2026-12-13, to switch the proof of concept's deploy policy, is deleted, unless it has expired.
