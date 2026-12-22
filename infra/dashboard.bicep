@@ -317,7 +317,7 @@ resource deployerPublishes 'Microsoft.Authorization/roleAssignments@2022-04-01' 
 
 // The page's telemetry, so that what goes wrong on your phone can be looked into, sign-in above all. When sign-in fails,
 // the page has no token, so it can't send telemetry with Microsoft Entra: it sends Application Insights' instrumentation
-// key, as Microsoft's browser SDK does. That's the one exception to the repository's rule of no keys, which AGENTS.md
+// key, as Microsoft's browser SDK does. That's an exception to the repository's rule of no keys, which AGENTS.md
 // names, and to main.bicep's policy. Anyone who loads the page can read the key. It writes telemetry to this resource and
 // does nothing else: reading it takes a Microsoft Entra role. What a stranger with the key can do is send made-up
 // telemetry, so the resource writes to a workspace of its own with a small daily cap. A flood fills that cap and stops

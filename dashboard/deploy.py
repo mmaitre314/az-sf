@@ -40,7 +40,7 @@ def call(step, method, url, body=None, headers={}, wrapped=False):
             sys.exit(f"{step}: {status} {why}")
         if time.monotonic() - start > PATIENCE:
             sys.exit(f"{step}: {status} {why} (gave up after {PATIENCE} s)")
-        print(f"{step}: {status} {why} (trying again)", flush=True)
+        print(f"{step}: {status} {why} (trying again)")
         time.sleep(PAUSE)
 
 
@@ -97,7 +97,7 @@ def deploy(token, tenant, hostname, server, site=HERE / "site", api=HERE / "api"
     ticket = place["pollingInfo"] | {"slice": int(slice_number)}
     ask("Starting the deployment", "updatestatus",
         {"EventInfo": event, "UploadInfo": info | {"Status": "Succeeded"}, "PollingInfo": ticket})
-    print(f"Uploaded {len(sizes)} files{'' if place['containsIdenticalFunctions'] else ' and the function'}.", flush=True)
+    print(f"Uploaded {len(sizes)} files{'' if place['containsIdenticalFunctions'] else ' and the function'}.")
 
     # The site's answers carry the version that they come from. It can still be the old one when Azure says it's done.
     start = time.monotonic()
@@ -117,6 +117,7 @@ def deploy(token, tenant, hostname, server, site=HERE / "site", api=HERE / "api"
 
 
 def main():
+    sys.stdout.reconfigure(line_buffering=True)  # GitHub has to get the masks before any error, which goes to stderr
     signed_in = subprocess.run([SIGN_IN, "https://management.core.windows.net/"], stdout=subprocess.PIPE, text=True)
     token = signed_in.stdout.strip() or sys.exit("Couldn't sign in as the deployer identity.")
     print(f"::add-mask::{token}")

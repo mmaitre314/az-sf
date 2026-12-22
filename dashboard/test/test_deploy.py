@@ -168,6 +168,16 @@ def test_repeats_a_call_that_azure_refuses(azure, run, name):
     assert again == [name] * 4
 
 
+def test_masks_what_is_private_before_an_error_can_show(azure, monkeypatch):
+    """Python holds back what it prints to a pipe, such as the workflow's log, but not its errors."""
+    log = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(log))
+    azure.trouble["request"] = [400]
+    with pytest.raises(SystemExit):
+        deploy.main()
+    assert log.getvalue().decode().splitlines() == [f"::add-mask::{TOKEN}", f"::add-mask::{LABEL}"]
+
+
 def test_stops_at_a_refusal_that_another_try_wouldnt_change(azure, run):
     azure.trouble["request"] = [400]
     assert run()[0] == "Asking to upload: 400 No matching Static Web App was found."
