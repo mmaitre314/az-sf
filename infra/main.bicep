@@ -19,7 +19,7 @@ param gptOssVersion string = '1'
 @description('Quota to give the deployment, in units of 1,000 tokens and 1 request per minute. The subscription\'s gpt-oss-120b pool is 5,000 units.')
 param gptOssCapacity int = 1000
 
-@description('GitHub repository whose factory worker may sign in as the agents\' identity, as owner/name.')
+@description('GitHub repository whose jobs on main may sign in as the agents\' identity and the dashboard\'s deployer, as owner/name.')
 param githubRepository string = 'mmaitre314/az-sf'
 
 @description('GitHub\'s numeric ID of the repository\'s owner, which its API shows at /repos/<owner>/<name>.')
@@ -28,14 +28,13 @@ param githubOwnerId string = '8584604'
 @description('GitHub\'s numeric ID of the repository, at the same address.')
 param githubRepositoryId string = '1494268157'
 
-// What GitHub's OpenID Connect tokens for this repository's jobs start their subject with. For repositories created
-// since July 15, 2026, GitHub puts the owner's and the repository's IDs after their names. The IDs never change, so a
-// repository that takes this name later can't sign in as the identity.
+// The subject of GitHub's OpenID Connect tokens for this repository's jobs on main, which is what the identities trust.
+// Jobs on other branches, and those that pull requests or forks start, get tokens with other subjects. So what guards the
+// identities is who can change main: factory/setup-github.sh keeps that to the owner. For repositories created since July
+// 15, 2026, GitHub puts the owner's and the repository's IDs after their names. The IDs never change, so a repository that
+// takes this name later can't sign in as the identities.
 var githubNames = split(githubRepository, '/')
-var githubSubject = 'repo:${githubNames[0]}@${githubOwnerId}/${githubNames[1]}@${githubRepositoryId}'
-
-@description('GitHub environment of the worker\'s jobs. Only jobs in that environment can sign in as the agents\' identity.')
-param githubEnvironment string = 'factory'
+var githubSubject = 'repo:${githubNames[0]}@${githubOwnerId}/${githubNames[1]}@${githubRepositoryId}:ref:refs/heads/main'
 
 var accountName = '${namePrefix}-${uniqueString(resourceGroup().id)}'
 
@@ -164,13 +163,13 @@ resource agents 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = 
 }
 
 // Lets the worker's GitHub Actions jobs sign in as the agents' identity with the job's OpenID Connect token, so the
-// workflow holds no secret. GitHub puts the environment in the token's subject only for jobs that run in it.
+// workflow holds no secret.
 resource agentsFromGitHub 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2024-11-30' = {
   parent: agents
-  name: 'github-${githubEnvironment}'
+  name: 'github-main'
   properties: {
     issuer: 'https://token.actions.githubusercontent.com'
-    subject: '${githubSubject}:environment:${githubEnvironment}'
+    subject: githubSubject
     audiences: [
       'api://AzureADTokenExchange'
     ]

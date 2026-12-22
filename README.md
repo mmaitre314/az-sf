@@ -15,9 +15,9 @@ This is a personal, low-cost take on the AI "software factory" AWS described in 
 - [docs/TODO.md](docs/TODO.md): what's left to do on the factory and its experiments, and who does each step
 - [infra/](infra/): Bicep for a Foundry resource with gpt-oss-120b, API keys turned off and blocked by policy, a managed identity for the agents ([main.bicep](infra/main.bicep)), a Log Analytics workspace for the factory's runs ([telemetry.bicep](infra/telemetry.bicep)), the dashboard's static web app, Logic App, telemetry and deploy identity ([dashboard.bicep](infra/dashboard.bicep)), its sign-in ([dashboard-signin.bicep](infra/dashboard-signin.bicep)), and a container that runs a job as the agents' identity ([agent-run.bicep](infra/agent-run.bicep))
 - [factory/](factory/) and [.github/workflows/factory-worker.yml](.github/workflows/factory-worker.yml): the worker, the shim between Codex and gpt-oss-120b, the telemetry and the repository's checks
-- [dashboard/](dashboard/) and [.github/workflows/dashboard.yml](.github/workflows/dashboard.yml): the factory's phone-first dashboard, a static page with its browser test, how to set it up, and its deploy, which waits for the owner's approval
+- [dashboard/](dashboard/) and [.github/workflows/dashboard.yml](.github/workflows/dashboard.yml): the factory's phone-first dashboard, a static page with its browser test, how to set it up, and its deploy, which runs when `main` changes the page
 - [evals/codex-smoke/](evals/codex-smoke/): three small coding tasks with held-out tests, run with Codex in an Azure container
-- [AGENTS.md](AGENTS.md): instructions for coding agents working in this repo: keeping private identifiers out of it, no API keys, and deploying from the Claude Code cloud environment
+- [AGENTS.md](AGENTS.md): instructions for coding agents working in this repo: keeping strangers out, keeping private identifiers out, no API keys, and deploying from the Claude Code cloud environment
 
 ## Open questions
 

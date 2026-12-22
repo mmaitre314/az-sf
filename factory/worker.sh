@@ -53,7 +53,7 @@ trap finish EXIT
 
 log "== setup"
 if [ -z "${SKIP_SETUP:-}" ]; then  # set it to test with the tools already installed
-  { sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep python3-pytest; } >/dev/null 2>&1 || log "apt-get failed"
+  { sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep python3-pytest python3-yaml; } >/dev/null 2>&1 || log "apt-get failed"
   npm install -g --silent --no-fund --no-audit "@openai/codex@$CODEX_VERSION" >/dev/null 2>&1 ||
     sudo "$(command -v npm)" install -g --silent --no-fund --no-audit "@openai/codex@$CODEX_VERSION" >/dev/null 2>&1 || log "npm install failed"
   sudo curl -fsSL -o /usr/local/bin/bicep "https://github.com/Azure/bicep/releases/download/$BICEP_VERSION/bicep-linux-x64" &&
@@ -64,6 +64,13 @@ echo "$(codex --version 2>&1 | tail -1) | $(bicep --version 2>&1) | $(python3 -m
 
 log "== issue #$ISSUE"
 gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" >"$OUT/issue.json" || exit 1
+# Whoever wrote an issue can change it at any time, even after the owner has read it and started this run. So the agent
+# only gets issues that the owner wrote.
+if [ "$(jq -r .user.login "$OUT/issue.json")" != "${GITHUB_REPOSITORY%%/*}" ]; then
+  checks="didn't start: someone else wrote the issue, and the worker only takes the owner's"
+  log "$checks"
+  exit 1
+fi
 title=$(jq -r .title "$OUT/issue.json")
 { printf 'Resolve issue #%s of this repository: %s\n\n' "$ISSUE" "$title"; jq -r '.body // ""' "$OUT/issue.json"
   printf '\n\n'; cat factory/prompts/worker.md; } >"$OUT/prompt.md"
@@ -83,7 +90,7 @@ as_agent() { sudo -u agent env -i HOME="$AGENT_HOME" PATH="$agent_path" LANG=C.U
 
 log "== shim"
 if ! $TOKEN_COMMAND https://cognitiveservices.azure.com >/dev/null; then
-  checks="no Azure token: check the federated credential and the factory environment's secrets"
+  checks="no Azure token: check the federated credential and the repository's secrets"
   exit 1
 fi
 SHIM_TOKEN_COMMAND="$TOKEN_COMMAND https://cognitiveservices.azure.com" SHIM_MAX_CALLS=$MAX_CALLS \

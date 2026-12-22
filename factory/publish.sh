@@ -32,9 +32,13 @@ EOF
     git push -q origin "HEAD:refs/heads/$branch"
     body=$(printf 'Closes #%s.\n\n%s\n\n---\n\n%s\n\nMade by the factory'"'"'s worker: Codex with gpt-oss-120b, from the issue as written. Review it before merging.\n' \
       "$ISSUE" "$(head -c 20000 "$IN/summary.md" 2>/dev/null)" "$facts")
-    pr=$(api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head="$branch" -f base="${BASE_BRANCH:-main}" \
-      -f body="$body" -F draft=true --jq .html_url)
-    note="Opened $pr as a draft."
+    if pr=$(api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head="$branch" -f base="${BASE_BRANCH:-main}" \
+      -f body="$body" -F draft=true --jq .html_url); then
+      note="Opened $pr as a draft."
+    else
+      pr=  # gh prints GitHub's refusal where the address would be
+      note="GitHub refused the pull request: see the run's log. The change is on a branch, so you can [open it yourself](https://github.com/$GITHUB_REPOSITORY/compare/${BASE_BRANCH:-main}...$branch?expand=1)."
+    fi
   fi
 else
   note="The agent made no change."

@@ -22,7 +22,7 @@ The site holds no identity and no secret, and the one key that it hands out, for
 | [sample.json](sample.json) | Made-up runs for the test, in the shape of the API's rows |
 | [infra/dashboard.bicep](../infra/dashboard.bicep) | The site, its API, its Application Insights, the identity that deploys the page, and their settings and roles. A module of [main.bicep](../infra/main.bicep) |
 | [infra/dashboard-signin.bicep](../infra/dashboard-signin.bicep) | The two app registrations in Entra. Only you can deploy it |
-| [.github/workflows/dashboard.yml](../.github/workflows/dashboard.yml) | The deploy, which you start by hand and approve |
+| [.github/workflows/dashboard.yml](../.github/workflows/dashboard.yml) | The deploy, which runs when main changes the page, or by hand |
 
 ## Change it
 
@@ -38,19 +38,19 @@ To see the page as a phone shows it, with the sample's runs:
 node dashboard/test/preview.js dashboard.png dark
 ```
 
-- **Show what issues wrote as text only.** Anyone can open an issue, and its title becomes a run's. `el()` in app.js turns strings into text, and `safeUrl()` keeps links on GitHub.
+- **Show what issues wrote as text only.** A run's title is its issue's. `el()` in app.js turns strings into text, and `safeUrl()` keeps links on GitHub.
 - **Keep scripts and styles in files.** The Content Security Policy refuses inline ones, and calls to any host that it doesn't name.
 - **To show more of a run,** add the column to the query in infra/dashboard.bicep and to sample.json.
-- **To deploy,** push to main, start the workflow, and approve it: see step 4 below. A change to infra/dashboard.bicep takes a deployment of main.bicep instead.
+- **To deploy,** push to main. A change to [site/](site/) or [api/](api/) deploys itself, in about a minute, and nothing asks you first. A change to infra/dashboard.bicep takes a deployment of main.bicep instead.
 
 ## Set it up
 
-For the repository's owner, once. Claude can do step 3, and start the workflow in step 4.
+For the repository's owner, once. Claude can do steps 3 and 4.
 
-1. **Create the sign-in apps.** In [Azure Cloud Shell](https://shell.azure.com), get the repository:
+1. **Create the sign-in apps.** In [Azure Cloud Shell](https://shell.azure.com), get the template:
 
    ```bash
-   git clone https://github.com/mmaitre314/az-sf.git && cd az-sf
+   curl -fsSLO https://raw.githubusercontent.com/mmaitre314/az-sf/main/infra/dashboard-signin.bicep
    ```
 
    Sign in. Cloud Shell's own sign-in isn't enough: it goes through an app that may not create app registrations, and the deployment would fail with `Authorization_RequestDenied`.
@@ -62,33 +62,34 @@ For the repository's owner, once. Claude can do step 3, and start the workflow i
    Then create the apps:
 
    ```bash
-   az deployment group create --resource-group <resource-group> --template-file infra/dashboard-signin.bicep
+   az deployment group create --resource-group <resource-group> --template-file dashboard-signin.bicep
    ```
 
-2. **Set up GitHub.** Still in Cloud Shell, sign in to GitHub's CLI, then run the script. It creates the `dashboard` environment, whose jobs wait for your approval, and its secrets. It does the same for the worker's `factory` environment, and creates the worker's labels.
+2. **Set up GitHub.** Still in Cloud Shell, get the script and sign in to GitHub's CLI:
+
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/mmaitre314/az-sf/main/factory/setup-github.sh
+   ```
 
    ```bash
    gh auth login
    ```
 
+   Then run the script:
+
    ```bash
-   AZURE_RESOURCE_GROUP=<resource-group> factory/setup-github.sh
+   AZURE_RESOURCE_GROUP=<resource-group> bash setup-github.sh mmaitre314/az-sf
    ```
+
+   What's on main goes live, so the script first has GitHub keep strangers out: only you, and the agents that push as you, can change main, and only people with write access can open pull requests. It tells you who else has write access. Then it stores the identifiers that the deploy and the worker need, and creates the worker's labels. If GitHub refuses one of the settings, it says which one, and where to set it by hand.
 
    Cloud Shell keeps GitHub's token in a file, and that token can do a lot in your account, so sign out when you're done:
 
    ```bash
    gh auth logout
    ```
-
-   Or do it by hand, for the dashboard alone. In the repository's settings, under Environments, create `dashboard`:
-   - make yourself a required reviewer;
-   - leave "Prevent self-review" off. GitHub counts the runs that Claude starts as yours, so with it on, nobody could approve them;
-   - don't allow administrators to bypass the protection rules;
-   - under deployment branches, allow `main` only;
-   - add two secrets to the environment: `AZURE_TENANT_ID`, and `AZURE_CLIENT_ID` with the client ID of the identity `factory-dashboard-deployer`.
 3. **Turn the sign-in on.** Deploy [infra/main.bicep](../infra/main.bicep) again ([AGENTS.md](../AGENTS.md#bicep-deployments) says how). It finds the apps' IDs in the resource group's tags, and gives them to the site and to its API.
-4. **Deploy the page.** Under the repository's Actions, start the `dashboard` workflow on main, then approve the run.
+4. **Deploy the page.** Under the repository's Actions, start the `dashboard` workflow on main. After that, the page deploys itself whenever main changes it.
 5. **Open it on your phone.** Its address is an output of main.bicep's deployment:
 
    ```bash

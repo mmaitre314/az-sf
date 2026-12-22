@@ -1,7 +1,8 @@
 #!/bin/bash
 # The checks every change must pass: the Python tests, the dashboard's browser test, and a build of every Bicep file. The
 # worker runs them after the agent finishes, and agents run them before they do. Prints one line per check and exits
-# with 1 if any failed. The browser test needs Node and Playwright with Chromium, and is skipped without them.
+# with 1 if any failed. The Python tests need pytest and PyYAML. The browser test needs Node and Playwright with
+# Chromium, and is skipped without them.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 failed=0
 check() { # NAME COMMAND...: runs one check

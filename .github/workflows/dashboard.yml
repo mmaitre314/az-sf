@@ -1,12 +1,12 @@
 # Deploys the dashboard's page and its function (dashboard/site and dashboard/api) to Azure Static Web Apps, without a
-# deployment token, which is a key. Start it by hand. See dashboard/README.md.
+# deployment token, which is a key. Runs on each push to main that changes them, or by hand. See dashboard/README.md.
 #
-# The job runs in the dashboard environment, which factory/setup-github.sh creates: only main can use it, and each run
-# waits for the repository owner's approval. The site takes its files from one Microsoft Entra identity, the deployer in
-# infra/dashboard.bicep. The job signs in as it with its OpenID Connect token, which the identity's federated credential
-# trusts for that environment's jobs only, so no secret is involved, and nothing deploys without the approval. The
-# environment's secrets AZURE_CLIENT_ID and AZURE_TENANT_ID hold the identity's client ID and the tenant ID, so that
-# this public log masks them.
+# The site takes its files from one Microsoft Entra identity, the deployer in infra/dashboard.bicep. The job signs in as
+# it with its OpenID Connect token, which the identity's federated credential trusts for jobs on main only, so no secret
+# is involved. Nothing else holds a deploy back: whoever can change main can change the page. That's the owner, and the
+# agents that push as the owner: factory/setup-github.sh has GitHub refuse anyone else. The repository's secrets
+# DASHBOARD_DEPLOYER_CLIENT_ID and AZURE_TENANT_ID hold the identity's client ID and the tenant ID, so that this public log
+# masks them.
 #
 # Microsoft's deployment client still won't start without a deployment token. It reads only the content server's
 # slice from it, so the job gives it a stand-in with the token's shape and no secret. The server finds the site by
@@ -16,6 +16,9 @@
 name: dashboard
 
 on:
+  push:
+    branches: [main]
+    paths: ['dashboard/site/**', 'dashboard/api/**']
   workflow_dispatch:
 
 permissions: {}
@@ -26,7 +29,6 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: dashboard
     timeout-minutes: 10
     permissions:
       contents: read
@@ -42,7 +44,7 @@ jobs:
       - name: Sign in as the deployer identity, and find the site
         id: site
         env:
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.DASHBOARD_DEPLOYER_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
         run: |
           token=$(factory/bin/github-token https://management.core.windows.net/)

@@ -25,11 +25,8 @@ param namePrefix string = 'factory'
 @description('Name of the Log Analytics workspace with the factory\'s runs, from telemetry.bicep.')
 param workspaceName string
 
-@description('What GitHub\'s OpenID Connect tokens for the repository\'s jobs start their subject with: main.bicep has it.')
+@description('Subject of the GitHub OpenID Connect tokens that may sign in as the deployer identity: main.bicep has it, for the repository\'s jobs on main.')
 param githubSubject string
-
-@description('GitHub environment of the job that deploys the page. Only that environment\'s jobs can sign in as the deployer identity, so what the environment requires, such as your approval, guards the page.')
-param githubEnvironment string = 'dashboard'
 
 @description('Most telemetry the page\'s workspace takes in per day, in GB, as a string. A page load sends a few KB.')
 param telemetryCapGb string = '0.05'
@@ -225,8 +222,8 @@ resource apiReadsLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 var apiUrl = '${api.properties.accessEndpoint}/triggers/manual/paths/invoke?api-version=2016-10-01'
 
 // The identity that uploads the page's files. The deploy job signs in as it with its OpenID Connect token, so no secret
-// is involved. GitHub puts the environment in the token's subject only for jobs that run in it, once the environment's
-// rules let them. Its only role is on the site: see deployerPublishes below.
+// is involved. Any job on main can, so whoever can change main can change the page. Its only role is on the site: see
+// deployerPublishes below.
 resource deployer 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
   name: '${namePrefix}-dashboard-deployer'
   location: location
@@ -234,10 +231,10 @@ resource deployer 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' 
 
 resource deployerFromGitHub 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2024-11-30' = {
   parent: deployer
-  name: 'github-${githubEnvironment}'
+  name: 'github-main'
   properties: {
     issuer: 'https://token.actions.githubusercontent.com'
-    subject: '${githubSubject}:environment:${githubEnvironment}'
+    subject: githubSubject
     audiences: [
       'api://AzureADTokenExchange'
     ]
