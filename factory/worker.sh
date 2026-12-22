@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.." || exit 1
 REPO=$PWD
 OUT=${OUT:-${RUNNER_TEMP:-/tmp}/factory}
 TIMEOUT=${TIMEOUT:-1800}     # seconds the agent may work, in all its rounds
-ROUNDS=${ROUNDS:-3}          # how often it may work on the issue: once, and again each time that the checks fail
+ROUNDS=${ROUNDS:-6}          # how often it may work on the issue: once, and again each time that the checks fail
 MAX_CALLS=${MAX_CALLS:-200}  # model calls the shim lets through
 TOKEN_COMMAND=${TOKEN_COMMAND:-$REPO/factory/bin/github-token}  # prints an Entra token for the resource it's given
 AGENT_HOME=${AGENT_HOME:-/home/agent}
@@ -115,9 +115,10 @@ while :; do
   if [ $checks_rc = 0 ] || [ $rc != 0 ] || [ $round -ge "$ROUNDS" ] || [ $((deadline - SECONDS)) -lt 60 ]; then break; fi
   # Did it change anything? This leaves git's index alone, so that `git diff` still shows the agent all it changed.
   as_agent "git diff --quiet $base && test -z \"\$(git ls-files --others --exclude-standard)\"" && break
-  # The model sometimes ends without running the checks, sure that it did. So it gets to see what they found.
+  # The model sometimes ends without running the checks, sure that it did. So it gets to see what they found. It has also
+  # made one guess after another at the same failure, without running the test again.
   { printf 'factory/checks.sh fails with your change:\n\n'; tail -c 16000 "$OUT/checks.txt"
-    printf '\nFix that. Run factory/checks.sh yourself until it passes: you can run commands. Then end with the summary for the pull request again, for the whole change.\n'; } |
+    printf '\nFix that, and run what failed again before you end: you can run commands. If it still fails the same way, stop guessing: print the values that it compares, and find the cause. Once factory/checks.sh passes, end with the summary for the pull request again, for the whole change.\n'; } |
     sudo tee "$AGENT_HOME/prompt.md" >/dev/null
   resume="resume --last" round=$((round + 1))
 done

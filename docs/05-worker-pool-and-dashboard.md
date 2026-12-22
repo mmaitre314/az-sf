@@ -70,7 +70,7 @@ The shim counts every try, including the retries it makes when the model sends b
    - It installs what an agent needs for this repository, at pinned versions ([factory/install-tools.sh](../factory/install-tools.sh)), and creates a Linux user `agent` with a copy of the repository.
    - It starts the shim. The shim gets an Entra token by trading the job's OpenID Connect token, and signs the agent's model calls with it.
    - The agent works on the issue.
-   - The checks then run as the agent, using `factory/checks.sh` from main, which the agent can't change. If one fails, the agent gets its output and goes on, for three rounds at most.
+   - The checks then run as the agent, using `factory/checks.sh` from main, which the agent can't change. If one fails, the agent gets its output and goes on, for six rounds at most.
    - All rounds together get 30 minutes and 200 model calls.
    - The job saves the agent's changes as a patch, with its summary and the run's record, and sends the record to Log Analytics.
 3. **The publish job.** Its token can push, and it runs none of the agent's code.

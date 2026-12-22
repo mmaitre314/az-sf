@@ -168,7 +168,7 @@ Published results agree on the direction. Merging ten reviews by one small model
 - **The job that publishes runs none of the agent's code,** and holds the only write token.
 - **[install-tools.sh](../factory/install-tools.sh)** sets up a runner or a snapshot with the same pinned versions.
 - **[The shim](../factory/gpt_oss_shim.py)** calls only Chat Completions, so one allowed path is enough. It also breaks up the model's control tokens in what the agent reads, so a report can't pose as another speaker.
-- **Failing checks go back to the agent,** for up to three rounds. The same loop suits a fix that has to make a test pass.
+- **Failing checks go back to the agent,** for up to six rounds. The same loop suits a fix that has to make a test pass.
 
 ## Next
 

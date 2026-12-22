@@ -6,7 +6,7 @@ What coding agents run with, in Azure or in GitHub Actions. The worker that take
 
 When the repository's owner labels one of their own issues `factory:ready`, [.github/workflows/factory-worker.yml](../.github/workflows/factory-worker.yml) runs a coding agent on it, and the agent's change comes back as a draft pull request. Nobody else can start it, and it takes nobody else's issues.
 
-- [worker.sh](worker.sh) is the work job. It runs Codex with gpt-oss-120b on the issue, as a separate Linux user that holds no token, then runs the checks. If they fail, the agent gets to see why and goes on, for three rounds at most. Then it saves the agent's changes as a patch.
+- [worker.sh](worker.sh) is the work job. It runs Codex with gpt-oss-120b on the issue, as a separate Linux user that holds no token, then runs the checks. If they fail, the agent gets to see why and goes on, for six rounds at most. Then it saves the agent's changes as a patch.
 - [publish.sh](publish.sh) is the publish job, whose token can push. It runs none of the agent's code: it applies the patch to a fresh checkout, opens a draft pull request and reports on the issue.
 - [prompts/worker.md](prompts/worker.md) is what the agent is told besides the issue.
 - [setup-github.sh](setup-github.sh) sets up a repository for the worker and for the [dashboard](../dashboard/README.md)'s deploy, once. It has GitHub keep changes to `main`, pull requests, new issues and workflows to the owner, stores the secrets that the jobs need, and creates the worker's labels. Run it in Azure Cloud Shell or on your computer, after deploying [infra/main.bicep](../infra/main.bicep).

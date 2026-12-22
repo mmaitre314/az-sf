@@ -93,7 +93,7 @@ for item in ({"type": "command_execution"}, {"type": "agent_message", "text": sa
 @pytest.mark.parametrize("adds, passes_with, rounds, outcome, checks", [
     ("more\n", 1, 1, "passed", "all 1 passed"),
     ("more\n", 3, 3, "passed", "all 1 passed, in round 3"),
-    ("more\n", 9, 3, "failed", "failed: enough lines, in round 3"),
+    ("more\n", 9, 6, "failed", "failed: enough lines, in round 6"),
     ("", 1, 1, "no_change", "failed: enough lines"),
 ])
 def test_the_agent_gets_to_fix_what_the_checks_find(run, tmp_path, adds, passes_with, rounds, outcome, checks):
