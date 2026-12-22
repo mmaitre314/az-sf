@@ -38,7 +38,7 @@ async function open(t, entra, api, options) {
   return page;
 }
 
-const EXPECTED_TILES = { runs24h: "5", passed24h: "3 passed", cost24h: "$0.30", cost30d: "$0.81", tokens24h: "1.3M" };
+const EXPECTED_TILES = { runs24h: "5", passed24h: "3 passed", cost24h: "$0.30", cost30d: "$0.81", tokens24h: "1.3M", passed30d: "64%" };
 
 // One call to the dashboard's API for each load of the page, with the sign-in's token, which is for the factory's API.
 function assertCalledAsTheUser(api, token) {
@@ -375,11 +375,11 @@ test("what issues wrote shows as text, and a link that isn't GitHub's shows as n
 
 test("without runs, the page says so", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
-  const totals = [{ Runs24h: 0, Passed24h: 0, Cost24h: 0, Tokens24h: 0, Runs30d: 0, Cost30d: 0 }];
+  const totals = [{ Runs24h: 0, Passed24h: 0, Cost24h: 0, Tokens24h: 0, Runs30d: 0, Cost30d: 0, Passed30d: 0 }];
   const page = await open(t, entra, new FakeDashboardApi(entra, { totals, runs: [] }));
   await page.goto(origin + "/");
   assert.deepEqual((await settle(page)).tiles,
-    { runs24h: "0", passed24h: "0 passed", cost24h: "$0", cost30d: "$0", tokens24h: "0" });
+    { runs24h: "0", passed24h: "0 passed", cost24h: "$0", cost30d: "$0", tokens24h: "0", passed30d: "–" });
   assert.equal(await page.locator("#runs").textContent(), "No runs in the last 30 days.");
 });
 
@@ -399,6 +399,14 @@ test("numbers, costs, durations and ages fit a phone", async (t) => {
     duration: { 0: "0 s", 46: "46 s", 180: "3 min", 1800: "30 min", 7200: "2.0 h" },
     ago: { 20: "just now", 1080: "18 min ago", 25200: "7 h ago", 259200: "3 d ago" },
   })) assert.deepEqual(await shows(name, values), Object.values(values), name);
+  // Verify percent formatting behaves as specified.
+  const percents = await page.evaluate(() => [
+    percent(9, 14),
+    percent(0, 5),
+    percent(0, 0),
+    percent(undefined, 14),
+  ]);
+  assert.deepEqual(percents, ["64%", "0%", "–", "–"]);
   assert.deepEqual(await page.evaluate(() => [compact, money, duration].map((format) => format(null))),
     ["0", "$0", "0 s"], "without a value");
   // Log Analytics' times can have seven digits of fractional seconds. Chromium takes them, but not every browser does.

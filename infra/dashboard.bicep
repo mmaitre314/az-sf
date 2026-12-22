@@ -60,7 +60,7 @@ FactoryRuns_CL
     Passed24h = countif(TimeGenerated > ago(1d) and Outcome == 'passed'),
     Cost24h = sumif(CostUsd, TimeGenerated > ago(1d)),
     Tokens24h = sumif(InputTokens + OutputTokens, TimeGenerated > ago(1d)),
-    Runs30d = count(), Cost30d = sum(CostUsd)
+    Runs30d = count(), Passed30d = countif(Outcome == 'passed'), Cost30d = sum(CostUsd)
 '''
   runs: '''
 FactoryRuns_CL

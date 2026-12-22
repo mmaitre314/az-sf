@@ -1,6 +1,6 @@
 {
   "totals": [
-    {"Runs24h": 5, "Passed24h": 3, "Cost24h": 0.2961, "Tokens24h": 1284310, "Runs30d": 14, "Cost30d": 0.8125}
+    {"Runs24h": 5, "Passed24h": 3, "Cost24h": 0.2961, "Tokens24h": 1284310, "Runs30d": 14, "Passed30d": 9, "Cost30d": 0.8125}
   ],
   "runs": [
     {"TimeGenerated": "2026-12-13T02:41:07.1234567Z", "Source": "worker", "Task": "12",

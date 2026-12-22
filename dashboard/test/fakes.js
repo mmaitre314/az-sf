@@ -434,7 +434,7 @@ const look = (page) => page.evaluate(() => ({
   message: document.getElementById("message").hidden ? null : document.getElementById("message").innerText,
   age: document.getElementById("age").textContent,
   tiles: document.getElementById("dashboard").hidden ? null : Object.fromEntries(["runs24h", "passed24h",
-    "cost24h", "cost30d", "tokens24h"].map((id) => [id, document.getElementById(id).textContent])),
+    "cost24h", "cost30d", "tokens24h", "passed30d"].map((id) => [id, document.getElementById(id).textContent])),
   runs: document.querySelectorAll("#runs .run").length,
   facts: Object.fromEntries([...document.querySelectorAll("#signin-facts dt")]
     .map((dt) => [dt.textContent, dt.nextElementSibling.textContent])),
