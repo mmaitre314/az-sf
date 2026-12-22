@@ -408,6 +408,45 @@ test("without spend, or before the API has the query, the chart gives way to a s
   assert.deepEqual(await page.evaluate(() => lastDays(undefined, new Date(0)).map((day) => day.cost)), Array(14).fill(0));
 });
 
+test("opening a run's model calls gets them from the API, once", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const odd = "a&b='c'|d";
+  const runs = [SAMPLE.runs[0], SAMPLE.runs[1], { ...SAMPLE.runs[2], RunId: odd }, { ...SAMPLE.runs[3], RunId: undefined }];
+  const api = new FakeDashboardApi(entra, { runs, modelCalls: { [SAMPLE.runs[0].RunId]: SAMPLE.calls,
+    [odd]: [{ ...SAMPLE.calls[0], Status: "<b>429</b>" }] } });
+  const page = await open(t, entra, api, { ...UTC, expected: /status of 502/ });
+  await page.goto(origin + "/");
+  await settle(page);
+  assert.equal(await page.locator("#runs details").count(), 3, "none for a run without an ID");
+  const press = (n) => page.locator("#runs details summary").nth(n).click();
+  const calls = page.locator("#runs details > div");
+  const asked = () => api.calls.slice(1).map((call) => new URL(call.url).searchParams.get("run"));
+
+  await press(0);
+  await calls.first().locator("table").waitFor();
+  assert.deepEqual((await calls.first().locator("tr").allInnerTexts()).map(plain), ["Time Reply Took In Out",
+    "2:34:21 AM tool call · recovered 2.1 s 8,021 212", "2:34:33 AM tool call · 3 tries 9.9 s 27.3K 1,604",
+    "2:40:58 AM text 3.3 s 12K 388"]);
+  await press(0);
+  await press(0);
+  assert.deepEqual(asked(), [SAMPLE.runs[0].RunId]);
+
+  // A run without calls, after an answer that failed.
+  api.broken = true;
+  await press(1);
+  await page.waitForFunction(() => /502/.test(document.querySelectorAll("#runs details > div")[1].textContent));
+  api.broken = false;
+  await press(1);
+  await press(1);
+  await page.waitForFunction(() => document.querySelectorAll("#runs details > div")[1].textContent === "None recorded.");
+
+  // An ID gets to the API as it is, and what comes back is text.
+  await press(2);
+  await calls.nth(2).locator("table").waitFor();
+  assert.match(await calls.nth(2).innerText(), /HTTP <b>429<\/b>/);
+  assert.deepEqual(asked(), [SAMPLE.runs[0].RunId, SAMPLE.runs[1].RunId, SAMPLE.runs[1].RunId, odd]);
+});
+
 test("what issues wrote shows as text, and a link that isn't GitHub's shows as no link", async (t) => {
   const title = "<script>alert(1)</script><img src=x onerror=alert(2)>";
   const run = { TimeGenerated: "2026-12-13T02:00:00Z", Source: "<i>worker</i>", Title: title, Outcome: "<u>odd</u>",

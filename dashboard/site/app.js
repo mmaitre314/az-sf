@@ -142,13 +142,26 @@ function rows(answer) {
   return table.rows.map((row) => Object.fromEntries(row.map((value, i) => [names[i], value])));
 }
 
-async function readRuns(url, token) {
+async function askApi(url, token) {
   const response = await timedFetch("GET dashboard API", url, { headers: { Authorization: `Bearer ${token}` } });
   if (!response.ok) {
     throw new Error(`The dashboard's API answered ${response.status}. ${API_REFUSALS[response.status] || ""}`.trim());
   }
-  const answer = await response.json();
+  return response.json();
+}
+
+async function readRuns(url, token) {
+  const answer = await askApi(url, token);
   return { totals: rows(answer.totals), runs: rows(answer.runs), daily: answer.daily ? rows(answer.daily) : [] };
+}
+
+// The address of the dashboard's API, and a function that gets a token for it. main() sets it once you're signed in.
+let api = null;
+
+async function readCalls(runId) {
+  const answer = await askApi(`${api.url}&run=${encodeURIComponent(runId)}`, await api.token());
+  if (!answer.calls) throw new Error("The dashboard's API doesn't return them yet. Deploy infra/main.bicep again.");
+  return rows(answer.calls);
 }
 
 // A count for a tile: 1,284, 12.9K, 558K, 4.2M.
@@ -258,6 +271,41 @@ function safeUrl(url) {
   return typeof url === "string" && url.startsWith("https://github.com/") ? url : null;
 }
 
+// What a reply held, by its Status. Any other Status is the HTTP status of a request that failed.
+const REPLIES = { call: "tool call", text: "text", empty: "nothing" };
+
+function callRow(call) {
+  const reply = [REPLIES[call.Status] || `HTTP ${call.Status}`, ...(call.Tries > 1 ? [`${call.Tries} tries`] : []),
+    ...(call.Recovered ? ["recovered"] : [])];
+  return el("tr", {}, el("td", {}, parseTime(call.TimeGenerated).toLocaleTimeString()), el("td", {}, reply.join(DOT)),
+    ...[`${((call.LatencyMs || 0) / 1000).toFixed(1)} s`, compact(call.InputTokens), compact(call.OutputTokens)]
+      .map((value) => el("td", { class: "number" }, value)));
+}
+
+// A run's model calls, which the page asks the API for when you open them.
+function modelCalls(runId) {
+  const calls = el("div", {});
+  const details = el("details", { class: "calls" }, el("summary", {}, "Model calls"), calls);
+  let asked = false;
+  details.addEventListener("toggle", async () => {
+    if (!details.open || asked) return;
+    asked = true;
+    calls.replaceChildren("Loading…");
+    try {
+      const read = await readCalls(runId);
+      calls.replaceChildren(read.length ? el("table", {},
+        el("tr", {}, ...["Time", "Reply"].map((name) => el("th", {}, name)),
+          ...["Took", "In", "Out"].map((name) => el("th", { class: "number" }, name))),
+        ...read.map(callRow)) : "None recorded.");
+    } catch (e) {
+      asked = false;
+      calls.replaceChildren(`Couldn't read them. ${failure(e)}`);
+      report.exception(e, { step: "model calls" });
+    }
+  });
+  return details;
+}
+
 function runItem(run, now) {
   const title = run.Title || run.Task || "Untitled run";
   const url = safeUrl(run.Url);
@@ -269,7 +317,8 @@ function runItem(run, now) {
     el("div", { class: "meta" },
       el("span", { class: `status ${state}` }, el("span", { class: "icon", "aria-hidden": "true" }, icon), words),
       el("span", {}, facts.join(DOT))),
-    el("div", { class: "checks" }, `${run.Source ?? ""}${DOT}${run.Checks ?? ""}`));
+    el("div", { class: "checks" }, `${run.Source ?? ""}${DOT}${run.Checks ?? ""}`),
+    ...(run.RunId ? [modelCalls(run.RunId)] : []));
 }
 
 // When the runs shown were read, such as "2:41 PM", or "Sun 2:41 PM" on another day, and what's up with newer ones.
@@ -476,6 +525,14 @@ async function main() {
   note("Token from", how);
   note("Token expires", result.expiresOn ? result.expiresOn.toLocaleTimeString() : "unknown");
   note("Sign-in took", `${Math.round(performance.now() - started)} ms`);
+  api = {
+    url: config.apiUrl,
+    token: async () => {
+      const [fresh] = await silentToken(pca, scopes);
+      if (!fresh) throw new Error("Your sign-in has run out. Reload the page.");
+      return fresh.accessToken;
+    },
+  };
   const account = result.account.homeAccountId;
   const last = showLastRuns(account);
   const asked = performance.now();

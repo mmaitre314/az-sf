@@ -37,6 +37,13 @@ td:last-child, th:last-child { text-align: right; }
   font-variant-numeric: tabular-nums; }
 .run .meta > span:last-child, .run .checks { color: var(--ink-2); }
 .run .checks { font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+.calls { margin-top: 4px; }
+.calls > div { margin-top: 4px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.calls table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.calls th, .calls td { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top;
+  white-space: nowrap; }
+.calls td:nth-child(2) { white-space: normal; }
+.calls .number { padding: 4px 0 4px 8px; text-align: right; }
 .status { display: inline-flex; align-items: center; gap: 6px; }
 .status .icon { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
   font-size: 12px; font-weight: 700; color: #ffffff; }

@@ -47,12 +47,13 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2025-02-01' existin
 }
 
 // The dashboard's API: a Logic App on the Consumption plan, which costs nothing while idle and has no server of its own
-// to start. Today it runs the dashboard's two queries as its own managed identity and returns the rows. So the page needs
-// no access to Log Analytics, and can't send queries of its own: a stolen token gets what the factory's Logic Apps
+// to start. Today it runs the dashboard's queries as its own managed identity and returns the rows. So the page needs no
+// access to Log Analytics, and can't send queries of its own: a stolen token gets what the factory's Logic Apps
 // return, and that's what the dashboard shows. What else the page comes to need can go here, or in another Logic App with
 // the same policy, once its host is in the page's Content Security Policy.
 
-// The dashboard's queries, each over the last 30 days. dashboard/sample.json has rows in their shape.
+// The dashboard's queries. The workspace keeps the runs and calls for 30 days. dashboard/sample.json has rows in their
+// shape.
 var queries = {
   totals: '''
 FactoryRuns_CL
@@ -65,8 +66,17 @@ FactoryRuns_CL
   runs: '''
 FactoryRuns_CL
 | top 25 by TimeGenerated desc
-| project TimeGenerated, Source, Task, Title, Outcome, Checks, DurationSec, ModelCalls, InputTokens, OutputTokens,
+| project TimeGenerated, RunId, Source, Task, Title, Outcome, Checks, DurationSec, ModelCalls, InputTokens, OutputTokens,
     CostUsd, Url
+'''
+  // The model calls of the run that the request's run parameter names, or none. The run's ID comes from the request. It
+  // goes through base64 so that, whatever it holds, it can't end the string and add to the query.
+  calls: '''
+let run = base64_decode_tostring('@{base64(coalesce(triggerOutputs()?['queries']?['run'], ''))}');
+FactoryCalls_CL
+| where isnotempty(run) and RunId == run
+| order by TimeGenerated asc
+| project TimeGenerated, Status, Tries, LatencyMs, InputTokens, OutputTokens, Recovered
 '''
   daily: '''
 FactoryRuns_CL
@@ -182,6 +192,7 @@ resource api 'Microsoft.Logic/workflows@2019-05-01' = {
             body: {
               totals: '@body(\'totals\')'
               runs: '@body(\'runs\')'
+              calls: '@body(\'calls\')'
               daily: '@body(\'daily\')'
             }
           }
