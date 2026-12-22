@@ -2,7 +2,7 @@
 
 **Question:** Which identities can act on the factory's [dashboard](../dashboard/README.md), how do they interact, and where is it weak?
 
-Researched with Claude on 2026-12-21, first for the proof of concept in [docs/06](06-static-web-apps-poc.md), then for the dashboard that replaced it that day, from the repository and from Azure as they stood, and updated on 2026-12-22 for the dashboard's telemetry, and for deploys that start from main without an approval. Roles, settings and the products' behavior change, so check them before relying on this.
+Researched with Claude on 2026-12-21, first for the proof of concept in [docs/06](06-static-web-apps-poc.md), then for the dashboard that replaced it that day, from the repository and from Azure as they stood, and updated on 2026-12-22 for the dashboard's telemetry, for deploys that start from main without an approval, and for a deploy with the repository's own code. Roles, settings and the products' behavior change, so check them before relying on this.
 
 ## Short answer
 
@@ -178,7 +178,7 @@ sequenceDiagram
   participant Graph as Azure Resource Graph
   participant Content as Static Web Apps content server
 
-  Starter->>GitHub: push a change to dashboard/site or dashboard/api
+  Starter->>GitHub: push a change to the dashboard's<br/>site, api or deploy.py
   Note over GitHub: A rule refuses everyone<br/>but you, and agents as you
   GitHub->>Job: start dashboard.yml, with the repository's secrets
   Job->>Job: get GitHub's ID token<br/>repo:mmaitre314@8584604/az-sf@1494268157:ref:refs/heads/main
@@ -187,9 +187,9 @@ sequenceDiagram
   Entra-->>Job: token for factory-dashboard-deployer
   Job->>Graph: find factory-dashboard's address
   Graph-->>Job: hostname, which the custom role's read right allows
-  Job->>Content: the client uploads files, config and function,<br/>with the token and a stand-in for the deployment token
+  Job->>Content: deploy.py uploads files, config and function,<br/>with the token
   Note over Content: AzureAccessToken policy: the identity needs<br/>Microsoft.Web/staticSites/publish/action on the site
-  Content-->>Job: Succeeded, and the site serves the new files
+  Content-->>Job: Succeeded, and the site serves the new files<br/>with the headers that the config file asks for
 ```
 
 ## Paths to your token
@@ -222,7 +222,6 @@ flowchart TB
   session(["A Claude Code session,<br/>misled by what it reads"]):::entry -->|"pushes as you"| mainrun
   session -->|"its service principal is Owner"| rgowner
   pr(["A pull request you merge,<br/>such as the worker's"]):::entry --> mainrun
-  image(["The deploy client's image"]):::entry -.->|"sees the deployer's token,<br/>but it's pinned by digest"| upload
   stranger(["Anyone else on GitHub"]):::entry -.->|"blocked: can't push, label<br/>an issue, start a workflow<br/>or open a pull request"| mainrun
   stranger -.->|"blocked: can't open issues,<br/>which are shown as text,<br/>under a strict CSP"| inject
 ```
@@ -237,7 +236,7 @@ By STRIDE category: spoofing, tampering, repudiation, information disclosure, de
 | 2 | Spoofing | A job other than dashboard.yml's signs in as the deployer | The subject names the repository by its IDs, and main. Tokens from pull requests, forks and other branches don't match | **Low.** Any job on main can, the worker's included, but the worker's agent can't read its job's token. A new workflow on main takes someone who can change main |
 | 3 | Elevation | The deployment token deploys without Entra | Nothing reads it: [AGENTS.md](../AGENTS.md) forbids it. The activity log records each read, and shows none since the site was made on 2026-12-21 | **Low.** It never expires, so a copy would work until the next reset, unless the AzureAccessToken policy refuses it, which is untested |
 | 4 | Tampering | A Claude Code session, misled by text it reads, changes the site, the deployer's trust or the roles | [AGENTS.md](../AGENTS.md) tells agents to treat what others write as data. The proxy keeps the credential out of the session. Owner covers one resource group only. With no Graph rights, it can't touch the sign-in apps | **Medium.** What it pushes to main goes live. As Owner, it can also assign any role in the group and rewrite any federated credential |
-| 5 | Tampering | A compromised deploy client image or GitHub action | The checkout action is pinned to a commit, and the client's image to a digest. The image gets only the deployer's token | **Low.** A new image takes a change to the workflow |
+| 5 | Tampering | Someone else's code in the deploy job takes the deployer's token | There's little of it. The job runs one GitHub action, checkout, which is pinned to a commit, and then the repository's own [deploy.py](../dashboard/deploy.py), with no packages and no container image. Azure hands that script two addresses that each take one file for two minutes, and it never prints them | **Low.** GitHub's runner itself has to be trusted |
 | 6 | Spoofing | Someone else signs in to the page's app, or gets a token for the factory's API | Single-tenant apps, assignment required, only you assigned, PKCE, and one exact redirect URI. Global Administrators skip the assignment check, but the dashboard's API checks your object ID | **Low.** Another Global Administrator can sign in to the page, which then shows nothing |
 | 7 | Spoofing | Any Microsoft or GitHub account signs in through Static Web Apps' built-in sign-in | Both providers' routes answer 404 in lower case, and nothing on the site looks at that sign-in | **Low.** Other casings still lead to the provider ([docs/06](06-static-web-apps-poc.md#on-the-site)) |
 | 8 | Tampering, disclosure | Script injected through run data that issues feed | The worker takes only your issues. The page builds its HTML from text only, links only to `https://github.com/`, and its CSP allows only the site's own scripts, styles and pictures | **Low.** The CSP can't stop injected script from sending data out: the Logic Apps host it allows runs other people's Logic Apps too, and the Application Insights host takes telemetry for other people's resources. Keeping script out is what counts |
@@ -258,6 +257,7 @@ By STRIDE category: spoofing, tampering, repudiation, information disclosure, de
 | 23 | Tampering, elevation | A stranger's issue puts an agent to work, or its author changes it after you've read it | Only people with write access can open an issue, since setup-github.sh ran. In any case, the worker starts only when you label an issue or start it by hand, and only on an issue that you wrote. The workflow checks a label and its issue before the job starts, and the job checks the author again, which covers starts by hand. It doesn't give the agent the comments. AGENTS.md tells Claude Code sessions to work only on your issues | **Low** for the worker. **Low-medium** for a Claude Code session: strangers can still comment on issues, and only that instruction keeps it from acting on what they write, as in threat 4 |
 | 24 | Spoofing, tampering | Someone else changes main: a collaborator, a workflow, an app, or whoever gets into your GitHub account | The rule on main lets only the repository's admin role update it, which is you alone, and refuses workflows' tokens. setup-github.sh lists who else has write access, and which deploy keys do | **Low-medium.** Your account is what's left to guard, with its tokens and the apps that act as you |
 | 25 | Denial of service | Someone, or an agent that runs away, uses up the month's credit | The subscription's [spending limit](https://learn.microsoft.com/azure/cost-management-billing/manage/spending-limit) is on, so there's no bill past the credit, not even for threats 16 and 20. The worker stops after 200 model calls or 30 minutes | **Accepted** on 2026-12-22. Everything in the subscription would stop until the next month, the dashboard included |
+| 26 | Tampering | A mistake in staticwebapp.config.json turns off the Content Security Policy and the block on the built-in sign-in: Azure runs the site without a file that it can't read, and [says nothing](06-static-web-apps-poc.md#when-azure-cant-read-the-config-file) | The browser test pins the file's routes and policy. The deploy fails if the site doesn't send the file's headers | **Low.** After a push that skipped the checks, the site would run without them until the next deploy |
 
 ## Recommendations
 

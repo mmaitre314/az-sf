@@ -87,9 +87,7 @@ What's left to do on the factory and its experiments. It was gathered on 2026-12
 ## Each time you upgrade
 
 - **Codex** is pinned to 0.177.3 in [factory/worker.sh](../factory/worker.sh) and [evals/codex-smoke/run.sh](../evals/codex-smoke/run.sh). The shim depends on that version's behavior, so run the smoke test before you move.
-- **The Static Web Apps deploy client** is pinned by digest in [.github/workflows/dashboard.yml](../.github/workflows/dashboard.yml), since 2026-12-21.
-  - Its comment says how to move to a newer one.
-  - Look every few months, since a newer client may fix something.
+- **The dashboard's deploy** makes the calls of Microsoft's deployment client itself, in [deploy.py](../dashboard/deploy.py). There's nothing to upgrade, but Microsoft doesn't document those calls. If deploys fail day after day, compare them with what a newer client sends: [docs/06](06-static-web-apps-poc.md#without-microsofts-client) has the calls, and how to go back to the client.
 - **MSAL,** which signs you in to the dashboard, is copied into the repository at version 5.31.2. [Its README](../dashboard/site/vendor/README.md) says how to update it. Look when Microsoft announces a security fix.
 
 ## Open questions that need nothing yet

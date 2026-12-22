@@ -2,14 +2,14 @@
 
 **Question:** What can Azure Static Web Apps do, and what can't it? Could it host the factory's phone dashboard on the Free plan, signed in with Microsoft Entra, with no keys anywhere? And can GitHub deploy to it with a federated identity rather than a secret?
 
-Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API, the page's telemetry and its sign-in app on 2026-12-21. Why deploys sometimes fail was looked into on 2026-12-22. Prices, limits and product features change, so check them before relying on them.
+Researched with Claude on 2026-12-13 and 2026-12-14, and the runs API, the page's telemetry and its sign-in app on 2026-12-21. Why deploys sometimes fail was looked into on 2026-12-22, and the dashboard deploys without Microsoft's client since then. Prices, limits and product features change, so check them before relying on them.
 
 **The proof of concept is gone.** On 2026-12-21, the factory's [dashboard](../dashboard/README.md) replaced it, under names of its own, and its Azure resources and files were deleted. The dashboard signs in, gets its runs, reports problems and deploys the same way, so what this note found still holds for it. Two things differ: its deploys start by themselves when main changes the page, and when it can't sign you in silently, it goes to Microsoft's sign-in page by itself rather than show a button first. What this note calls the runs API is `factory-dashboard-api` there. The names and settings here are the proof of concept's, and links to its files go to the tag [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/releases/tag/swa-poc-2026-12-21), which keeps them: see [Bring it back](#bring-it-back).
 
 ## Short answer
 
 - **Static Web Apps takes deploys without a key, under an undocumented policy: a managed identity's Microsoft Entra token deployed the page and its functions, and the site serves them.**
-  - Static Web Apps takes files only from its own deployment client. ARM's upload call, which would have taken an Entra token, answers 405.
+  - All of Microsoft's tools upload files through one deployment client. ARM's upload call, which would have taken an Entra token, answers 405. The dashboard now makes the client's calls itself: see [Without Microsoft's client](#without-microsofts-client).
   - Two deployment authorization policies have the client send another credential instead of the site's deployment token, which is a key: "GitHub", which takes GitHub's own OpenID Connect token, and the undocumented "AzureAccessToken", which takes a Microsoft Entra token for one named identity.
   - The client still won't start without a deployment token, but it only reads where to upload from it. A stand-in with the token's shape and no secret gets it to the server, which then judges the other credential alone.
   - **GitHub policy:** the server finds the site from the workflow file's name, which has to be `azure-static-web-apps-<the site's generated name>.yml`. That would publish the site's address, so it wasn't done.
@@ -295,7 +295,7 @@ On 2026-12-21, from containers in Azure:
 
 ### What the deployment client needs
 
-Every route above goes through Microsoft's deployment client. The GitHub Action is a Dockerfile over `mcr.microsoft.com/appsvc/staticappsclient:stable`, a .NET 8 program. Its documented inputs don't cover the keyless routes, so what follows was read from the client itself: from its strings, in a workflow run, and from a decompiled copy, in a container in Azure. None of its code is in this repository.
+Every route above but ARM's goes through Microsoft's deployment client. The dashboard no longer uses it: see [below](#without-microsofts-client). The GitHub Action is a Dockerfile over `mcr.microsoft.com/appsvc/staticappsclient:stable`, a .NET 8 program. Its documented inputs don't cover the keyless routes, so what follows was read from the client itself: from its strings, in a workflow run, and from a decompiled copy, in a container in Azure. None of its code is in this repository.
 
 - **It won't run without a deployment token.**
   - A deployment token reads `<64-character secret><slice>-<GUID><3-character region code>`. The client works out the content server's address from the region and slice.
@@ -386,7 +386,7 @@ A deploy of the dashboard failed on 2026-12-22 with "Unable to authenticate acce
 - **The server took and refused the same token in turn.** Watched from a container in Azure, it refused about six calls in ten from 11:22 to 11:33 UTC that day, in no order, even on one connection. Then it took all of the next 119, over 20 minutes.
 - **New tokens fared no better.** Of 64 calls with tokens that were seconds old, it refused 34.
 - **Neither did waiting.** After a refusal, the same call got through as often at once as two seconds later.
-- **Microsoft's client gives up on the call that matters.** It sends its first call, `validateapitoken`, up to four times, and each look at the deployment's progress three times. But it sends the two calls that start and finish an upload, `request` and `updatestatus`, only once.
+- **Microsoft's client gives up on the call that matters.** It sends its first call, `validateapitoken`, up to four times, and each look at the deployment's progress three times. But it sends the two calls that start and finish an upload, `request` and `updatestatus`, only once. That's why the dashboard [no longer uses it](#without-microsofts-client).
   - Of the 12 uploads from GitHub that had the right settings, two failed, on 2026-12-21 and 2026-12-22, both at `request`. Each worked when run again within a minute.
   - The client got past four more refusals by itself. In all, the server refused about one call in ten.
 - **It isn't ARM,** which these notes blamed first. The first failure came 30 seconds after ARM had redeployed the site, but the second came almost two hours after the site's last change.
@@ -405,6 +405,29 @@ Azure takes a broken `staticwebapp.config.json` without a word. The deployment s
 
 So look at the site itself after changing this file. The dashboard's [browser test](../dashboard/test/dashboard.test.js) also fails on the mistakes in the first two rows: it knows the routes by heart, and reads the policy out of `globalHeaders`.
 
+### Without Microsoft's client
+
+[dashboard/deploy.py](../dashboard/deploy.py) uploads the dashboard in the client's place, in about 140 lines of Python, with no packages and no container. It sends the calls below, recorded with mitmproxy between the client and the server, and repeats each one that Azure refuses.
+
+| Call | What it does | How often the client sends it |
+|---|---|---|
+| `POST /api/upload/validateapitoken` | Checks the token and the site. An upload works without it, so deploy.py leaves it out | Up to 4 times |
+| `POST /api/upload/request` | Says what's coming: the number and size of the files, the function's language, and a hash of its code. The answer has a version number, an address to upload each of two zip files to, and whether Azure has that function already | Once |
+| `PUT` to each address | Uploads the page's files in one zip file, and the function's in another unless Azure has it | Up to 3 times |
+| `POST /api/upload/updatestatus` | Says that the files are there. Azure starts to deploy them | Once |
+| `POST /api/upload/checkstatus` | Asks how it's going: `InProgress`, `Succeeded` or `Failed` | Every 15 s, up to 3 times each |
+
+- **Each `POST` has the deployer's token** in its `Authorization` header, as `bearer azureaccesstoken-<token>`, and names the site by the tenant, the first label of its address and its slice. Only the client needed a stand-in for the deployment token.
+- **The two addresses are signed.** Azure's server makes them. Whoever has one can write that one file, for two minutes. They're [user delegation SAS](https://learn.microsoft.com/rest/api/storageservices/create-user-delegation-sas), signed with a key that comes from Entra credentials, not with a storage account's key. There's no other way to upload, and the client gets the same kind. deploy.py never prints them.
+- **Repeating a call does no harm.** With each call sent twice, the deploy worked.
+- **The deploy ends when the site serves the new version.** Its answers have the version as their `ETag`, and that was still the old one for up to 7 seconds after Azure had said `Succeeded`.
+- **It was tried 22 times,** as the deployer, from containers in Azure, on two throw-away sites. Azure deployed the files each time, in 15 to 31 seconds. The client took 33, on top of about 12 to download its image. The files, headers, blocked routes and function came out the same.
+- **Azure refused none of those calls,** so the repeats are only tested against [a stand-in](../dashboard/test/test_deploy.py) that does.
+- **It has a price:**
+  - Microsoft doesn't document these calls. If it changes them, deploys fail until deploy.py follows, and the site stays as it was.
+  - The client stops at most mistakes in the config file, before it uploads anything. deploy.py fails once it sees that the site [runs without that file](#when-azure-cant-read-the-config-file), so until the next deploy, the site does.
+- **To go back,** restore [the last workflow that used the client](https://github.com/mmaitre314/az-sf/blob/b46b913/.github/workflows/dashboard.yml).
+
 ## What Static Web Apps can and can't do
 
 On the Free plan, from Microsoft's documentation, checked against the site where noted:
@@ -421,7 +444,7 @@ On the Free plan, from Microsoft's documentation, checked against the site where
 | Your own backend (a Functions app, a container app, API Management) | No | Standard |
 | Password protection, private endpoints, SLA | No | Standard |
 | Where the resource lives | 5 regions | centralus, eastus2, westus2, westeurope and eastasia. The files are served from everywhere |
-| Deploying | GitHub Actions, Azure Pipelines, the CLI | All go through one client, which needs a deployment token, if only to find the server. Under the GitHub or AzureAccessToken policy it sends GitHub's ID token or an Entra token instead. There's no ARM upload |
+| Deploying | GitHub Actions, Azure Pipelines, the CLI | All go through one client, which needs a deployment token, if only to find the server. Under the GitHub or AzureAccessToken policy it sends GitHub's ID token or an Entra token instead. [Your own code](#without-microsofts-client) can make its calls, which Microsoft doesn't document. There's no ARM upload |
 | Turning the deployment token off | No switch | There's no setting for it, and no Azure Policy alias for the deployment policy. Resetting the token (`resetapikey`) kills every copy of it. Opening *Manage deployment token* in the portal reads the token: the activity log records a `listSecrets` call. Under the GitHub or AzureAccessToken policy, the site presumably stops taking the token, but that's untested |
 | Price | $0 | Standard is $9.00 a month per site (westus2, from the Azure retail prices API) |
 

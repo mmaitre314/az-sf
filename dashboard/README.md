@@ -25,6 +25,7 @@ The site holds no identity and no secret, and the one key that it hands out, for
 | [infra/dashboard.bicep](../infra/dashboard.bicep) | The site, its API, its Application Insights, the identity that deploys the page, and their settings and roles. A module of [main.bicep](../infra/main.bicep) |
 | [infra/dashboard-signin.bicep](../infra/dashboard-signin.bicep) | The two app registrations in Entra. Only you can deploy it |
 | [.github/workflows/dashboard.yml](../.github/workflows/dashboard.yml) | The deploy, which runs when main changes the page, or by hand |
+| [deploy.py](deploy.py) | What the deploy runs: it uploads the files, and waits until the site serves them. Its test is [test/test_deploy.py](test/test_deploy.py) |
 
 ## Change it
 
@@ -32,6 +33,12 @@ The test needs Node and Playwright with Chromium, and no Azure:
 
 ```bash
 node --test dashboard/test/dashboard.test.js
+```
+
+The deploy's test needs pytest, and no Azure either:
+
+```bash
+python3 -m pytest dashboard
 ```
 
 To see the page as a phone shows it, with the sample's runs:
@@ -44,7 +51,7 @@ node dashboard/test/preview.js dashboard.png dark
 - **Keep scripts and styles in files.** The Content Security Policy refuses inline ones, files from anywhere but the site, and calls to any host that it doesn't name.
 - **To change the icons,** edit the drawings and their `NAME` in [icons.js](icons.js), run `node dashboard/icons.js`, put the new name in manifest.json and index.html, and delete the old pictures. The name has to change because Chrome [looks at an installed app's icons again](https://developer.chrome.com/blog/improvements-to-web-app-updates) only when their addresses do.
 - **To show more of a run,** add the column to the query in infra/dashboard.bicep and to sample.json.
-- **To deploy,** push to main. A change to [site/](site/) or [api/](api/) deploys itself, in about a minute, and nothing asks you first. If the deploy fails with *Unable to authenticate access token*, run the failed job again at once: Azure has spells when it [refuses good tokens](../docs/06-static-web-apps-poc.md#when-azure-refuses-a-good-token). A change to infra/dashboard.bicep takes a deployment of main.bicep instead.
+- **To deploy,** push to main. A change to [site/](site/), [api/](api/) or [deploy.py](deploy.py) deploys itself, in under a minute, and nothing asks you first. Azure has spells when it [refuses good tokens](../docs/06-static-web-apps-poc.md#when-azure-refuses-a-good-token), so the deploy repeats each call that it refuses. A change to infra/dashboard.bicep takes a deployment of main.bicep instead.
 
 ## Set it up
 

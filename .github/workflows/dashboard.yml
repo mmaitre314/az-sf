@@ -8,17 +8,14 @@
 # DASHBOARD_DEPLOYER_CLIENT_ID and AZURE_TENANT_ID hold the identity's client ID and the tenant ID, so that this public log
 # masks them.
 #
-# Microsoft's deployment client still won't start without a deployment token. It reads only the content server's
-# slice from it, so the job gives it a stand-in with the token's shape and no secret. The server finds the site by
-# the first label of its address, which the job reads from Azure Resource Graph: other forms of the address get
-# misleading errors. The job masks the label, and runs the client with docker rather than through its action, so
-# that the site's address stays out of this public log. docs/06-static-web-apps-poc.md says how this was found.
+# dashboard/deploy.py does the work, in place of Microsoft's deployment client: it says why. It keeps the site's address
+# and the token out of this public log.
 name: dashboard
 
 on:
   push:
     branches: [main]
-    paths: ['dashboard/site/**', 'dashboard/api/**']
+    paths: ['dashboard/site/**', 'dashboard/api/**', 'dashboard/deploy.py']
   workflow_dispatch:
 
 permissions: {}
@@ -33,61 +30,13 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Sign in as the deployer identity, and find the site
-        id: site
+      - name: Upload the page and its function
         env:
           AZURE_CLIENT_ID: ${{ secrets.DASHBOARD_DEPLOYER_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-        run: |
-          token=$(factory/bin/github-token https://management.core.windows.net/)
-          echo "::add-mask::$token"
-          query="resources | where type =~ 'microsoft.web/staticsites' and name =~ 'factory-dashboard'
-            | project hostname = tostring(properties.defaultHostname), content = tostring(properties.contentDistributionEndpoint)"
-          found=$(jq -n --arg query "$query" '{$query}' |
-            curl -sS --fail-with-body -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d @- \
-              'https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01')
-          hostname=$(jq -er 'if .count == 1 then .data[0].hostname else error("no single site named factory-dashboard") end' <<<"$found")
-          label=${hostname%%.*}
-          echo "::add-mask::$label"
-          slice=$(sed -nE 's/^[^.]+\.([0-9]+)\.azurestaticapps\.net$/\1/p' <<<"$hostname")
-          # A deployment token reads <64-character secret><slice>-<GUID><3-character region code>. Zeros, then the site's slice.
-          zeros() { printf '0%.0s' $(seq "$1"); }
-          {
-            echo "token=$token"
-            echo "label=$label"
-            echo "content=$(jq -r '.data[0].content | sub("^https://"; "") | rtrimstr("/")' <<<"$found")"
-            echo "standin=$(zeros 64)$slice-$(zeros 8)-0000-0000-0000-$(zeros 15)"
-          } >>"$GITHUB_OUTPUT"
-
-      # The client's image is Microsoft's, from the Static Web Apps action's Dockerfile. It sees the deployer's
-      # token, so it's pinned to the digest that its stable tag pointed to on 2026-12-21, an image built on
-      # 2026-12-02. To move to a newer client on purpose, read the tag's digest with
-      #   docker buildx imagetools inspect mcr.microsoft.com/appsvc/staticappsclient:stable
-      # or from the "Digest:" line that docker prints when it pulls the tag, and replace CLIENT_DIGEST.
-      - name: Deploy with the identity's token
-        env:
-          TOKEN: ${{ steps.site.outputs.token }}
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          DEFAULT_HOSTNAME: ${{ steps.site.outputs.label }}
-          DEPLOYMENT_TOKEN: ${{ steps.site.outputs.standin }}
-          PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT: ${{ steps.site.outputs.content }}
-          CLIENT_IMAGE: mcr.microsoft.com/appsvc/staticappsclient
-          CLIENT_DIGEST: sha256:c54976d8ae2afd77b24cb0bef15e7a24fc01ccc0b6ee2e2cfa0691e4a24518fd
-        run: |
-          AZURE_ACCESS_TOKEN=$(jq -nc --arg accessToken "$TOKEN" --arg tenant "$AZURE_TENANT_ID" '{$accessToken, $tenant}')
-          export AZURE_ACCESS_TOKEN
-          docker run --rm --entrypoint /bin/staticsites/StaticSitesClient -v "$GITHUB_WORKSPACE:/src" \
-            -e DEPLOYMENT_ACTION=upload -e DEPLOYMENT_PROVIDER=SwaCli -e VERBOSE=true -e REPOSITORY_BASE=/src \
-            -e APP_LOCATION=dashboard/site -e API_LOCATION=dashboard/api -e OUTPUT_LOCATION= \
-            -e SKIP_APP_BUILD=true -e SKIP_API_BUILD=true \
-            -e AZURE_ACCESS_TOKEN -e DEFAULT_HOSTNAME -e DEPLOYMENT_TOKEN -e PRIVATE_CONTENT_DISTRIBUTION_ENDPOINT \
-            "$CLIENT_IMAGE@$CLIENT_DIGEST" 2>&1 |
-            sed -uE 's/[a-z]+-[a-z]+-[0-9a-f]{9}\.[0-9]+\.azurestaticapps\.net/<site>/g'
+        run: python3 dashboard/deploy.py
