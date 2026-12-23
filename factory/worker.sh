@@ -46,12 +46,28 @@ log() { echo "[$(date -u +%T)] $*"; }
 
 started=$(date +%s) title="#$ISSUE" agent=codex-cli outcome=error checks="the run stopped before the checks"
 run_url="${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}"
+branch="factory/issue-$ISSUE-${GITHUB_RUN_ID:-0}"
 agent_env=(HOME="$AGENT_HOME")  # and more, once the agent's user is there
 as_agent() { sudo -u agent env -i "${agent_env[@]}" bash -c "cd ~/work && $1"; }
 
 note() { # adds a step of the worker's own to the run's log: note KIND TEXT [FILE_WITH_OUTPUT EXIT_CODE MILLISECONDS]
   jq -n -c --arg kind "$1" --arg text "$2" --rawfile output "${3:-/dev/null}" --argjson exit "${4:-null}" --argjson ms "${5:-0}" \
     '{time: now, kind: $kind, text: $text, output: $output, exit: $exit, ms: $ms}' >>"$OUT/notes.jsonl"
+}
+
+# Functions to track the high‑level stages of a run.
+begin() { # start a stage: set its State to "running" and record its Start time
+  local name=$1
+  jq --arg name "$name" '
+    map(if .Name == $name then .State = "running" | .Start = (now | todate) else . end)
+  ' "$OUT/stages.json" >"$OUT/stages.tmp" && mv "$OUT/stages.tmp" "$OUT/stages.json"
+}
+
+end() { # finish a running stage: set its State, End time and Result. Args: STATE RESULT
+  local state=$1 result=$2
+  jq --arg state "$state" --arg result "$result" '
+    map(if .State == "running" then .State = $state | .End = (now | todate) | .Result = $result else . end)
+  ' "$OUT/stages.json" >"$OUT/stages.tmp" && mv "$OUT/stages.tmp" "$OUT/stages.json"
 }
 stage() { # starts a stage of the run, which the dashboard shows until the next one
   doing=$1
@@ -66,8 +82,9 @@ record() { # records the run as it stands, with its model calls and the steps so
   jq -n --arg id "worker-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-1}" --arg repo "$GITHUB_REPOSITORY" --arg task "$ISSUE" \
     --arg title "$title" --arg agent "$agent" --arg outcome "$1" --arg checks "$2" --arg url "$run_url" \
     --argjson secs $(($(date +%s) - started)) \
+    --slurpfile stages "$OUT/stages.json" \
     '{RunId: $id, Source: "worker", Repo: $repo, Task: $task, Title: $title, Agent: $agent, Model: "gpt-oss-120b",
-      Outcome: $outcome, Checks: $checks, DurationSec: $secs, Url: $url}' >"$OUT/run.json"
+      Outcome: $outcome, Checks: $checks, DurationSec: $secs, Url: $url, Stages: $stages}' >"$OUT/run.json"
   if [ -n "${FACTORY_INGEST_ENDPOINT:-}" ]; then
     FACTORY_TOKEN_COMMAND="$TOKEN_COMMAND https://monitor.azure.com" \
       python3 factory/telemetry.py "$OUT/run.json" "$OUT/shim.log" "$OUT/steps.jsonl"
@@ -82,6 +99,8 @@ recording() { # runs a command, and records the run every $EVERY seconds until i
 }
 
 finish() { # records the run however it ended, and reports it to the workflow
+  # If the run stops mid-stage, mark it as failed.
+  end failed "$checks"
   local changed=false
   [ -s "$OUT/patch.diff" ] && changed=true
   record "$outcome" "$checks"
@@ -95,6 +114,17 @@ finish() { # records the run however it ended, and reports it to the workflow
 }
 trap finish EXIT
 
+# Initialise the run's stages. Each line is a JSON object; jq's --slurpfile will read them as an array.
+cat >"$OUT/stages.json" <<EOF
+{"Name":"Set up","State":"todo"}
+{"Name":"Write the change","State":"todo"}
+{"Name":"Review it","State":"todo"}
+{"Name":"Settle the findings","State":"todo"}
+{"Name":"Open a pull request","State":"todo","Branch":"$branch","Until":"opened"}
+{"Name":"Merge it","State":"todo","Branch":"$branch","Until":"merged"}
+EOF
+
+begin "Set up"
 stage "Setting up"
 gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" >"$OUT/issue.json" || exit 1
 # Whoever wrote an issue can change it at any time, even after the owner has read it and started this run. So the agent
@@ -272,8 +302,11 @@ if [ $checks_rc != 0 ]; then
   log "$checks"
   exit 1
 fi
+# Main's checks have passed; now mark the high‑level "Set up" stage as completed.
+end "done" "main's checks pass"
 
 shim "$MAX_CALLS" "$TIMEOUT"
+begin "Write the change"
 stage "Writing the change"
 work "$TIMEOUT" "$base"
 [ $round = 1 ] || checks+=", in round $round"
@@ -293,7 +326,17 @@ if [ -n "$good" ]; then
       "Get factory/checks.sh to pass with" \
       "factory/checks.sh fails with it. This is how its output ends:"$'\n\n'"$(tail -c 16000 "$OUT/checks.txt")" "The checks $checks"
   fi
+  # End "Write the change" stage before moving on to review.
+  if [ -z "$good" ]; then
+    end "failed" "the agent changed nothing"
+  elif [ $checks_rc = 0 ]; then
+    end "done" "$checks"
+  else
+    end "failed" "$checks"
+  fi
 
+  # Begin the high‑level "Review it" stage before we log the stage entry, as required.
+  begin "Review it"
   stage "Reviewing the change"
   as_agent "git show --format= $good" >"$OUT/change.diff"
   # The same with the whole of each file that changed, unless that's more than a model can read at once
@@ -314,7 +357,9 @@ if [ -n "$good" ]; then
         "$(jq -r ".problems[$n - 1] | map(\"- \" + .) | join(\"\n\")" "$OUT/found.json")" "$short"
     fi
   done
-
+  # End "Review it" stage now that all findings have been counted.
+  end "done" "$reviewed"
+  begin "Settle the findings"
   places=0
   if [ $checks_rc = 0 ]; then
     stage "Looking at the older tests once more"
@@ -328,7 +373,44 @@ if [ -n "$good" ]; then
       fi
     done
   fi
-
+  
+  # End "Settle the findings" stage, summarising its outcome.
+  if [ -s "$OUT/settled.jsonl" ]; then
+    # Determine overall state: any open finding means failure.
+    if grep -q '"what":"Open"' "$OUT/settled.jsonl"; then
+      settle_state="failed"
+    else
+      settle_state="done"
+    fi
+    # Build the result string from findings and older tests.
+    findings=$(jq -r '
+      map(select(.stage | startswith("Finding"))) |
+      group_by(.what) |
+      map("\(. | length) \(.[] .what | ascii_downcase)") |
+      join(", ")
+      ' "$OUT/settled.jsonl" | tr -d "\n")
+    older=$(jq -r '
+      map(select(.stage | startswith("Older test"))) |
+      group_by(.what) |
+      map("\(. | length) \(.[] .what | ascii_downcase)") |
+      join(", ")
+      ' "$OUT/settled.jsonl" | tr -d "\n")
+    if [ -n "$findings" ] && [ -n "$older" ]; then
+      settle_result="${findings}; older tests: ${older}"
+    elif [ -n "$findings" ]; then
+      settle_result="$findings"
+    elif [ -n "$older" ]; then
+      settle_result="older tests: $older"
+    else
+      settle_result="nothing to settle"
+      settle_state="done"
+    fi
+  else
+    settle_state="done"
+    settle_result="nothing to settle"
+  fi
+  end "$settle_state" "$settle_result"
+  
   if [ -s "$OUT/settled.jsonl" ]; then
     { printf '\n## Reviews\n\nWhat the checks and the reviews found in that version, and what came of it, open problems first:\n\n'
       jq -s -r 'sort_by(.what != "Open") | to_entries[] | "\(.key + 1). \(.value.problem)\n   **\(.value.what):** \(.value.how)"' "$OUT/settled.jsonl"; } >>"$OUT/summary.md"
@@ -336,6 +418,21 @@ if [ -n "$good" ]; then
   came_of() { # counts what came of the problems whose stage starts with that
     jq -s -r --arg stage "$1" 'map(select(.stage | startswith($stage))) | group_by(.what) |
       map("\(length) \(.[0].what | ascii_downcase)") | join(", ")' "$OUT/settled.jsonl"
+  }
+
+  # Functions to track the high‑level stages of a run.
+  begin() { # start a stage: set its State to "running" and record its Start time
+    local name=$1
+    jq --arg name "$name" '
+      map(if .Name == $name then .State = "running" | .Start = (now | todate) else . end)
+    ' "$OUT/stages.json" >"$OUT/stages.tmp" && mv "$OUT/stages.tmp" "$OUT/stages.json"
+  }
+
+  end() { # finish a running stage: set its State, End time and Result. Args: STATE RESULT
+    local state=$1 result=$2
+    jq --arg state "$state" --arg result "$result" '
+      map(if .State == "running" then .State = $state | .End = (now | todate) | .Result = $result else . end)
+    ' "$OUT/stages.json" >"$OUT/stages.tmp" && mv "$OUT/stages.tmp" "$OUT/stages.json"
   }
   [ "$found" = 0 ] || reviewed+=": $(came_of Finding)"
   [ "$places" = 0 ] || reviewed+="; older tests: $(came_of "Older test")"
