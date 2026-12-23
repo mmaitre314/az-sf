@@ -64,10 +64,12 @@ FactoryRuns_CL
     Tokens24h = sumif(InputTokens + OutputTokens, TimeGenerated > ago(1d)),
     Runs30d = countif(Outcome != 'running'), Passed30d = countif(Outcome == 'passed'), Cost30d = sum(CostUsd)
 '''
+  // The latest to begin comes first, by its first record, which stays what it is. By their last ones, runs that go on at
+  // the same time would change places each time that the page reads them again.
   runs: '''
 FactoryRuns_CL
-| summarize arg_max(TimeGenerated, *) by RunId
-| top 25 by TimeGenerated desc
+| summarize arg_max(TimeGenerated, *), Began = min(TimeGenerated) by RunId
+| top 25 by Began desc
 | project TimeGenerated, RunId, Source, Task, Title, Outcome, Checks, DurationSec, ModelCalls, InputTokens, OutputTokens,
     CostUsd, Url, Steps, Stages
 '''
