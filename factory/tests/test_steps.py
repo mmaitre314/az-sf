@@ -67,6 +67,13 @@ def test_the_shims_own_commands_say_what_they_do(log, tmp_path, name, args, kind
     assert step["Output"] == ran.stdout + ran.stderr and step["ExitCode"] == ran.returncode
 
 
+def test_a_script_shows_as_the_model_wrote_it(log):
+    script = "node - <<'EOF'\nlet a = 'b'\nEOF"
+    text = gpt_oss_shim.command("container.exec", json.dumps({"cmd": ["bash", "-lc", script]}))["cmd"]
+    [step] = log([command(1, text, "", 0)])
+    assert text != script == step["Text"]
+
+
 def test_a_call_that_the_shim_couldnt_pass_on(log):
     text = gpt_oss_shim.command("repo_browser.delete", "{}")["cmd"]
     [step] = log([command(1, text, "There's no tool delete.\n", 1)])

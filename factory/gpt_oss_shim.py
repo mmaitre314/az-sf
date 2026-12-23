@@ -21,15 +21,26 @@
 # try, the tool that the model called, whether Azure's own parser had lost the call, the time taken and the tokens used by
 # every try. factory/telemetry.py sends it to Log Analytics. With "debug", it also holds what the model wrote.
 #
-# Two settings, for the worker that runs agents in GitHub Actions:
+# Three settings, for the worker that runs agents in GitHub Actions:
 # - SHIM_TOKEN_COMMAND: a command that prints a Microsoft Entra token. The shim then signs the requests it sends to
 #   Azure itself, replacing whatever Authorization header the agent sent, so the agent never holds a token.
 # - SHIM_MAX_CALLS: the most model calls the shim lets through. Past that it answers with an error, which ends the run.
+# - SHIM_SECONDS: how long the agent has before someone else stops it.
+# When little is left of either, the shim tells the model so with each call, so that the agent ends in good order.
 import collections, http.client, http.server, json, os, random, re, shlex, ssl, subprocess, sys, threading, time
 import urllib.parse, uuid
 
 MAX_REPLY = 16384  # tokens, reasoning included. Codex's context window in codex-config.toml leaves this much room.
-WAIT = 300  # seconds to wait for a command, before the model hears that it's still running
+SECONDS = int(os.environ.get("SHIM_SECONDS") or 0)
+# Seconds to wait for a command, before the model hears that it's still running.
+WAIT = min(300, SECONDS // 4 or 300)
+# A script that the model writes to look at something ends within a second or two, or never, because it left a browser or a
+# server open. So it's stopped after this many seconds. Playwright gives up on what it waits for after 30, and says on what.
+SCRIPT_SECONDS = 45
+SCRIPT = re.compile(r"\bnode\s(?!\s*--test)|\bpython3? -(?!m\b)")
+# With the script as its last word: steps.py takes it from there. The shell in between ends all that the script started, which
+# timeout -s KILL doesn't do on Ubuntu 26.04.
+LIMIT = f"""timeout {SCRIPT_SECONDS} bash -c 'trap "kill -KILL 0" TERM; bash -c "$0" & wait $!' """
 CHAT = "/openai/v1/chat/completions"
 BUSY = (429, 500, 502, 503, 504)  # answers worth asking again after
 BUSY_WAIT = int(os.environ.get("SHIM_BUSY_WAIT") or 240)  # seconds to go on asking. Codex waits 5 minutes for a reply.
@@ -100,9 +111,10 @@ def shell(name, args):
         if not isinstance(cmd, str) or not cmd.strip():
             raise ValueError("exec needs a cmd, a list such as [\"bash\", \"-lc\", \"ls\"].")
         workdir = args.get("workdir")
-        return {"cmd": cmd, "yield_time_ms": 30000, **({"workdir": workdir} if isinstance(workdir, str) and workdir else {})}
+        return {"cmd": LIMIT + q(cmd) if SCRIPT.search(cmd) else cmd, "yield_time_ms": 30000,
+                **({"workdir": workdir} if isinstance(workdir, str) and workdir else {})}
     if name == "python":
-        return {"cmd": f"python3 - <<'PYTHON_EOF'\n{args.get('code') or ''}\nPYTHON_EOF", "yield_time_ms": 30000}
+        return {"cmd": LIMIT + q(f"python3 - <<'PYTHON_EOF'\n{args.get('code') or ''}\nPYTHON_EOF"), "yield_time_ms": 30000}
     raise ValueError(f"There's no tool {name}. There are " + ", ".join(t["function"]["name"] for t in TOOLS) + ".")
 
 
@@ -284,7 +296,7 @@ class Conversation:
     def chat(self, items):
         """Codex's history as chat messages. A call goes with what the model thought before it, which Azure passes on to
         the model as its reasoning when it's the text of the message with the call."""
-        messages, outputs, self.seen = [], {}, []
+        messages, outputs, scripts, self.seen = [], {}, set(), []
         for item in items:
             kind, call_id = item.get("type", "message"), item.get("call_id")
             mine = self.calls.get(call_id, {})
@@ -298,6 +310,8 @@ class Conversation:
                 if text.strip():
                     messages.append({"role": role, "content": text})
             elif kind == "function_call" and "first" not in mine:
+                if json.loads(item["arguments"]).get("cmd", "").startswith(LIMIT):
+                    scripts.add(call_id)
                 call = {"name": mine.get("to") or item["name"],
                         "arguments": defuse(mine.get("arguments") or item["arguments"])}
                 messages.append({"role": "assistant", "content": defuse(mine.get("thought", "")),
@@ -312,7 +326,10 @@ class Conversation:
                 self.learn(mine.get("to", ""), mine.get("arguments"), body)
                 note = status and status[0]
                 if status and status[1]:
-                    note = f"It's still running, after {WAIT // 60} minutes. So far:"
+                    note = f"It's still running, after {WAIT} seconds. So far:"
+                elif first in scripts and note.endswith((" 137", " -1")):
+                    note = (f"It didn't end by itself, so it was stopped after {SCRIPT_SECONDS} seconds. A script has to close "
+                            "the browser or server that it opened, or call process.exit(). What it printed:")
                 outputs[first]["message"]["content"] = "\n".join(filter(None, [note, outputs[first]["printed"]]))
         return messages
 
@@ -342,9 +359,10 @@ class Conversation:
         status, _ = split_output(text_of(items[-1].get("output")))
         mine = self.calls.get(call_id, {})
         since = mine.get("since", time.time())
-        if not status or not status[1] or time.time() - since > WAIT:
+        left = WAIT - (time.time() - since)
+        if not status or not status[1] or left < 0:
             return None
-        return self.call("write_stdin", {"session_id": int(status[1]), "chars": "", "yield_time_ms": 60000},
+        return self.call("write_stdin", {"session_id": int(status[1]), "chars": "", "yield_time_ms": min(60000, int(left * 1000) + 1000)},
                          first=mine.get("first", call_id), since=since)
 
     def call(self, name, args, **known):
@@ -424,6 +442,17 @@ def ask(body, authorization):
     return {**result, "ms": round((time.time() - start) * 1000)}
 
 
+def last_call():
+    """What to tell the model in the last eighth of its calls or the last sixth of its time. None before that."""
+    calls, left = max_calls - state["calls"], SECONDS - (time.time() - started)
+    if not (max_calls and calls < max_calls / 8 or SECONDS and left < SECONDS / 6):
+        return None
+    budget = " and ".join([*([f"{calls} more"] if max_calls else []), *([f"{left / 60:.1f} minutes"] if SECONDS else [])])
+    return {"role": "user", "content": f"Your budget is nearly used up: after this reply, you have {budget}. Then you're cut "
+            "off. Start nothing new. Take back what's half done, run the checks one last time if you changed something since "
+            "they passed, and end with the message that you were asked to end with. Say in it what you didn't get to."}
+
+
 class Shim(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -444,10 +473,11 @@ class Shim(http.server.BaseHTTPRequestHandler):
                 message = f"This run used up its budget of {max_calls} model calls."
                 self.log({"path": path, "refused": message})
                 return self.refuse(400, "budget_exceeded", message)
+        messages, works = conversation.chat(items), request.get("tools")  # none when Codex asks to sum up a long history
         reply = ask({
-            "model": model, "messages": conversation.chat(items), "logprobs": True, "max_completion_tokens": MAX_REPLY,
-            "reasoning_effort": (request.get("reasoning") or {}).get("effort") or "medium",
-            **({"tools": TOOLS} if request.get("tools") else {}),  # none when Codex asks for a summary of a long history
+            "model": model, "messages": [*messages, *filter(None, [works and last_call()])], "logprobs": True,
+            "max_completion_tokens": MAX_REPLY, "reasoning_effort": (request.get("reasoning") or {}).get("effort") or "medium",
+            **({"tools": TOOLS} if works else {}),
         }, self.headers.get("Authorization"))
         call, thought = reply["call"], reply["thought"]
         self.log({"path": path, "model": model, "tries": reply["tries"], "rewritten": [call[0]] if call else [],
@@ -526,6 +556,7 @@ lock = threading.Lock()
 state = {"token": None, "token_time": 0.0, "calls": 0}
 token_command = os.environ.get("SHIM_TOKEN_COMMAND")
 max_calls = int(os.environ.get("SHIM_MAX_CALLS") or 0)
+started = time.time()
 conversation = Conversation()
 
 if __name__ == "__main__":

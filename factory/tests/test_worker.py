@@ -116,6 +116,7 @@ def work(run, tmp_path):
         shutil.copytree(FACTORY, repo / "factory", ignore=shutil.ignore_patterns("tests", "__pycache__"))
         (repo / "factory" / "checks.sh").write_text(f"[ $(cat work.txt | wc -l) -ge {passes_with} ] && "
                                                     "echo 'ok   enough lines' && exit\necho 'FAIL enough lines'\nexit 1\n")
+        (repo / ".gitignore").write_text("__pycache__/\n")
         me = ["-c", "user.name=test", "-c", "user.email=test@localhost"]
         for args in (["init", "-q"], ["add", "."], [*me, "commit", "-qm", "first"]):
             subprocess.run(["git", *args], cwd=repo, check=True)

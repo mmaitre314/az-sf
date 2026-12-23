@@ -19,6 +19,8 @@ Each step is of one kind:
 """
 import datetime, json, os, re, shlex, sys
 
+from gpt_oss_shim import LIMIT
+
 # How much of a step's text and output to keep, in characters. The files that the agent read are in the repository, and
 # their lines are most of a log. A field of the table holds 64 KB, and the text of some languages takes 3 bytes a letter.
 KEEP, KEEP_LOOKS = 20000, 6000
@@ -61,6 +63,8 @@ def nonsense(command):
 def ran(item, root):
     """The step for a command."""
     command, output, code = item["command"][-1], item.get("aggregated_output") or "", item.get("exit_code")
+    if command.startswith(LIMIT):
+        command = shlex.split(command)[-1]  # as the model wrote it
     found, only = look(command, output), item.get("parsed_cmd") or []
     if not found and len(only) == 1 and only[0]["type"] in LOOKS and not code:
         found = {"Kind": LOOKS[only[0]["type"]], "Path": only[0].get("path") or ".", "Text": only[0].get("query") or ""}

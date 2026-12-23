@@ -3,7 +3,9 @@ import http.client
 import http.server
 import json
 import os
+import random
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -48,6 +50,15 @@ def reply(text, **choice):
                  "usage": {"prompt_tokens": 1000, "completion_tokens": 50, "total_tokens": 1050, "reasoning_tokens": 20}}
 
 
+def free_port():
+    """A port that nothing uses. It's below those that the system hands out itself, so no other program gets it meanwhile."""
+    while True:
+        port = random.randrange(10000, 32768)
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", port)):
+                return port
+
+
 @pytest.fixture
 def start(tmp_path):
     """Starts the shim in front of a stand-in for Azure that gives these answers, the last one over and over."""
@@ -70,10 +81,8 @@ def start(tmp_path):
                 pass
 
         azure = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Azure)
-        threading.Thread(target=azure.serve_forever, daemon=True).start()
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
+        threading.Thread(target=azure.serve_forever, args=[0.02], daemon=True).start()
+        port = free_port()
         log = tmp_path / "shim.log"
         process = subprocess.Popen(
             [sys.executable, str(FACTORY / "gpt_oss_shim.py"), str(port), f"http://127.0.0.1:{azure.server_port}",
@@ -166,15 +175,63 @@ def test_it_waits_for_a_long_command_without_asking_the_model(start):
     assert asked[1]["messages"][2]["content"] == "Process exited with code 1\nok 1\nok 2\nok 3\n"
 
 
-def test_it_stops_waiting_after_five_minutes():
+@pytest.mark.parametrize("seconds, longest", [("", 300), ("1800", 300), ("480", 120)])
+def test_it_stops_waiting_when_a_command_doesnt_end(monkeypatch, seconds, longest):
+    monkeypatch.setenv("SHIM_SECONDS", seconds)
+    shim = types.ModuleType("shim")
+    exec(compile((FACTORY / "gpt_oss_shim.py").read_text(), "gpt_oss_shim.py", "exec"), vars(shim))
     conversation = shim.Conversation()
     call = conversation.call("exec_command", {"cmd": "sleep 999"}, to="container.exec", arguments='{"cmd": "sleep 999"}')
     items = ran(call, "a\n", "Process running with session ID 7")[:2]
     wait = conversation.wait(items)
-    conversation.calls[wait["call_id"]]["since"] -= shim.WAIT + 1
+    assert json.loads(wait["arguments"])["yield_time_ms"] == 60000
+    conversation.calls[wait["call_id"]]["since"] -= longest - 10
     items += ran(wait, "b\n", "Process running with session ID 7")[:2]
+    wait = conversation.wait(items)
+    assert 10000 < json.loads(wait["arguments"])["yield_time_ms"] <= 11000, "no longer than it has to"
+    conversation.calls[wait["call_id"]]["since"] -= 11
+    items += ran(wait, "c\n", "Process running with session ID 7")[:2]
     assert conversation.wait(items) is None
-    assert conversation.chat(items)[1]["content"] == "It's still running, after 5 minutes. So far:\na\nb\n"
+    assert conversation.chat(items)[1]["content"] == f"It's still running, after {longest} seconds. So far:\na\nb\nc\n"
+
+
+@pytest.mark.parametrize("to, arguments, limited", [
+    ("container.exec", {"cmd": ["bash", "-lc", "cd dashboard && node - <<'EOF'\nlet a = 'b'\nEOF"]}, True),
+    ("container.exec", {"cmd": ["node", "-e", "let a = 'b'"]}, True),
+    ("container.exec", {"cmd": "python3 -c 'import time'"}, True),
+    ("python", {"code": "print('a')"}, True),
+    ("container.exec", {"cmd": "node --test dashboard/test/dashboard.test.js"}, False),
+    ("container.exec", {"cmd": "NODE_PATH=a node  --test-name-pattern 'b' --test c.js"}, False),
+    ("container.exec", {"cmd": "python3 -m pytest -q factory/tests"}, False),
+    ("container.exec", {"cmd": "factory/checks.sh"}, False),
+    ("repo_browser.apply_patch", {"patch": "*** Begin Patch\n*** Add File: a\n+node -e\n*** End Patch"}, False),
+])
+def test_only_scripts_of_the_models_own_have_a_time_limit(to, arguments, limited):
+    assert shim.command(to, json.dumps(arguments))["cmd"].startswith("timeout 45 bash -c ") == limited
+
+
+def test_a_script_that_never_ends_is_stopped(monkeypatch, tmp_path):
+    module = types.ModuleType("shim")
+    source = (FACTORY / "gpt_oss_shim.py").read_text().replace("SCRIPT_SECONDS = 45", "SCRIPT_SECONDS = 2")
+    exec(compile(source, "gpt_oss_shim.py", "exec"), vars(module))
+    # Like Playwright's, it doesn't end when it's only asked to.
+    script = ("import signal, subprocess\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint('it\\'s', 6 * 7, flush=True)\n"
+              "subprocess.run('echo $$ >child; exec sleep 60', shell=True)")
+    text = json.dumps({"cmd": "python3 -c " + shlex.quote(script)})
+    conversation = module.Conversation()
+    call = conversation.call("exec_command", module.command("container.exec", text), to="container.exec", arguments=text)
+    ran_it = subprocess.run(["bash", "-lc", json.loads(call["arguments"])["cmd"]], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    assert (abs(ran_it.returncode), ran_it.stdout) in ((137, "it's 42\n"), (9, "it's 42\n"))
+    with pytest.raises(ProcessLookupError):
+        for _ in range(100):  # what it started goes with it
+            os.kill(int((tmp_path / "child").read_text()), 0)
+            time.sleep(0.05)
+    told = conversation.chat(ran(call, ran_it.stdout, "Process exited with code 137"))[1]["content"]
+    assert told == ("It didn't end by itself, so it was stopped after 2 seconds. A script has to close the browser or server that it "
+                    "opened, or call process.exit(). What it printed:\nit's 42\n")
+    assert conversation.chat(ran(call, "a\n", "Process exited with code 1"))[1]["content"] == "Process exited with code 1\na\n"
+    other = conversation.call("exec_command", {"cmd": "make"}, to="container.exec", arguments='{"cmd": "make"}')
+    assert conversation.chat(ran(other, "", "Process exited with code 137"))[1]["content"] == "Process exited with code 137"
 
 
 def test_it_asks_again_after_an_empty_reply_but_not_forever(start):
@@ -234,6 +291,30 @@ def test_the_budget_and_the_token(start):
     assert (status, error["code"]) == (400, "budget_exceeded")
     assert [a["authorization"] for a in asked] == ["Bearer the-shims"]
     assert "refused" in log()[1]
+
+
+@pytest.mark.parametrize("calls, seconds, used, spent, told", [
+    (120, 1200, 105, 990, None),
+    (120, 1200, 106, 60, "you have 14 more and 19.0 minutes. Then"),
+    (120, 1200, 20, 1010, "you have 100 more and 3.2 minutes. Then"),
+    (120, 0, 120, 9000, "you have 0 more. Then"),
+    (0, 1200, 900, 1010, "you have 3.2 minutes. Then"),
+    (0, 0, 900, 9000, None),
+])
+def test_an_agent_hears_when_its_budget_is_nearly_used_up(monkeypatch, calls, seconds, used, spent, told):
+    for name, value in {"max_calls": calls, "SECONDS": seconds, "started": time.time() - spent}.items():
+        monkeypatch.setattr(shim, name, value)
+    monkeypatch.setitem(shim.state, "calls", used)
+    note = shim.last_call()
+    assert told in note["content"] if told else note is None
+
+
+def test_the_last_calls_say_that_they_are(start):
+    codex, asked, _ = start(reply(DONE), SHIM_MAX_CALLS="16", SHIM_SECONDS="600")
+    for n in range(16):
+        assert codex([user("Go.")], tools=[] if n == 14 else [{}])[0] == 200
+    assert [len(body["messages"]) for body in asked] == [1] * 15 + [2], "but not when Codex asks for a summary of the history"
+    assert "after this reply, you have 0 more and 10.0 minutes." in asked[-1]["messages"][-1]["content"]
 
 
 def test_what_the_model_gets_to_read(start):
