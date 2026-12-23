@@ -637,6 +637,81 @@ test("the runs don't wait for GitHub's pull requests, and show without them", as
   }
 });
 
+test("reading the runs again leaves what you opened and where you are as it was", async (t) => {
+  const runs = SAMPLE.runs.slice(0, 3);
+  const [calls, more] = [SAMPLE.calls, [...SAMPLE.calls, { ...SAMPLE.calls[0], Status: "empty" }]];
+  const { page, api } = await openRuns(t, { runs, modelCalls: { [runs[0].RunId]: calls, [runs[1].RunId]: calls },
+    github: new FakeGitHub() });
+  const asked = () => api.calls.map(({ url }) => new URL(url).searchParams.get("run")).filter(Boolean);
+  const update = async (now) => {
+    api.runs = now;
+    await page.evaluate(() => updateRuns());
+  };
+  const costMore = () => { api.daily = api.daily.map((day) => ({ ...day, CostUsd: day.CostUsd + 1 })); };
+  const costs = () => table.locator("td:last-child").allTextContents();
+  const [details, table] = [page.locator("#runs details.calls"), page.locator("#daily details")];
+  const isOpen = (one) => one.evaluate((d) => d.open);
+  const rows = (n) => details.nth(n).locator("tr").count();
+  const press = (one) => one.locator("summary").click();
+  await press(table);
+  await press(details.nth(0));
+  await press(details.nth(1));
+  await details.nth(0).locator("table").waitFor();
+  await details.nth(1).locator("table").waitFor();
+  await press(details.nth(1));
+
+  // Nothing new, and then more calls: only the open ones are read again, and the closed ones once they open.
+  await update(runs);
+  assert.deepEqual([asked().length, await rows(0), await isOpen(details.nth(0)), await isOpen(table)], [2, 4, true, true]);
+  api.modelCalls = { [runs[0].RunId]: more, [runs[1].RunId]: more };
+  const before = await costs();
+  costMore();
+  await update(runs.map((run) => ({ ...run, ModelCalls: run.ModelCalls + 1 })));
+  await page.waitForFunction(() => document.querySelectorAll("#runs .run")[0].querySelectorAll("tr").length === 5);
+  assert.deepEqual([asked().slice(2), await isOpen(details.nth(0)), await isOpen(details.nth(1)), await isOpen(table)],
+    [[runs[0].RunId], true, false, true]);
+  assert.notDeepEqual(await costs(), before);
+  await press(details.nth(1));
+  await page.waitForFunction(() => document.querySelectorAll("#runs .run")[1].querySelectorAll("tr").length === 5);
+  assert.deepEqual(asked().slice(3), [runs[1].RunId]);
+  await press(table);
+  costMore();
+  await update(runs);
+  assert.equal(await isOpen(table), false);
+
+  // The keyboard's place stays, also when what's there changes, and when the run gets another place in the list.
+  const newest = { ...runs[1], RunId: "newest", Title: "Newest" };
+  const news = { ...runs[0], Checks: "News", Stages: runs[0].Stages.map((stage) => ({ ...stage, Result: "News" })) };
+  const placeOf = (one) => page.evaluate((selector) => [...document.querySelectorAll("#runs .run")]
+    .findIndex((run) => run.querySelector(selector) === document.activeElement), one);
+  await press(page.locator("#runs .stages").first());
+  for (const one of [".stages summary", ".stages li:last-child a", ".calls summary", ".to-log"]) {
+    await update(runs);
+    await page.locator("#runs .run").first().locator(one).focus();
+    await update([newest, news]);
+    assert.equal(await placeOf(one), 1, one);
+    await update([news, newest]);
+    assert.equal(await placeOf(one), 0, one);
+  }
+  await table.locator("summary").focus();
+  costMore();
+  await update(runs);
+  assert.equal(await page.evaluate(() => document.activeElement.closest("#daily") !== null), true);
+
+  // What you selected stays, when something next to it changes and a new run comes first.
+  await page.locator("#runs .title").nth(2).selectText();
+  await update([newest, ...runs.map((run) => ({ ...run, Checks: "News" }))]);
+  assert.equal(await page.evaluate(() => getSelection().toString()), runs[2].Title);
+  assert.match(await page.locator("#runs .checks").nth(3).innerText(), /News/);
+
+  // The runs are in the API's order, and those that are gone aren't there anymore.
+  for (const now of [[runs[2], runs[0]], [], runs]) {
+    await update(now);
+    assert.deepEqual(await page.locator("#runs .title").allTextContents(), now.map((run) => run.Title));
+    assert.equal(await page.getByText("No runs in the last 30 days.").count(), now.length ? 0 : 1);
+  }
+});
+
 // The run whose log the sample has.
 const LOGGED = SAMPLE.runs[0];
 

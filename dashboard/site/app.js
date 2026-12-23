@@ -355,15 +355,15 @@ function callRow(call) {
       .map((value) => el("td", { class: "number" }, value)));
 }
 
-// A run's model calls, which the page asks the API for when you open them.
+// A run's model calls, which the page asks the API for when you open them, and again once there are more.
 function modelCalls(runId) {
   const calls = el("div", {});
   const details = el("details", { class: "calls" }, el("summary", {}, "Model calls"), calls);
-  let asked = false;
-  details.addEventListener("toggle", async () => {
-    if (!details.open || asked) return;
-    asked = true;
-    calls.replaceChildren("Loading…");
+  let [count, asked] = [];
+  async function read() {
+    if (!details.open || asked === count) return;
+    if (!asked) calls.replaceChildren("Loading…");
+    asked = count;
     try {
       const read = rowsOf(await api.ask(`&run=${encodeURIComponent(runId)}`), "calls");
       calls.replaceChildren(read.length ? el("table", {},
@@ -371,12 +371,13 @@ function modelCalls(runId) {
           ...["Took", "In", "Out"].map((name) => el("th", { class: "number" }, name))),
         ...read.map(callRow)) : "None recorded.");
     } catch (e) {
-      asked = false;
+      asked = undefined;
       calls.replaceChildren(`Couldn't read them. ${failure(e)}`);
       report.exception(e, { step: "model calls" });
     }
-  });
-  return details;
+  }
+  details.addEventListener("toggle", read);
+  return { details, now: (many) => { count = many || 0; read(); } };
 }
 
 function lost(run, now) {
@@ -400,15 +401,47 @@ function runHead(run, now, ...links) {
   ];
 }
 
-// The model calls of each run, which stay open when the page reads the runs again, unless there are more by then.
-const callsOf = new Map();
+// The runs on the page by their RunId: the item of each, what it shows, and its model calls.
+const items = new Map();
 
+// A run's item in the list. When the page reads the runs again, the run keeps its item, and in there, only what shows
+// something else is replaced. So what you opened, selected or went to with the keyboard stays.
 function runItem(run, now) {
   const log = run.Steps ? [el("a", { class: "to-log", href: `#log=${encodeURIComponent(run.RunId)}` }, "Log")] : [];
-  const key = `${run.RunId} ${run.ModelCalls}`;
-  if (run.RunId && !callsOf.has(key)) callsOf.set(key, modelCalls(run.RunId));
-  return el("li", { class: "run" }, ...runHead(run, now, ...log),
-    ...[stageRow(run, now), run.RunId && callsOf.get(key)].filter(Boolean));
+  const parts = [...runHead(run, now, ...log), stageRow(run, now)].filter(Boolean);
+  if (!run.RunId) return el("li", { class: "run" }, ...parts);
+  if (!items.has(run.RunId)) {
+    const calls = modelCalls(run.RunId);
+    items.set(run.RunId, { calls, item: el("li", { class: "run" }, calls.details) });
+  }
+  const { item, calls } = items.get(run.RunId);
+  const old = [...item.children].slice(0, -1);
+  if (old.length !== parts.length) {
+    old.forEach((part) => part.remove());
+    item.prepend(...parts);
+  } else {
+    old.forEach((part, i) => renew(part, parts[i]));
+  }
+  calls.now(run.ModelCalls);
+  return item;
+}
+
+// Puts a new version of a part of the page in place of the old one, unless they look the same. If you had gone to a link
+// or a summary in there with the keyboard, you're on the new one's.
+function renew(old, part) {
+  if (part.outerHTML === old.outerHTML) return;
+  const stops = (of) => [...of.querySelectorAll("a, summary")];
+  const at = stops(old).indexOf(document.activeElement);
+  old.replaceWith(part);
+  stops(part)[at]?.focus({ preventScroll: true });
+}
+
+// Puts these items into a list, and doesn't touch those that are in their place already.
+function fill(list, wanted) {
+  const at = document.activeElement;
+  [...list.children].forEach((item) => wanted.includes(item) || item.remove());
+  wanted.forEach((item, i) => list.children[i] === item || list.insertBefore(item, list.children[i] || null));
+  if (list.contains(at)) at.focus({ preventScroll: true }); // an item that moves loses the focus
 }
 
 // When the runs shown were read, such as "2:41 PM", or "Sun 2:41 PM" on another day, and what's up with newer ones.
@@ -423,8 +456,8 @@ let shown = null; // the runs on the page, and when they were read
 
 function listRuns() {
   const now = new Date();
-  $("runs").replaceChildren(...(shown.runs.length ? shown.runs.map((run) => runItem(run, now))
-    : [el("li", { class: "label" }, "No runs in the last 30 days.")]));
+  fill($("runs"), shown.runs.length ? shown.runs.map((run) => runItem(run, now))
+    : [el("li", { class: "label" }, "No runs in the last 30 days.")]);
 }
 
 function showRuns({ time, totals, runs, daily }, newer) {
@@ -436,7 +469,9 @@ function showRuns({ time, totals, runs, daily }, newer) {
   $("cost30d").textContent = money(t.Cost30d);
   $("tokens24h").textContent = compact(t.Tokens24h);
   $("passed30d").textContent = percent(t.Passed30d, t.Runs30d);
-  $("daily").replaceChildren(...spendChart(lastDays(daily, new Date())));
+  const chart = el("div", { id: "daily" }, ...spendChart(lastDays(daily, new Date())));
+  if ($("daily").querySelector("details[open]")) chart.querySelector("details")?.setAttribute("open", "");
+  renew($("daily"), chart);
   listRuns();
   showAge(time, newer);
   $("message").hidden = true;
