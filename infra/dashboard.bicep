@@ -179,6 +179,9 @@ resource api 'Microsoft.Logic/workflows@2019-05-01' = {
               uri: 'https://api.loganalytics.io/v1/workspaces/${workspace.properties.customerId}/query'
               headers: {
                 'Content-Type': 'application/json'
+                // Log Analytics answers a query that it has just had from a cache, for two minutes. The page asks again
+                // much sooner while a run goes on, and wants what's new.
+                'Cache-Control': 'no-cache'
               }
               body: {
                 query: query.value

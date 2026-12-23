@@ -56,6 +56,7 @@ def arm(method, path, body=None):
 
 def query(text):
     """The rows that a query on the factory's workspace finds."""
+    text += f"\n// {time.time()}"  # to the same query, Azure repeats its answer for two minutes
     table = arm("POST", QUERY, {"query": text, "timespan": "P1D"})["tables"][0]
     return [dict(zip((c["name"] for c in table["columns"]), row)) for row in table["rows"]]
 
