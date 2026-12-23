@@ -45,13 +45,25 @@ td:last-child, th:last-child { text-align: right; }
 .calls td:nth-child(2) { white-space: normal; }
 .calls .number { padding: 4px 0 4px 8px; text-align: right; }
 .status { display: inline-flex; align-items: center; gap: 6px; }
-.status .icon { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+/* What came of a run, and the marks for its stages */
+.status .icon, .mark { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
   font-size: 12px; font-weight: 700; color: #ffffff; }
-.good .icon { background: var(--good); }
-.warning .icon { background: var(--warning); color: #0b0b0b; }
-.critical .icon { background: var(--critical); }
+.good .icon, .mark.good { background: var(--good); }
+.warning .icon, .mark.warning { background: var(--warning); color: #0b0b0b; }
+.critical .icon, .mark.critical { background: var(--critical); }
 .neutral .icon { background: var(--neutral); color: var(--ink); }
-.active .icon { background: var(--bar); }
+.active .icon, .mark.active { background: var(--bar); }
+.mark.warning { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--warning); }
+.mark.to-come { border: 1.5px solid var(--ink-2); }
+.stages { margin-top: 6px; }
+.marks { display: inline-flex; flex-wrap: wrap; gap: 4px; margin: 2px 4px 2px 0; vertical-align: middle; }
+.marks .warning { margin: 0 4px; }
+.current { display: inline-block; max-width: 100%; vertical-align: middle; overflow-wrap: anywhere; }
+.stages ol { list-style: none; margin: 8px 0; padding: 0; }
+.stages li { display: flex; gap: 8px; margin-top: 8px; font-size: 14px; }
+.stages li .mark { flex: none; }
+.stages li > div { min-width: 0; overflow-wrap: anywhere; }
+.stages .label { font-size: 13px; }
 button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--ink);
   color: var(--page); cursor: pointer; }
 button.link { padding: 10px 0; border: 0; background: none; color: inherit; }

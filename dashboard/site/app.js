@@ -32,6 +32,14 @@ const OUTCOMES = {
   no_change: ["neutral", "–", "no change"],
   running: ["active", "…", "running"],
 };
+// The same for the stages of a run. Any other state shows like one that's still to come.
+const STATES = {
+  done: ["good", "✓", "done"],
+  running: ["active", "…", "going on"],
+  waiting: ["warning", "!", "waiting for you"],
+  failed: ["critical", "✗", "failed"],
+  todo: ["to-come", "", "to come"],
+};
 const LOST = ["critical", "!", "stopped reporting"];
 // The worker records a run every 30 seconds while it goes on. After this long without a record, in milliseconds, the run
 // has ended without saying so, as when GitHub cancels its job.
@@ -266,6 +274,47 @@ function parseTime(text) {
   return new Date(String(text || "").replace(/(\.\d{3})\d+/, "$1"));
 }
 
+// The stages of a run, which the API returns as a string of JSON. Older runs have none.
+function stagesOf(run) {
+  try {
+    const stages = JSON.parse(run.Stages);
+    return Array.isArray(stages) ? stages.filter((stage) => stage && stage.Name) : [];
+  } catch {
+    return [];
+  }
+}
+
+// The runs whose stages are open, by their RunId: each time that the runs are read, the list of them is built again.
+const openStages = new Set();
+
+// How far a run is: a mark for each of its stages, which opens to what came of them. Null for a run without stages.
+function stageRow(run, now) {
+  // In a run that stopped reporting nothing goes on anymore, and it doesn't say since when.
+  const stages = stagesOf(run).map((stage) => (
+    stage.State === "running" && lost(run, now) ? { ...stage, State: "failed", Start: "" } : stage));
+  if (!stages.length) return null;
+  const look = (stage) => STATES[stage.State] || STATES.todo;
+  const mark = (stage, attrs) => el("span", { class: `mark ${look(stage)[0]}`, ...attrs }, look(stage)[1]);
+  const took = ({ State, Start, End }) => {
+    const end = End ? parseTime(End) : ["running", "waiting"].includes(State) ? now : null;
+    return Start && end ? [duration(Math.max(0, end - parseTime(Start)) / 1000)] : [];
+  };
+  // What goes on or waits for you says more than what failed on the way there.
+  const first = (...states) => stages.find((stage) => states.includes(look(stage)));
+  const current = first(STATES.running, STATES.waiting) || first(STATES.failed) || first(STATES.todo);
+  const done = stages.filter((stage) => look(stage) === STATES.done).length;
+  const row = el("details", { class: "stages" },
+    el("summary", {},
+      el("span", { class: "marks", role: "img", "aria-label": stages.map((s) => `${s.Name}: ${look(s)[2]}`).join(", ") },
+        ...stages.map((stage) => mark(stage))),
+      " ", el("span", { class: "current" }, `${done} of ${stages.length}${current ? DOT + current.Name : ""}`)),
+    el("ol", {}, ...stages.map((stage) => el("li", {}, mark(stage, { "aria-hidden": "true" }), el("div", {}, stage.Name,
+      el("div", { class: "label" }, [look(stage)[2], ...took(stage), ...(stage.Result ? [stage.Result] : [])].join(DOT)))))));
+  row.open = openStages.has(run.RunId);
+  row.addEventListener("toggle", () => openStages[row.open ? "add" : "delete"](run.RunId));
+  return row;
+}
+
 function ago(when, now) {
   const seconds = (now - when) / 1000;
   if (seconds < 60) return "just now";
@@ -342,7 +391,8 @@ function runItem(run, now) {
   const log = run.Steps ? [el("a", { class: "to-log", href: `#log=${encodeURIComponent(run.RunId)}` }, "Log")] : [];
   const key = `${run.RunId} ${run.ModelCalls}`;
   if (run.RunId && !callsOf.has(key)) callsOf.set(key, modelCalls(run.RunId));
-  return el("li", { class: "run" }, ...runHead(run, now, ...log), ...(run.RunId ? [callsOf.get(key)] : []));
+  return el("li", { class: "run" }, ...runHead(run, now, ...log),
+    ...[stageRow(run, now), run.RunId && callsOf.get(key)].filter(Boolean));
 }
 
 // When the runs shown were read, such as "2:41 PM", or "Sun 2:41 PM" on another day, and what's up with newer ones.

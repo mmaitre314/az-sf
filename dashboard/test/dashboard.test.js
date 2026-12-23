@@ -384,7 +384,7 @@ test("the chart shows what each of the last 14 days cost, with a table of the sa
   assert.equal(await page.locator("#daily .bar").count(), 4, "no bar for a day without spend");
   const boxes = await page.locator("#daily .bar").evaluateAll(boundingBoxes);
   assert.deepEqual([boxes[2].y, boxes[2].height].map(Math.round), [18, 82], "the highest bar");
-  assert.equal(await page.getByRole("img").getAttribute("aria-label"),
+  assert.equal(await page.getByRole("img", { name: "Spend per day" }).getAttribute("aria-label"),
     "Spend per day, Nov 30 to Dec 13: $0.89 in all, $0.45 at most.");
   assert.deepEqual((await texts("tr")).slice(-2), ["Dec 12$0.45", "Dec 13$0.28"]);
 });
@@ -421,9 +421,9 @@ test("opening a run's model calls gets them from the API, once", async (t) => {
   const page = await open(t, entra, api, { ...UTC, expected: /status of 502/ });
   await page.goto(origin + "/");
   await settle(page);
-  assert.equal(await page.locator("#runs details").count(), 3, "none for a run without an ID");
-  const press = (n) => page.locator("#runs details summary").nth(n).click();
-  const calls = page.locator("#runs details > div");
+  assert.equal(await page.locator("#runs details.calls").count(), 3, "none for a run without an ID");
+  const press = (n) => page.locator("#runs details.calls summary").nth(n).click();
+  const calls = page.locator("#runs details.calls > div");
   const asked = () => api.calls.slice(1).map((call) => new URL(call.url).searchParams.get("run"));
 
   await press(0);
@@ -449,6 +449,114 @@ test("opening a run's model calls gets them from the API, once", async (t) => {
   await calls.nth(2).locator("table").waitFor();
   assert.match(await calls.nth(2).innerText(), /HTTP <b>429<\/b>/);
   assert.deepEqual(asked(), [SAMPLE.runs[0].RunId, SAMPLE.runs[1].RunId, SAMPLE.runs[1].RunId, odd]);
+});
+
+// What the page shows of each run's stages: the marks with their colors and what a screen reader says for them, the text
+// next to them, and the lines of the list.
+const stagesOnPage = (page) => page.locator("#runs .run").evaluateAll((runs) => runs.map((run) => {
+  const row = run.querySelector(".stages");
+  const marks = (list) => [...list].map((mark) => `${mark.className.replace("mark ", "")} ${mark.textContent}`.trim());
+  return row && { marks: marks(row.querySelectorAll(".marks > *")), says: row.querySelector(".marks").getAttribute("aria-label"),
+    text: row.querySelector(".current").textContent, open: row.open, list: [...row.querySelectorAll("li")].map((item) => [
+      ...marks(item.querySelectorAll(".mark")), item.querySelector(".label").previousSibling.textContent,
+      item.querySelector(".label").textContent]) };
+}));
+
+test("a run shows a mark for each of its stages, which open to how long each took and what came of it", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const page = await open(t, entra, new FakeDashboardApi(entra));
+  await page.goto(origin + "/");
+  await settle(page);
+  const [first, second, ...older] = await stagesOnPage(page);
+  assert.deepEqual(first, { marks: ["good ✓", "good ✓", "good ✓", "good ✓", "to-come", "to-come"], open: false,
+    says: "Set up: done, Write the change: done, Review it: done, Settle the findings: done, Open a pull request: to come, "
+      + "Merge it: to come", text: "4 of 6 · Open a pull request",
+    list: [["good ✓", "Set up", "done · 2 min · main's checks pass"], ["good ✓", "Write the change", "done · 2 min · all 6 passed"],
+      ["good ✓", "Review it", "done · 2 min · 5 reviews, 2 findings"],
+      ["good ✓", "Settle the findings", "done · 87 s · 1 fixed, 1 no problem"], ["to-come", "Open a pull request", "to come"],
+      ["to-come", "Merge it", "to come"]] });
+  assert.deepEqual([second.text, second.marks[1], second.list[1][2]],
+    ["2 of 6 · Write the change", "critical ✗", "failed · 14 min · failed: python tests"]);
+  assert.deepEqual(older, SAMPLE.runs.slice(2).map(() => null), "older runs have no stages");
+
+  const list = page.locator("#runs .stages ol").first();
+  assert.equal(await list.isVisible(), false);
+  await page.locator("#runs .stages summary").first().click();
+  assert.equal(await list.isVisible(), true);
+  const drawn = await page.locator("#runs .marks").first().evaluate((marks) => [0, 5].map((n) => {
+    const style = getComputedStyle(marks.children[n]);
+    return [style.width, style.height, style.backgroundColor === "rgba(0, 0, 0, 0)", parseFloat(style.borderTopWidth) > 0];
+  }));
+  assert.deepEqual(drawn, [["18px", "18px", false, false], ["18px", "18px", true, true]], "an empty circle for what's to come");
+});
+
+// A run that goes on, recorded that many seconds before NOW, with these stages.
+const going = (stages, seconds = 60) => ({ ...SAMPLE.runs[0], Outcome: "running", Checks: "", Stages: stages,
+  TimeGenerated: new Date(NOW - seconds * 1000).toISOString() });
+const at = (minutes) => new Date(NOW - minutes * 60e3).toISOString().replace(/\d{3}Z$/, "0000000Z"); // as the API has it
+
+test("each state of a stage has a mark, and a run that stopped reporting has none that goes on", async (t) => {
+  const stages = [{ Name: "One", State: "done", Start: at(90), End: at(30), Result: "fine" },
+    { Name: "Two", State: "failed", Start: at(30), End: at(29.5) }, { Name: "Three", State: "running", Start: at(12), Result: "3 of 9" },
+    { Name: "Four", State: "waiting", Start: at(200) }, { Name: "Five", State: "todo" }, { Name: "Six", State: "odd", End: at(1) },
+    { Name: "Seven", State: "running", Start: at(-5) }, { State: "done" }, null, 7];
+  const all = (state) => stages.slice(0, 3).map((stage) => ({ ...stage, State: state }));
+  const entra = new FakeEntra(origin, { session: true });
+  const page = await open(t, entra, new FakeDashboardApi(entra, { runs: [going(stages), going(stages, 3600), going(all("done")),
+    going([...all("failed"), stages[3]]), going(all("todo")), going("nonsense"), going({ Name: "One" }), going([]), going("null")] }));
+  await page.clock.setFixedTime(NOW);
+  await page.goto(origin + "/");
+  await settle(page);
+  const [now, lost, done, waits, starts, ...without] = await stagesOnPage(page);
+  assert.deepEqual(now, { marks: ["good ✓", "critical ✗", "active …", "warning !", "to-come", "to-come", "active …"], open: false,
+    says: "One: done, Two: failed, Three: going on, Four: waiting for you, Five: to come, Six: to come, Seven: going on",
+    text: "1 of 7 · Three", list: [["good ✓", "One", "done · 60 min · fine"], ["critical ✗", "Two", "failed · 30 s"],
+      ["active …", "Three", "going on · 12 min · 3 of 9"], ["warning !", "Four", "waiting for you · 3.3 h"],
+      ["to-come", "Five", "to come"], ["to-come", "Six", "to come"], ["active …", "Seven", "going on · 0 s"]] });
+  assert.deepEqual([lost.marks[2], lost.list[2], lost.text], ["critical ✗", ["critical ✗", "Three", "failed · 3 of 9"], "1 of 7 · Four"]);
+  assert.deepEqual([done.text, waits.text, starts.text], ["3 of 3", "0 of 4 · Four", "0 of 3 · One"]);
+  assert.deepEqual(without, [null, null, null, null], "what isn't a list of stages shows as none");
+});
+
+test("stages that you opened stay open when the page reads the runs again", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const page = await open(t, entra, new FakeDashboardApi(entra));
+  await page.goto(origin + "/");
+  await settle(page);
+  const openOnes = async () => (await stagesOnPage(page)).map((run) => !!run?.open).slice(0, 2);
+  const again = () => page.evaluate(async () => {
+    const before = document.querySelector("#runs .stages");
+    await updateRuns();
+    return before.isConnected;
+  });
+  const press = (n) => page.locator("#runs .stages summary").nth(n).click();
+  await press(1);
+  await page.waitForFunction(() => openStages.size === 1);
+  assert.equal(await again(), false, "the list is a new one");
+  assert.deepEqual(await openOnes(), [false, true]);
+  await press(1);
+  await press(0);
+  await page.waitForFunction((run) => openStages.size === 1 && openStages.has(run), SAMPLE.runs[0].RunId);
+  await again();
+  assert.deepEqual(await openOnes(), [true, false]);
+});
+
+test("a stage's name and result show as text, and don't push the page sideways", async (t) => {
+  const odd = `<b>${"w".repeat(200)}</b>`;
+  const stages = [{ Name: odd, State: "running", Start: at(1), Result: odd }, ...Array(40).fill({ Name: "x", State: "todo" })];
+  const entra = new FakeEntra(origin, { session: true });
+  const page = await open(t, entra, new FakeDashboardApi(entra, { runs: [going(stages)] }));
+  await page.clock.setFixedTime(NOW);
+  await page.goto(origin + "/");
+  await settle(page);
+  const width = () => page.evaluate(() => document.documentElement.scrollWidth);
+  assert.equal(await width(), 390);
+  await page.locator("#runs .stages summary").click();
+  assert.equal(await page.locator("#runs .stages ol").isVisible(), true);
+  assert.equal(await width(), 390);
+  assert.equal(await page.locator("#runs b").count(), 0);
+  const [run] = await stagesOnPage(page);
+  assert.deepEqual([run.text, run.list[0].slice(1)], [`0 of 41 · ${odd}`, [odd, `going on · 60 s · ${odd}`]]);
 });
 
 // The run whose log the sample has.
@@ -585,11 +693,11 @@ test("the way back from a log leads to the runs as you left them, and they're re
   await page.clock.setFixedTime(NOW);
   await page.goto(origin + "/");
   await settle(page);
-  await page.locator("#runs details summary").first().click();
+  await page.locator("#runs details.calls summary").first().click();
   await page.locator("#runs table").waitFor();
   const shows = () => page.evaluate(() => ({ log: document.getElementById("log").offsetHeight > 0,
     runs: document.getElementById("dashboard").offsetHeight > 0, y: scrollY, table: !!document.querySelector("#runs table"),
-    open: document.querySelector("#runs details").open }));
+    open: document.querySelector("#runs details.calls").open }));
   const link = page.getByRole("link", { name: "Log", exact: true });
   await link.scrollIntoViewIfNeeded();
   const before = await shows();
