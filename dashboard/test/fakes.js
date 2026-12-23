@@ -256,8 +256,8 @@ class FakeEntra {
 // A fake GitHub API that returns a list of issues. It records each request in `calls` and can be configured
 // to answer with a given status (default 200). The response contains only the fields the page uses.
 class FakeGitHub {
-  constructor({ issues = SAMPLE.issues, status = 200 } = {}) {
-    Object.assign(this, { issues, status, calls: [] });
+  constructor({ issues = SAMPLE.issues, pulls = SAMPLE.pulls, status = 200 } = {}) {
+    Object.assign(this, { issues, pulls, status, calls: [] });
   }
 
   async handle(route, url) {
@@ -279,11 +279,12 @@ class FakeGitHub {
     if (this.status !== 200) {
       return route.fulfill({ status: this.status, headers: anyOrigin, json: {} });
     }
-    // Only GET is expected for the issue board.
+    // The page only reads.
     if (request.method() !== "GET") {
       return route.fulfill({ status: 405, headers: anyOrigin, json: {} });
     }
-    return route.fulfill({ status: 200, headers: anyOrigin, json: this.issues });
+    const list = { issues: this.issues, pulls: this.pulls }[url.pathname.replace("/repos/mmaitre314/az-sf/", "")];
+    return route.fulfill({ status: list ? 200 : 404, headers: anyOrigin, json: list || {} });
   }
 }
 

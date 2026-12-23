@@ -109,5 +109,17 @@
       "html_url": "https://github.com/mmaitre314/az-sf/issues/202",
       "labels": [{ "name": "enhancement" }]
     }
+  ],
+  "pulls": [
+    {"number": 22, "title": "From someone else's copy, with a branch of the same name", "state": "open", "draft": false,
+     "html_url": "https://github.com/mmaitre314/az-sf/pull/22", "created_at": "2026-12-13T02:50:00Z", "closed_at": null,
+     "merged_at": null, "head": {"ref": "factory/issue-12-1001", "repo": {"full_name": "someone-else/az-sf"}}},
+    {"number": 21, "title": "Show the last 14 days of spend as a bar chart", "state": "open", "draft": true,
+     "html_url": "https://github.com/mmaitre314/az-sf/pull/21", "created_at": "2026-12-13T02:42:00Z", "closed_at": null,
+     "merged_at": null, "head": {"ref": "factory/issue-12-1001", "repo": {"full_name": "mmaitre314/az-sf"}}},
+    {"number": 20, "title": "Add a page for each run, with its model calls", "state": "closed", "draft": true,
+     "html_url": "https://github.com/mmaitre314/az-sf/pull/20", "created_at": "2026-12-13T01:04:00Z",
+     "closed_at": "2026-12-13T02:04:00Z", "merged_at": null,
+     "head": {"ref": "factory/issue-11-1000", "repo": {"full_name": "mmaitre314/az-sf"}}}
   ]
 }

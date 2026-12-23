@@ -464,7 +464,7 @@ const stagesOnPage = (page) => page.locator("#runs .run").evaluateAll((runs) => 
 
 test("a run shows a mark for each of its stages, which open to how long each took and what came of it", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
-  const page = await open(t, entra, new FakeDashboardApi(entra));
+  const page = await open(t, entra, new FakeDashboardApi(entra), { github: new FakeGitHub({ pulls: [] }) });
   await page.goto(origin + "/");
   await settle(page);
   const [first, second, ...older] = await stagesOnPage(page);
@@ -981,7 +981,7 @@ test("the issue board shows counts and links", async (t) => {
   assert.deepEqual(titles, listed.map((issue) => issue.title));
   assert.deepEqual(await page.locator("#board a").evaluateAll((links) => links.map((a) => a.href)),
     listed.slice(1).map((issue) => issue.html_url), "no link to anywhere but GitHub");
-  assert.deepEqual(github.calls, [{ method: "GET",
+  assert.deepEqual(github.calls.filter(({ url }) => url.includes("/issues")), [{ method: "GET",
     url: "https://api.github.com/repos/mmaitre314/az-sf/issues?state=open&per_page=100" }]);
 });
 
