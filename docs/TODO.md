@@ -71,15 +71,15 @@ What's left to do on the factory and its experiments. It was gathered on 2026-12
 - [x] **Start the worker's first live run.** Done on 2026-12-22, by you, on [#2](https://github.com/mmaitre314/az-sf/issues/2). Its [draft pull request](https://github.com/mmaitre314/az-sf/pull/6) was open in under five minutes, for 26 cents. [docs/05](05-worker-pool-and-dashboard.md#the-live-runs) has the details.
 - [x] **Merge the worker's first pull request, and have it do the next three issues.** Done on 2026-12-22, by Claude, once you said so. It opened a pull request for each, for $3.20 together: one was right as it was, two needed a fix, and one wasn't usable, so Claude wrote that change. [docs/05](05-worker-pool-and-dashboard.md#the-live-runs) has the details.
 - [x] **Show each run's agent log on the dashboard,** [#9](https://github.com/mmaitre314/az-sf/issues/9). Done on 2026-12-22, by Claude, once you chose Log Analytics for the logs. It also follows a run while it goes on.
-- [ ] **Show how far each run has come,** [#12](https://github.com/mmaitre314/az-sf/issues/12): the stages that are done and the ones to come, which depend on the kind of run. Claude, when you say so. The first step is the worker's own stages, up to the opened pull request.
-- [ ] **Get ready for untrusted reports,** such as vulnerability reports from strangers. That's what the factory is for, as you said on 2026-12-22. [docs/08](08-workers-and-trust.md#next) has the design and the steps.
+- [x] **Show how far each run has come,** [#12](https://github.com/mmaitre314/az-sf/issues/12): the stages that are done and the ones to come, which depend on the kind of run. Done on 2026-12-23, by the worker and Claude, once you said so. It took five issues, and the list of runs now also updates itself. A new kind of run brings its own stages, and the page shows them as they come.
+- [x] **Have a worker reproduce reports in Azure, and keep its logs there,** [#11](https://github.com/mmaitre314/az-sf/issues/11). Done on 2026-12-23, by Claude, once you said so. A made-up report became a failing test in about a minute, for a cent, and nothing of it got to GitHub ([docs/08](08-workers-and-trust.md#what-keeps-a-report-out-of-github)).
+- [ ] **Get ready for real reports,** such as vulnerability reports from strangers. That's what the factory is for, as you said on 2026-12-22. [docs/08](08-workers-and-trust.md#next) has the design and the steps.
   - You decide where the reports arrive, where their fixes go and which code they're about. It can't be this repository, where everything is public.
   - You also decide whether to turn off web search for the whole subscription.
-  - Claude then builds it, starting with the locked sandboxes and a model account of their own in Bicep.
-  - Its logs have to stay in Azure ([#11](https://github.com/mmaitre314/az-sf/issues/11)), while today's worker leaves them in GitHub, for anyone to download.
+  - Claude adds triage, and measures it and the new worker on 20 or so made-up reports. That needs none of your decisions, only your go-ahead.
 - [ ] **Measure the worker on 10–20 real issues,** while it works on the factory itself.
   - Note what each run shows about the factory's design: that's what those issues are for.
-  - Record the pass rate, the cost per merged pull request, and how much fixing each one needed. The first four are in [docs/05](05-worker-pool-and-dashboard.md#the-live-runs).
+  - Record the pass rate, the cost per merged pull request, and how much fixing each one needed. Nine are done, and in [docs/05](05-worker-pool-and-dashboard.md#the-live-runs): eight got merged, for $1.25 each. One of those was right as it was, and Claude changed the other seven.
   - This answers an open question in the [README](../README.md#open-questions), and is step 3 in [docs/03](03-gpt-oss-120b.md#next-steps).
 - [ ] **Find out how much a stronger model would help.** Optional, since the factory's own code mostly serves to test its design. Have one do #3 and #4 again from where the worker started, and compare the changes. You choose the model, and Claude does the rest:
   - Claude, on your plan;

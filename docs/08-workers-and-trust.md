@@ -85,7 +85,7 @@ Code that tried to get out of a locked sandbox reached nothing: no other site, w
 - **So can Claude's service principal,** which owns the resource group. A Claude session can push to this repository, so it's told to leave the logs of reports alone ([AGENTS.md](../AGENTS.md#keep-strangers-out)), and to look at a made-up report's run instead.
 - **Only you should be able to start the job.** Whoever starts it can also [have it run something else](https://learn.microsoft.com/azure/container-apps/jobs#permissions), as its identity.
 - **Tests watch over it.** The repository's checks fail if a workflow has anything to do with reports, if one keeps more than the record of the worker on your issues, or if a template gives GitHub's jobs and the ones on reports a way to each other.
-- **The trial looks for leaks.** It puts a random word into its report, and then looks for it in everything public here: files, commits, branches, issues, pull requests, comments, and what workflows printed and kept.
+- **The trial looks for leaks.** It puts a random word into its report, and then looks for it in everything public here: files, commits, branches, issues, pull requests, comments, and what workflows printed and kept. On 2026-12-23, with main's code, the word was in the run's log in Azure and nowhere on GitHub, in about 1,350 texts. No workflow ran in that time, so there was no log or artifact of one to search.
 
 ## The stages
 

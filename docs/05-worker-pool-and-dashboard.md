@@ -2,7 +2,7 @@
 
 **Question:** How can the factory turn GitHub issues into pull requests with nobody at a keyboard, record what every run does and costs, and show that on a phone? And how should the workers' first real project, that dashboard, be set up?
 
-Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static web app replaced the first dashboard, on 2026-12-22, when the guard against strangers replaced GitHub's environments, and the worker was rehearsed in Azure and then did its first four issues for real, and on 2026-12-23, when two models started to review its changes. Prices, limits and product features change, so check them before relying on them.
+Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static web app replaced the first dashboard, on 2026-12-22, when the guard against strangers replaced GitHub's environments, and the worker was rehearsed in Azure and then did its first four issues for real, and on 2026-12-23, when two models started to review its changes and it did five more. Prices, limits and product features change, so check them before relying on them.
 
 ## Short answer
 
@@ -12,7 +12,7 @@ Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static w
 - **The dashboard is a static web page, and a Logic App serves its data,** both behind Microsoft Entra sign-in. They cost about nothing. Portal dashboards and workbooks are hard to use on a phone, and the Azure mobile app doesn't show them.
 - **Status:**
   - The telemetry is live and verified.
-  - The worker works. [Rehearsed in Azure](#rehearsals) with the real model, it did all four of its first issues, for 19 to 61 cents each. [Live](#the-live-runs), on the same four, one of its pull requests was ready to merge, two needed a fix, and one wasn't usable, for $3.20 together.
+  - The worker works. [Rehearsed in Azure](#rehearsals) with the real model, it did all four of its first issues, for 19 to 61 cents each. [Live](#the-live-runs), it has done nine. One of its pull requests was ready to merge, seven went in once Claude had changed them, and one wasn't usable. That's $1.25 for each one merged.
   - The dashboard is deployed, and shows its owner the runs on their phone since 2026-12-22.
 
 ## Telemetry
@@ -177,11 +177,33 @@ What they changed:
 - **The worker is told to suspect its own new test first,** and never to add code only to please a test. On #3 and #4, that's what failed: a test that it had just written. On #4, a comment in its code even says what's wrong with the test. Both times it had tripped over what a function that runs in the page can take and return, which the test file now explains.
 - **The agent's user gets an empty home.** GitHub's machine has a big template for new home folders, and copying it took 30 seconds. Now it takes one.
 
+### Five more, now with reviews
+
+On 2026-12-23, the worker did the five parts of [#12](https://github.com/mmaitre314/az-sf/issues/12), which shows on the dashboard how far each run has come. It did two of them side by side, and then three. By now, two models [review each change](08-workers-and-trust.md#who-acts-on-what-they-find), and a fresh agent settles each finding. All five passed all 9 checks. Claude reviewed them, and merged each one with changes of its own on top:
+
+| Issue | Pull request | Time | Model calls | Cost | What came of the findings | What Claude's review found |
+|---|---|---|---|---|---|---|
+| [#13](https://github.com/mmaitre314/az-sf/issues/13), a mark for each stage | [#15](https://github.com/mmaitre314/az-sf/pull/15) | 28.0 min | 224 | $1.08 | 6 fixed, 1 no problem | Tests for only one of the five groups that the issue lists, and a change to the older status icons |
+| [#14](https://github.com/mmaitre314/az-sf/issues/14), the worker records its stages | [#16](https://github.com/mmaitre314/az-sf/pull/16) | 53.3 min | 426 | $2.69 | 5 fixed, 3 no problem, 7 open | None of the tests that the issue lists. One stage always said "nothing to settle". Claude rewrote most of it |
+| [#17](https://github.com/mmaitre314/az-sf/issues/17), what became of the pull request | [#20](https://github.com/mmaitre314/az-sf/pull/20) | 20.9 min | 127 | $0.84 | 2 fixed, 2 open | It did all that the issue asks for, in twice the code that it takes. Two of the listed tests were missing |
+| [#18](https://github.com/mmaitre314/az-sf/issues/18), what you opened stays open | [#21](https://github.com/mmaitre314/az-sf/pull/21) | 26.2 min | 137 | $0.87 | 2 fixed, 2 no problem | It worked, but it replaced all of a run's parts each time, which the issue rules out: text that you had selected was no longer selected |
+| [#19](https://github.com/mmaitre314/az-sf/issues/19), the list updates itself | [#22](https://github.com/mmaitre314/az-sf/pull/22) | 40.8 min | 226 | $1.34 | 4 fixed, 1 no problem, 1 open | It did what the issue asks for. But it told the test kit to ignore errors, for all tests, so that its own would pass |
+
+None was ready to merge as it was. Together they took $6.81. With the first four, that's nine live runs for $10.01, of which eight got merged: $1.25 for each, before Claude's part.
+
+What they show about the factory's design:
+
+- **Checks that pass say nothing about code without a test.** #13 and #14 passed with most of their tests missing. On #14 the reviewers noticed, but the agents that looked into it answered that the checks pass. Since then, the worker is told that a missing test is a problem, and to go through the issue once more before it ends. On #17 to #19, the reviews found seven missing or thin tests, and four of those got written.
+- **"No problem" needs a second look.** Five of those seven answers were wrong, all of them on #14 and #18. The pull request gives the agent's reason with each. In three of the wrong ones, that was only that the change works and its checks pass. In the other two, the agent couldn't fix the problem.
+- **Settling the findings costs more than writing the change.** It took over half of the tokens, at about 11 cents for each finding.
+- **The look at the older tests pays off again.** It put back two that had been bent without need. It also listed the change to the test kit in #22 as open, after an agent had called that fixed.
+- **Two versions find more than one.** Claude had written its own version of #18, and it lost the keyboard's focus where the worker's kept it. Running the same tests on both showed that, and a second case that both had missed.
+
 ### Limits
 
 - **No CI on the pull requests.** Pull requests opened with the job's GitHub token don't start other workflows. The worker runs the checks itself and reports them in the pull request.
 - **This worker's logs are public.** Each run's artifact holds its log for 14 days, and anyone signed in to GitHub can download it. That's fine for work on this repository. The worker on vulnerability reports [keeps everything in Azure](08-workers-and-trust.md#what-keeps-a-report-out-of-github).
-- **One run per issue at a time.** Runs on different issues go in parallel. Standard GitHub-hosted runners are free and unlimited for public repositories, and GitHub Free allows 20 jobs at once ([GitHub's Actions limits](https://docs.github.com/en/actions/reference/limits)). The model runs out first: the deployment takes about a million tokens a minute, and an agent uses about 0.4 million. So two can work at a time. With more, the shim waits for its turn, and the agents get less done in their 30 minutes.
+- **One run per issue at a time.** Runs on different issues go in parallel. Standard GitHub-hosted runners are free and unlimited for public repositories, and GitHub Free allows 20 jobs at once ([GitHub's Actions limits](https://docs.github.com/en/actions/reference/limits)). The model runs out first: the deployment takes about a million tokens a minute, and an agent uses about 0.4 million while it writes. So two can work at a time without waiting. When three did on 2026-12-23, one call in seven had to wait for its turn during their first ten minutes. The shim does the waiting, and the agents get less done in their 30 minutes.
 
 ## The phone dashboard
 
@@ -199,15 +221,17 @@ What they changed:
 
 [dashboard/README.md](../dashboard/README.md) says how it works, how to change it and how to set it up. [docs/07](07-static-web-apps-threat-model.md) is its threat model.
 
-- **The page is static,** on Azure Static Web Apps, so there's no server to wait for. It shows the runs in the last 24 hours, spend over 24 hours and 30 days, tokens, the pass rate, the factory's open issues, spend per day for two weeks, and the 25 latest runs with their outcomes and model calls.
+- **The page is static,** on Azure Static Web Apps, so there's no server to wait for. It shows the runs in the last 24 hours, spend over 24 hours and 30 days, tokens, the pass rate, the factory's open issues, spend per day for two weeks, and the 25 latest runs with their outcomes, stages and model calls.
 - **Each run has its log,** in a view that reads like Claude Code's. What the agent thought and said is in the open, and each thing that it did is one line, which opens to what went in and what came out. While a run goes on, the open log reads on every 20 seconds. In a whole run on 2026-12-23, nine of ten steps were there within 35 seconds, and the log was complete a few seconds after the run ended.
-- **Its data comes from its API,** a Logic App that runs five fixed queries on Log Analytics as its own managed identity. That takes a few seconds, so the page shows the runs it read last in the meantime.
+- **Each run shows how far it has come,** with a mark for each of its [stages](../factory/README.md#the-stages-of-a-run), and the name of the one that goes on or waits for you. The marks differ in their shape too, not only in their color, and a screen reader says the same. They open to how long each stage took and what came of it. The worker sends its stages with each record. What happens to the pull request comes after the worker's last record, so the page asks GitHub. A mark informs, and guards nothing: only you can merge.
+- **The list of runs updates itself** while a run goes on, every 30 seconds, and leaves what you opened as it is.
+- **Its data comes from its API,** a Logic App that runs five fixed queries on Log Analytics as its own managed identity. That takes a few seconds, so the page shows the runs it read last in the meantime. The API asks for fresh answers, because by default Log Analytics [repeats one for two minutes](https://learn.microsoft.com/azure/azure-monitor/logs/api/cache).
 - **Sign-in is MSAL in the page,** with two app registrations that let in only you, and no secret. The token that the page gets is good for that API and nothing else.
 - **It installs as an app,** with an icon and a window of its own. Chrome on Android [asks for](https://web.dev/articles/install-criteria) a manifest with a name, a start address, a display mode, and icons of 192 and 512 pixels. Since version 108 it [doesn't ask for a service worker](https://developer.chrome.com/blog/update-install-criteria), and the page has none. So it doesn't work offline, and it can't tell you when a run ends: push notifications take a service worker, and [a private key](https://web.dev/articles/push-notifications-web-push-protocol) on a server.
 - **It reports problems to Application Insights,** sign-in above all, with a key that every visitor can read. The key adds telemetry and does nothing else. It's the one exception to the repository's rule of no keys.
 - **What issues wrote shows as text.** The page never parses it as HTML, links only to github.com, and has a strict Content Security Policy.
 - **It deploys without a key.** main.bicep deploys the site and the Logic App. A GitHub workflow uploads the page as a managed identity, whenever main changes it.
-- **It costs about nothing.** The site is on the Free plan. Each visit runs eight of the Logic App's operations, and the first few thousand a month are free. Queries on the workspace's tables are free.
+- **It costs about nothing.** The site is on the Free plan. Each visit runs eight of the Logic App's operations, and an hour of watching a run about a thousand. The first few thousand a month are free. Queries on the workspace's tables are free.
 
 The first version was one Python file on Container Apps, behind the platform's own sign-in, which was never set up. It took about 13 seconds to wake up after a quiet spell. [docs/06](06-static-web-apps-poc.md) compares the two, and the tag [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/tree/swa-poc-2026-12-21) keeps the first.
 
@@ -233,7 +257,6 @@ The first version was one Python file on Container Apps, behind the platform's o
 
 ## Next
 
-- **Each run's progress on the dashboard** ([#12](https://github.com/mmaitre314/az-sf/issues/12)): the stages that are done, and the ones to come.
-- **Workers for untrusted reports,** such as vulnerability reports from strangers. They need locked machines, which docs/08 designs and tries out. This worker isn't built for that: it can reach the internet.
+- **Workers for untrusted reports,** such as vulnerability reports from strangers. This worker isn't built for that: it can reach the internet. The first one that is runs in Azure since 2026-12-23, on a locked machine. [docs/08](08-workers-and-trust.md#next) has what comes after it.
 - **A planning skill.** Claude would split a goal into small issues with tests.
 - **Measure on the dashboard:** the pass rate, and the cost per merged pull request.

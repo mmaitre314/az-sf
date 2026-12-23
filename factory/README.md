@@ -47,4 +47,9 @@ A stage is an object with these fields:
 | `Result` | What came out of it, in a few words, such as `5 reviews, 2 findings`. Left out if there's nothing to say. |
 | `Branch`, `Until` | Only in stages that end on GitHub, after the worker is done: the branch of the run's pull request, and whether the stage ends once that's `opened` or `merged`. The worker leaves such a stage `todo`, and the page asks GitHub how far it is. |
 
+There are two lists so far:
+
+- The worker's: `Set up`, `Write the change`, `Review it`, `Settle the findings`, `Open a pull request` and `Merge it`. The last two end on GitHub. [worker.sh](worker.sh) keeps it.
+- The one of the [worker on reports](../evals/untrusted-report/README.md): `Read the report`, `Get a locked machine`, `Reproduce the bug` and `Check the test`. Nothing of it ends on GitHub.
+
 Runs from before 2026-12-23, and the smoke test's, have no stages.
