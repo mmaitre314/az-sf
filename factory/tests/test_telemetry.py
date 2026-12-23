@@ -113,7 +113,7 @@ class Ingestion(http.server.BaseHTTPRequestHandler):
 def ingestion(monkeypatch):
     Ingestion.received, Ingestion.fail_first = [], False
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ingestion)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=[0.02], daemon=True).start()
     monkeypatch.setenv("FACTORY_INGEST_ENDPOINT", f"http://127.0.0.1:{server.server_port}/")
     monkeypatch.setenv("FACTORY_RULE_ID", "dcr-test")
     monkeypatch.setenv("FACTORY_TOKEN_COMMAND", "echo test-token")
