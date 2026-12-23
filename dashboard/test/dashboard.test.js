@@ -836,6 +836,156 @@ test("a log stops following a run that stopped reporting, or whose steps got los
     assert.match(await page.locator("#runs .status").innerText(), /stopped reporting/);
   });
 
+  // ---------------------------------------------------------------------------
+  // New tests for the background refresh of runs while a run is still going.
+  // ---------------------------------------------------------------------------
+
+  test("a run that goes on updates its checks every 30 s and stops after it passes", async (t) => {
+    const entra = new FakeEntra(origin, { session: true });
+    // A running run that will have its Checks updated, then finish.
+    const run = {
+      ...LOGGED,
+      Outcome: "running",
+      Checks: "first",
+      Source: LOGGED.Source,
+      TimeGenerated: new Date(NOW - 5 * 1000).toISOString(),
+    };
+    const api = new FakeDashboardApi(entra, { runs: [run] });
+    const page = await open(t, entra, api, { ...UTC, expected: /status of 502/ });
+    await page.clock.setFixedTime(NOW);
+    await page.goto(origin + "/");
+    await settle(page);
+
+    // Initial checks are shown.
+    const initialChecks = await page.locator("#runs .checks").first().innerText();
+    assert.match(initialChecks, /first/);
+
+  // The age should show a timestamp but never the temporary "updating…" label.
+  const ageAfterLoad = await page.locator("#age").innerText();
+  assert.doesNotMatch(ageAfterLoad, /updating/, "age should not show updating after initial load");
+
+    const callsBefore = api.calls.length;
+    // After 30 s the API returns a new Checks value.
+    api.runs[0].Checks = "second";
+    await page.clock.fastForward(30e3);
+    await page.waitForFunction(() => document.querySelectorAll('#runs .checks')[0].innerText.includes('second'));
+    // No "updating…" label should be displayed while the background request happens.
+    const ageAfterUpdate = await page.locator("#age").innerText();
+    assert.doesNotMatch(ageAfterUpdate, /updating/, "age should not show updating during background refresh");
+    assert.equal(api.calls.length, callsBefore + 1, "one extra API call after 30 s");
+
+    // Now the run passes.
+    api.runs[0].Outcome = "passed";
+    api.runs[0].Checks = "done";
+    await page.clock.fastForward(30e3);
+    await page.waitForFunction(() => document.querySelectorAll('#runs .status')[0].className.includes('good'));
+
+    // After the run passes the age is refreshed without the "updating…" label.
+    const ageAfterPass = await page.locator("#age").innerText();
+    assert.doesNotMatch(ageAfterPass, /updating/, "age should not show updating after run passes");
+
+    // After it passed, no further calls should happen.
+    const callsAfterPass = api.calls.length;
+    await page.clock.fastForward(10 * 60e3);
+    await page.waitForTimeout(100);
+    assert.equal(api.calls.length, callsAfterPass, "no more runs updates after the run passed");
+  });
+
+  test("if no run is going on, the page never asks again", async (t) => {
+    const entra = new FakeEntra(origin, { session: true });
+    // A run that is considered lost (started > 10 min ago).
+    const run = {
+      ...LOGGED,
+      Outcome: "running",
+      Checks: "stale",
+      TimeGenerated: new Date(NOW - 11 * 60e3).toISOString(),
+    };
+    const api = new FakeDashboardApi(entra, { runs: [run] });
+    const page = await open(t, entra, api, UTC);
+    await page.clock.setFixedTime(NOW);
+    await page.goto(origin + "/");
+    await settle(page);
+    const callsBefore = api.calls.length;
+    await page.clock.fastForward(30e3);
+    await page.waitForTimeout(100);
+    assert.equal(api.calls.length, callsBefore, "no extra runs query when nothing is running");
+  });
+
+  test("the updater pauses while the page is hidden and resumes when visible", async (t) => {
+    const entra = new FakeEntra(origin, { session: true });
+    const run = { ...LOGGED, Outcome: "running", Checks: "first", TimeGenerated: new Date(NOW - 5 * 1000).toISOString() };
+    const api = new FakeDashboardApi(entra, { runs: [run] });
+    const page = await open(t, entra, api, UTC);
+    await page.clock.setFixedTime(NOW);
+    await page.goto(origin + "/");
+    await settle(page);
+    const startCalls = api.calls.length;
+    // Hide the page.
+    await tellThatYou(page, "leave");
+    await page.clock.fastForward(30e3);
+    await page.waitForTimeout(100);
+    assert.equal(api.calls.length, startCalls, "no runs update while hidden");
+    // Show the page again.
+    await tellThatYou(page, "comeBack");
+    // The updater should now have refreshed the runs (the waiting interval has already elapsed).
+    await page.waitForTimeout(100);
+    assert.ok(api.calls.length > startCalls, "runs were refreshed after becoming visible");
+  });
+
+  test("while a log is open, the background updater does not read the runs list", async (t) => {
+    const entra = new FakeEntra(origin, { session: true });
+    const run = { ...LOGGED, Outcome: "running", Checks: "first", Steps: SAMPLE.steps.length + 2, TimeGenerated: new Date(NOW - 5 * 1000).toISOString() };
+    const api = new FakeDashboardApi(entra, { runs: [run] });
+    const page = await open(t, entra, api, UTC);
+    await page.clock.setFixedTime(NOW);
+    await page.goto(origin + "/");
+    await settle(page);
+    // Open the log for the run.
+    await openLogOf(page);
+    const runsQueriesBefore = asksFor(api).filter((q) => q === "runs").length;
+    // Fast‑forward the normal updater interval.
+    await page.clock.fastForward(30e3);
+    await page.waitForTimeout(100);
+    const runsQueriesAfter = asksFor(api).filter((q) => q === "runs").length;
+    assert.equal(runsQueriesAfter, runsQueriesBefore, "no extra runs queries while a log is open");
+  });
+
+  test("when the API fails, the updater backs off to 60 s then recovers", async (t) => {
+    const entra = new FakeEntra(origin, { session: true });
+    const run = { ...LOGGED, Outcome: "running", Checks: "first", TimeGenerated: new Date(NOW - 5 * 1000).toISOString() };
+    const api = new FakeDashboardApi(entra, { runs: [run] });
+    const page = await open(t, entra, api, UTC);
+    await page.clock.setFixedTime(NOW);
+    await page.goto(origin + "/");
+    await settle(page);
+    const startCalls = api.calls.length;
+    // Capture the displayed checks text before we break the API.
+    const beforeChecks = await page.locator("#runs .checks").first().innerText();
+
+    // Break the API.
+    api.broken = true;
+    // First scheduled update (30 s) should fail and be counted.
+    await page.clock.fastForward(30e3);
+    await page.waitForTimeout(100);
+    assert.equal(api.calls.length, startCalls + 1, "first failed call after 30 s");
+
+    // The age label should now show the failure message.
+    assert.match(await page.locator("#age").innerText(), /couldn't update/, "age shows failure");
+    // The runs list should remain unchanged – the checks text stays the same.
+    assert.equal(beforeChecks, await page.locator("#runs .checks").first().innerText(), "runs unchanged after failure");
+
+    // Fix the API before the back‑off period ends.
+    api.broken = false;
+    // After the back‑off period (60 s) a successful call should be made.
+    await page.clock.fastForward(60e3);
+    await page.waitForTimeout(100);
+    assert.equal(api.calls.length, startCalls + 2, "call after back‑off period");
+    // The next regular interval (30 s) should trigger another refresh.
+    await page.clock.fastForward(30e3);
+    await page.waitForTimeout(100);
+    assert.equal(api.calls.length, startCalls + 3, "call after recovery resets back‑off");
+  });
+
 test("a log's address opens it, also through Microsoft's sign-in, and a log that isn't there says so", async (t) => {
   const entra = new FakeEntra(origin);
   const odd = "a&b='c'|d+e";

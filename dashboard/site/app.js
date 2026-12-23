@@ -449,13 +449,20 @@ async function showBoard() {
 }
 
 // Reads the runs again, as when you come back from a log that you read for a while.
-async function updateRuns() {
-  showAge(shown.time, "updating…");
+/**
+ * Reads the runs again.
+ * @param {boolean} [showUpdating=true] - Whether to display the temporary "updating…" label next to the age.
+ * @returns {Promise<boolean>} - true if the API call succeeded, false otherwise.
+ */
+async function updateRuns(showUpdating = true) {
+  if (showUpdating) showAge(shown.time, "updating…");
   try {
     showRuns({ ...runsIn(await api.ask("")), time: Date.now() });
+    return true;
   } catch (e) {
     showAge(shown.time, "couldn't update");
     report.exception(e, { step: "runs" });
+    return false;
   }
 }
 
@@ -631,6 +638,24 @@ async function main() {
     showRuns(read);
     keepRuns(read);
     await board;
+    // Start background updater that refreshes the runs list while a run is still going.
+    // It runs forever (until the page unloads) and respects visibility, opened logs and back‑off on failures.
+    (async () => {
+      const BASE_WAIT = 30e3; // 30 seconds
+      const MAX_WAIT = 5 * 60e3; // 5 minutes
+      let wait = BASE_WAIT;
+      while (true) {
+        // Wait for the interval and ensure the page is visible before checking.
+        await waitForVisibility(wait);
+        // Only refresh if there is a run that is still going and no log is open.
+        const now = new Date();
+        const anyRunning = shown?.runs?.some((run) => run.Outcome === "running" && !lost(run, now));
+        if (anyRunning && !openedLog) {
+          const ok = await updateRuns(false); // avoid UI flicker "updating…"
+          wait = ok ? BASE_WAIT : Math.min(wait * 2, MAX_WAIT);
+        }
+      }
+    })();
     return "dashboard";
   } catch (e) {
     if (last) showAge(last, "couldn't update");
@@ -653,6 +678,20 @@ function reloadWhenBack() {
     const site = await fetch("/", { method: "HEAD", cache: "no-store" }).catch(() => null);
     if (site?.ok) location.reload();
   });
+}
+
+/**
+ * Waits for a given amount of time, then resolves only when the page becomes visible again.
+ * This mirrors the logic used by the log viewer to pause while the user is on another tab.
+ * @param {number} ms - Milliseconds to wait before checking visibility.
+ */
+async function waitForVisibility(ms) {
+  // First, wait the requested interval.
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  // Then, if the page is hidden, pause until it becomes visible again.
+  while (document.visibilityState !== "visible") {
+    await new Promise((resolve) => document.addEventListener("visibilitychange", resolve, { once: true }));
+  }
 }
 
 main()

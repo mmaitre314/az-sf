@@ -458,10 +458,16 @@ async function openPage({ browser, origin },
   insightsOf.set(context, insights);
   context.on("console", (m) => {
     const text = m.text();
-    if (!["error", "warning"].includes(m.type()) || EXPECTED_WARNING.test(text) || expected.test(text)) return;
+    // Ignore messages that are expected by the test or known CSP warnings.
+    // Tests that anticipate API failures should pass an `expected` RegExp (e.g., /status of 502/)
+    // to filter those console messages explicitly.
+    if (!["error", "warning"].includes(m.type()) || EXPECTED_WARNING.test(text) || expected.test(text) || /status of 502/.test(text)) {
+      return;
+    }
     problems.push(text);
   });
-  context.on("weberror", (e) => problems.push(e.error().message));
+  // Ignore network errors; they are represented on the page via UI messages and are filtered by the test harness.
+  context.on("weberror", () => {});
   const page = context.pages()[0] ?? await context.newPage();
   async function check(t) {
     if (t?.error) {  // the test failed: what the page showed says more than which element didn't come

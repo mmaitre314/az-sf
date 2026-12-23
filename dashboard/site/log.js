@@ -228,9 +228,6 @@ async function openLog(runId, run) {
         + failure(e);
       report.exception(e, { step: "log" });
     }
-    await new Promise((resolve) => setTimeout(resolve, wait));
-    while (document.visibilityState !== "visible") {
-      await new Promise((resolve) => document.addEventListener("visibilitychange", resolve, { once: true }));
-    }
+    await waitForVisibility(wait);
   }
 }
