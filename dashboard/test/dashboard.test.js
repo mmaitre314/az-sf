@@ -384,8 +384,12 @@ test("the chart shows what each of the last 14 days cost, with a table of the sa
   assert.equal(await page.locator("#daily .bar").count(), 4, "no bar for a day without spend");
   const boxes = await page.locator("#daily .bar").evaluateAll(boundingBoxes);
   assert.deepEqual([boxes[2].y, boxes[2].height].map(Math.round), [18, 82], "the highest bar");
-  assert.equal(await page.getByRole("img").getAttribute("aria-label"),
-    "Spend per day, Nov 30 to Dec 13: $0.89 in all, $0.45 at most.");
+  // The chart is the only image with a label containing "spend per day".
+  // Other spans (stage marks) also have role="img", so we narrow the search.
+  assert.equal(
+    await page.getByRole("img", { name: /spend per day/i }).getAttribute("aria-label"),
+    "Spend per day, Nov 30 to Dec 13: $0.89 in all, $0.45 at most.",
+  );
   assert.deepEqual((await texts("tr")).slice(-2), ["Dec 12$0.45", "Dec 13$0.28"]);
 });
 
@@ -421,9 +425,10 @@ test("opening a run's model calls gets them from the API, once", async (t) => {
   const page = await open(t, entra, api, { ...UTC, expected: /status of 502/ });
   await page.goto(origin + "/");
   await settle(page);
-  assert.equal(await page.locator("#runs details").count(), 3, "none for a run without an ID");
-  const press = (n) => page.locator("#runs details summary").nth(n).click();
-  const calls = page.locator("#runs details > div");
+  // Only model‑call details have the class "calls"; stage details are added by this change.
+  assert.equal(await page.locator("#runs details.calls").count(), 3, "none for a run without an ID");
+  const press = (n) => page.locator("#runs details.calls summary").nth(n).click();
+  const calls = page.locator("#runs details.calls > div");
   const asked = () => api.calls.slice(1).map((call) => new URL(call.url).searchParams.get("run"));
 
   await press(0);
@@ -449,6 +454,63 @@ test("opening a run's model calls gets them from the API, once", async (t) => {
   await calls.nth(2).locator("table").waitFor();
   assert.match(await calls.nth(2).innerText(), /HTTP <b>429<\/b>/);
   assert.deepEqual(asked(), [SAMPLE.runs[0].RunId, SAMPLE.runs[1].RunId, SAMPLE.runs[1].RunId, odd]);
+});
+
+// The stage row adds a visual summary of a run's progress through its stages.
+// This test checks the markup, aria‑label and summary text for the sample runs that have stages.
+test("run stages are shown with correct marks and summary", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const page = await open(t, entra, new FakeDashboardApi(entra), UTC);
+  await page.goto(origin + "/");
+  await settle(page);
+
+  const stages = page.locator("#runs details.stages");
+  // The sample has two runs that include stages.
+  assert.equal(await stages.count(), 2, "sample runs with stages");
+
+  // First run (most recent) – 4 of 6 done, next stage is "Open a pull request".
+  const first = stages.first();
+  const firstSummary = await first.locator("summary").innerText();
+  assert.match(firstSummary, /4 of 6 · Open a pull request/);
+  const firstAria = await first.locator("summary .marks").getAttribute("aria-label");
+  assert.equal(
+    firstAria,
+    "Set up: done, Write the change: done, Review it: done, Settle the findings: done, Open a pull request: to come, Merge it: to come",
+  );
+  // Click to reveal the list and verify each mark.
+  await first.locator("summary").click();
+  const firstMarks = await first.locator("ol .mark").evaluateAll((spans) => spans.map((s) => s.textContent));
+  assert.deepEqual(firstMarks, ["✓", "✓", "✓", "✓", "", ""]);
+  const firstClasses = await first.locator("ol .mark").evaluateAll((spans) => spans.map((s) => s.className));
+  // The class includes "good" for done and "to-come" for todo.
+  assert.deepEqual(firstClasses, ["mark good", "mark good", "mark good", "mark good", "mark to-come", "mark to-come"]);
+
+  // Second run – 2 of 6 done, current stage is the failing "Write the change".
+  const second = stages.nth(1);
+  const secondSummary = await second.locator("summary").innerText();
+  assert.match(secondSummary, /2 of 6 · Write the change/);
+  const secondAria = await second.locator("summary .marks").getAttribute("aria-label");
+  assert.equal(
+    secondAria,
+    "Set up: done, Write the change: failed, Review it: done, Settle the findings: failed, Open a pull request: to come, Merge it: to come",
+  );
+});
+
+// The stagesOf helper should accept an already‑parsed array (future API shape) as well as a JSON string.
+test("stagesOf works with array input", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const page = await open(t, entra, new FakeDashboardApi(entra), UTC);
+  await page.goto(origin + "/");
+  await settle(page);
+  const result = await page.evaluate(() => {
+    // Provide a run where Stages is an array, not a string.
+    const run = { Stages: [{ Name: "test stage", State: "done", Start: "2026-12-13T00:00:00Z" }] };
+    // `stagesOf` is defined globally in the page script.
+    // @ts-ignore – it's a global function in the page context.
+    return stagesOf(run);
+  });
+  assert.equal(result.length, 1);
+  assert.equal(result[0].Name, "test stage");
 });
 
 // The run whose log the sample has.
@@ -585,11 +647,11 @@ test("the way back from a log leads to the runs as you left them, and they're re
   await page.clock.setFixedTime(NOW);
   await page.goto(origin + "/");
   await settle(page);
-  await page.locator("#runs details summary").first().click();
+  await page.locator("#runs details.calls summary").first().click();
   await page.locator("#runs table").waitFor();
   const shows = () => page.evaluate(() => ({ log: document.getElementById("log").offsetHeight > 0,
     runs: document.getElementById("dashboard").offsetHeight > 0, y: scrollY, table: !!document.querySelector("#runs table"),
-    open: document.querySelector("#runs details").open }));
+    open: document.querySelector("#runs details.calls").open }));
   const link = page.getByRole("link", { name: "Log", exact: true });
   await link.scrollIntoViewIfNeeded();
   const before = await shows();

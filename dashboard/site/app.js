@@ -32,6 +32,15 @@ const OUTCOMES = {
   no_change: ["neutral", "–", "no change"],
   running: ["active", "…", "running"],
 };
+// Stages of a run. Maps a stage's state to its color class, character, and readable words.
+// Mirrors the shape of OUTCOMES for easy rendering.
+const STATES = {
+  done: ["good", "✓", "done"],
+  running: ["active", "…", "going on"],
+  waiting: ["warning", "!", "waiting for you"],
+  failed: ["critical", "✗", "failed"],
+  todo: ["to-come", undefined, "to come"],
+};
 const LOST = ["critical", "!", "stopped reporting"];
 // The worker records a run every 30 seconds while it goes on. After this long without a record, in milliseconds, the run
 // has ended without saying so, as when GitHub cancels its job.
@@ -266,6 +275,102 @@ function parseTime(text) {
   return new Date(String(text || "").replace(/(\.\d{3})\d+/, "$1"));
 }
 
+// Returns an array of stage objects for a run. The API historically returns the `Stages`
+// column as a JSON‑encoded string (or null). Future versions may return it already parsed as
+// an array. This function tolerates both forms and always returns an array (empty when missing
+// or malformed).
+function stagesOf(run) {
+  const raw = run.Stages;
+  // No stages field or null/empty value.
+  if (!raw) return [];
+  // If the API already gave us an array, use it directly.
+  if (Array.isArray(raw)) return raw;
+  // Otherwise assume it's a string containing JSON.
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      // Not valid JSON.
+      return [];
+    }
+  }
+  // Any other unexpected type – be safe and return an empty list.
+  return [];
+}
+
+// Keeps track of runs whose stage details are open, so they stay open after the runs are refreshed.
+const openStages = new Set();
+
+// Builds the `<details class="stages">` element for a run that has stages.
+// Returns `null` for runs without stages.
+function stageRow(run, now) {
+  const stages = stagesOf(run);
+  if (!stages.length) return null;
+
+  // Build the marks for the summary and the aria‑label describing each stage.
+  const markElems = [];
+  const ariaParts = [];
+  for (const stage of stages) {
+    // If the run is considered lost, a running stage should look like a failed one.
+    const isLostRunning = lost(run, now) && stage.State === "running";
+    const [color, char, words] = isLostRunning ? STATES.failed : (STATES[stage.State] || STATES.todo);
+    markElems.push(el("span", { class: `mark ${color}`, "aria-hidden": "true" }, char ?? ""));
+    ariaParts.push(`${stage.Name}: ${words}`);
+  }
+  // The container should be announced (its aria-label describes the stages),
+  // but the individual marks are visual only, so they keep aria-hidden.
+  const marks = el("span", { class: "marks", role: "img", "aria-label": ariaParts.join(", ") }, ...markElems);
+
+  // Summary text: "X of N" plus the current stage name if not all done.
+  const total = stages.length;
+  const doneCount = stages.filter((s) => s.State === "done").length;
+  let summaryText = `${doneCount} of ${total}`;
+  if (doneCount < total) {
+    // Find the first active stage (running, waiting, failed); otherwise the first stage that is
+    // either explicitly `todo` or has an unknown state (treated like `todo`).
+    let cur = stages.find((s) => ["running", "waiting", "failed"].includes(s.State));
+    if (!cur) cur = stages.find((s) => s.State === "todo" || !STATES[s.State]);
+    if (cur && cur.Name) summaryText += ` · ${cur.Name}`;
+  }
+
+  const summary = el("summary", {}, marks, " ", summaryText);
+
+  // Build the list of stage details.
+  const items = stages.map((stage) => {
+    const isLostRunning = lost(run, now) && stage.State === "running";
+    const [color, char, words] = isLostRunning ? STATES.failed : (STATES[stage.State] || STATES.todo);
+    const mark = el("span", { class: `mark ${color}`, "aria-hidden": "true" }, char ?? "");
+
+    // Duration: compute from Start/End when possible. When lost, omit the duration for a running stage.
+    let dur = null;
+    if (stage.Start && !isLostRunning) {
+      if (stage.End) {
+        dur = duration((parseTime(stage.End) - parseTime(stage.Start)) / 1000);
+      } else if (["running", "waiting"].includes(stage.State)) {
+        dur = duration((now - parseTime(stage.Start)) / 1000);
+      }
+    }
+    const parts = [words];
+    if (dur) parts.push(dur);
+    if (stage.Result) parts.push(stage.Result);
+    const line = el("div", { class: "label" }, parts.join(DOT));
+
+    // Layout: mark on the left, then a container with the name and the line below.
+    const container = el("div", {}, stage.Name, line);
+    return el("li", {}, mark, container);
+  });
+
+  const details = el("details", { class: "stages" }, summary, el("ol", {}, ...items));
+  // Preserve open state across refreshes.
+  if (openStages.has(run.RunId)) details.open = true;
+  details.addEventListener("toggle", () => {
+    if (details.open) openStages.add(run.RunId);
+    else openStages.delete(run.RunId);
+  });
+  return details;
+}
+
 function ago(when, now) {
   const seconds = (now - when) / 1000;
   if (seconds < 60) return "just now";
@@ -342,7 +447,14 @@ function runItem(run, now) {
   const log = run.Steps ? [el("a", { class: "to-log", href: `#log=${encodeURIComponent(run.RunId)}` }, "Log")] : [];
   const key = `${run.RunId} ${run.ModelCalls}`;
   if (run.RunId && !callsOf.has(key)) callsOf.set(key, modelCalls(run.RunId));
-  return el("li", { class: "run" }, ...runHead(run, now, ...log), ...(run.RunId ? [callsOf.get(key)] : []));
+  const stages = stageRow(run, now);
+  return el(
+    "li",
+    { class: "run" },
+    ...runHead(run, now, ...log),
+    ...(stages ? [stages] : []),
+    ...(run.RunId ? [callsOf.get(key)] : []),
+  );
 }
 
 // When the runs shown were read, such as "2:41 PM", or "Sun 2:41 PM" on another day, and what's up with newer ones.

@@ -45,13 +45,15 @@ td:last-child, th:last-child { text-align: right; }
 .calls td:nth-child(2) { white-space: normal; }
 .calls .number { padding: 4px 0 4px 8px; text-align: right; }
 .status { display: inline-flex; align-items: center; gap: 6px; }
-.status .icon { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+/* Stage marks share the same base styling as run status icons. */
+.status .icon, .mark { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
   font-size: 12px; font-weight: 700; color: #ffffff; }
-.good .icon { background: var(--good); }
-.warning .icon { background: var(--warning); color: #0b0b0b; }
-.critical .icon { background: var(--critical); }
-.neutral .icon { background: var(--neutral); color: var(--ink); }
-.active .icon { background: var(--bar); }
+.good .icon, .mark.good { background: var(--good); }
+.warning .icon, .mark.warning { background: var(--warning); color: var(--ink-2);
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--warning); }
+.critical .icon, .mark.critical { background: var(--critical); }
+.neutral .icon, .mark.neutral { background: var(--neutral); color: var(--ink); }
+.active .icon, .mark.active { background: var(--bar); }
 button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--ink);
   color: var(--page); cursor: pointer; }
 button.link { padding: 10px 0; border: 0; background: none; color: inherit; }
@@ -118,3 +120,25 @@ body:not([data-view="log"]) #log, [data-view="log"] main > :not(#log) { display:
 .step .more { margin-top: 6px; }
 .step .more > summary { color: var(--ink-2); font-size: 13px; }
 .step .steps { margin-top: 4px; padding-left: 10px; border-left: 2px solid var(--line); }
+.mark.to-come { background: none; border: 1.5px solid var(--ink-2); }
+
+/* Container for the marks shown in the run summary. */
+.marks {
+  /* Inline flex so marks sit on the same line as the following text when space allows. */
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  /* Gap between the marks group and the following summary text. */
+  margin-right: 8px;
+}
+
+/* Stages details list – no numbering, layout with mark left of text. */
+.stages ol { list-style: none; padding-left: 0; margin: 0; }
+.stages li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px 0;
+}
+.stages li > div { flex: 1; }
