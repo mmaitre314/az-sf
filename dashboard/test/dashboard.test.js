@@ -491,8 +491,9 @@ test("a run shows a mark for each of its stages, which open to how long each too
 });
 
 // A run that goes on, recorded that many seconds before NOW, with these stages.
-const going = (stages, seconds = 60) => ({ ...SAMPLE.runs[0], Outcome: "running", Checks: "", Stages: stages,
-  TimeGenerated: new Date(NOW - seconds * 1000).toISOString() });
+let runsMade = 0;
+const going = (stages, seconds = 60) => ({ ...SAMPLE.runs[0], RunId: `made-up-${++runsMade}`, Outcome: "running", Checks: "",
+  Stages: stages, TimeGenerated: new Date(NOW - seconds * 1000).toISOString() });
 const at = (minutes) => new Date(NOW - minutes * 60e3).toISOString().replace(/\d{3}Z$/, "0000000Z"); // as the API has it
 
 test("each state of a stage has a mark, and a run that stopped reporting has none that goes on", async (t) => {
@@ -520,24 +521,26 @@ test("each state of a stage has a mark, and a run that stopped reporting has non
 
 test("stages that you opened stay open when the page reads the runs again", async (t) => {
   const entra = new FakeEntra(origin, { session: true });
-  const page = await open(t, entra, new FakeDashboardApi(entra));
+  const runs = SAMPLE.runs.slice(0, 2);
+  const api = new FakeDashboardApi(entra, { runs });
+  const page = await open(t, entra, api);
   await page.goto(origin + "/");
   await settle(page);
-  const openOnes = async () => (await stagesOnPage(page)).map((run) => !!run?.open).slice(0, 2);
-  const again = () => page.evaluate(async () => {
-    const before = document.querySelector("#runs .stages");
-    await updateRuns();
-    return before.isConnected;
-  });
+  const openOnes = async () => (await stagesOnPage(page)).map((run) => run.open);
+  const again = async (more) => { // each run has a stage more by then
+    api.runs = runs.map((run) => ({ ...run, Stages: [...run.Stages, { Name: more }] }));
+    await page.evaluate(() => updateRuns());
+    assert.deepEqual((await stagesOnPage(page)).map((run) => run.list.at(-1)[1]), [more, more]);
+  };
   const press = (n) => page.locator("#runs .stages summary").nth(n).click();
   await press(1);
   await page.waitForFunction(() => openStages.size === 1);
-  assert.equal(await again(), false, "the list is a new one");
+  await again("Tell someone");
   assert.deepEqual(await openOnes(), [false, true]);
   await press(1);
   await press(0);
-  await page.waitForFunction((run) => openStages.size === 1 && openStages.has(run), SAMPLE.runs[0].RunId);
-  await again();
+  await page.waitForFunction((run) => openStages.size === 1 && openStages.has(run), runs[0].RunId);
+  await again("Celebrate");
   assert.deepEqual(await openOnes(), [true, false]);
 });
 
