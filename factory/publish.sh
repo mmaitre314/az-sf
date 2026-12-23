@@ -6,6 +6,9 @@
 set -euo pipefail
 : "${ISSUE:?}" "${GH_TOKEN:?}" "${IN:?}" "${GITHUB_REPOSITORY:?}"
 api() { gh api "$@"; }
+# Models write the summary, and quote code and reviews in it. As plain text, an @media would notify whoever has that name,
+# and "fixed #3" would close issue 3 once the pull request is merged. In code, neither does.
+defuse() { perl -0pe 's/(```.*?```|`[^`\n]*`)|([\@#])(?=\w)/$1 \/\/ "$2<!-- -->"/gse'; }
 run_url="${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}"
 record=$IN/record.json
 [ -s "$record" ] || { echo '{"Outcome": "error", "Checks": "the work job left no record"}' >"$record"; }
@@ -31,7 +34,7 @@ Run: $run_url
 EOF
     git push -q origin "HEAD:refs/heads/$branch"
     body=$(printf 'Closes #%s.\n\n%s\n\n---\n\n%s\n\nMade by the factory'"'"'s worker: Codex with gpt-oss-120b, from the issue as written. Review it before merging.\n' \
-      "$ISSUE" "$(head -c 20000 "$IN/summary.md" 2>/dev/null)" "$facts")
+      "$ISSUE" "$(head -c 20000 "$IN/summary.md" 2>/dev/null | defuse)" "$facts")
     if pr=$(api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head="$branch" -f base="${BASE_BRANCH:-main}" \
       -f body="$body" -F draft=true --jq .html_url); then
       note="Opened $pr as a draft."
@@ -46,9 +49,9 @@ fi
 
 api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -f body="$(printf 'Factory worker: **%s**. %s\n\n%s\n' "$outcome" "$note" "$facts")" >/dev/null
 api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$ISSUE/labels/factory%3Aready" >/dev/null 2>&1 || true
-# factory:pr-open means a pull request that passed the checks waits for review; factory:needs-work, that a person
-# should look at the issue, the draft pull request if there is one, or the run.
+# factory:pr-open means that a pull request waits for review: it passes the checks, and none of the problems that the reviews
+# found is open. factory:needs-work, that a person should look at the issue, the draft pull request if there is one, or the run.
 label=factory:needs-work
-[ -n "$pr" ] && [ "$outcome" = passed ] && label=factory:pr-open
+[ -n "$pr" ] && [ "$outcome" = passed ] && ! grep -qs '"what":"Open"' "$IN/settled.jsonl" && label=factory:pr-open
 api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/labels" -f "labels[]=$label" >/dev/null
 echo "$note"

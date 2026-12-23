@@ -105,7 +105,12 @@ These are estimates. They assume agents resend their whole context on every turn
 
 - **`gpt-4.1-mini`** is the only other usable OpenAI model. It doesn't reason, its 200K tokens a minute allows only about three 60K-token requests a minute, and it retires in April 2027. It's not worth building on, except as a second reviewer: it finds bugs that gpt-oss-120b misses ([note 08](08-workers-and-trust.md#do-several-reviews-find-more)).
 - **Claude through Max's API credit.** If you choose Max, its $100–$200 a month of API credit could pay for a Claude worker, which is stronger than gpt-oss but billed outside Azure ([note 01](01-factory-plan.md)).
-- **A higher quota tier** would unlock the GPT-5 Codex models. Check the subscription's quotas every month or so.
+- **Qwen 3.8 27B on a rented GPU,** looked at on 2026-12-22 and not tried. This open-weight model from August 2026 should write better code than gpt-oss-120b:
+  - Artificial Analysis gives it [52 on its overall index, against 24](https://artificialanalysis.ai/models/comparisons/qwen3-8-27b-vs-gpt-oss-120b). Qwen's own figures are [61.7 on SWE-bench Pro and 73.0 on Terminal-Bench 2.1](https://huggingface.co/Qwen/Qwen3.8-27B). I read those through search excerpts, and nobody seems to have compared the two as coding agents.
+  - Foundry lists it for fine-tuning only, so you'd run it yourself. Container Apps rents an A100 by the second: $1.90 an hour for the GPU, and up to $6.35 with [the CPU and memory](https://learn.microsoft.com/azure/container-apps/billing#resource-consumption-charges) around it. That makes $1 to $3 per issue, if one takes 10 to 30 minutes. A pay-as-you-go subscription [has to ask for quota first](https://learn.microsoft.com/azure/container-apps/gpu-serverless-overview#request-serverless-gpu-quota).
+  - A CPU can run it, slowly. The worker's first four issues took 40,000 to 167,000 new tokens to read and 17,000 to 121,000 to write. At 4 tokens a second, a guess for 16 cores, that's from an hour to most of a day.
+  - It needs a harness of its own, since the shim only speaks gpt-oss-120b's format.
+- **A higher quota tier** would unlock the GPT-5 Codex models. Check the subscription's quotas every month or so. On 2026-12-22, they were still at zero.
 
 ## Next steps
 

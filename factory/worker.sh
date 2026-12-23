@@ -11,7 +11,15 @@
 # tokens or ask GitHub for new ones. The shim runs as the job's user and signs the requests to Azure itself. Nothing
 # the agent wrote runs as the job's user: the checks run as the agent too.
 #
-# If the checks fail, the agent gets their output and goes on, for ROUNDS rounds at most.
+# It only starts if the checks pass on main. If they fail with the agent's change, the agent gets their output and goes on, for
+# ROUNDS rounds at most. If they still fail, a fresh agent tries. Then several models review the change (review.py), and for
+# each problem that they find, a fresh agent proves or refutes it, and fixes it if it's real. A single agent for all of them
+# lost track of the list, and hid what still failed. A fix only goes into the change if the checks pass with it. So if they
+# fail without it, nobody tries: each agent would chase that failure instead of its own problem. The pull request says what
+# came of each problem.
+#
+# Any of these agents may change an older test until it fits, and then the checks pass. So at the end, the models look at the
+# older tests once more, and the factory itself puts back what the issue doesn't ask for, if the checks pass with that.
 #
 # Needs ISSUE, GH_TOKEN (to read the issue), AZURE_CLIENT_ID, AZURE_TENANT_ID and FACTORY_OPENAI_BASE_URL, and for
 # the run's record FACTORY_INGEST_ENDPOINT and FACTORY_RULE_ID. The job needs the id-token: write permission.
@@ -22,6 +30,10 @@ OUT=${OUT:-${RUNNER_TEMP:-/tmp}/factory}
 TIMEOUT=${TIMEOUT:-1800}     # seconds the agent may work, in all its rounds
 ROUNDS=${ROUNDS:-6}          # how often it may work on the issue: once, and again each time that the checks fail
 MAX_CALLS=${MAX_CALLS:-200}  # model calls the shim lets through
+FIX_TIMEOUT=${FIX_TIMEOUT:-2400}  # seconds for the agents after it, all together
+FIX_EACH=${FIX_EACH:-480}          # seconds for each of them, and model calls. Twice that to get the checks to pass.
+FIX_MAX_CALLS=${FIX_MAX_CALLS:-40}
+PUT_BACK_WITHIN=${PUT_BACK_WITHIN:-300}  # seconds to put older tests back, after which it starts with no other
 TOKEN_COMMAND=${TOKEN_COMMAND:-$REPO/factory/bin/github-token}  # prints an Entra token for the resource it's given
 AGENT_HOME=${AGENT_HOME:-/home/agent}
 SHIM_PORT=${SHIM_PORT:-8090}
@@ -65,7 +77,7 @@ record() { # records the run as it stands, with its model calls and the steps so
 recording() { # runs a command, and records the run every $EVERY seconds until it ends
   "$@" &
   local command=$!
-  until timeout "$EVERY" tail -s 0.2 --pid=$command -f /dev/null; do record running "$doing" >/dev/null 2>&3; done
+  until timeout "$EVERY" tail -s 0.05 --pid=$command -f /dev/null; do record running "$doing" >/dev/null 2>&3; done
   wait $command
 }
 
@@ -116,28 +128,32 @@ sed -e "s#__OPENAI_BASE_URL__#http://127.0.0.1:$SHIM_PORT/openai/v1#" -e "s#__TO
   factory/codex-config.toml | sudo tee "$AGENT_HOME/.codex/config.toml" >/dev/null
 sudo cp factory/checks.sh "$AGENT_HOME/checks.sh"  # main's checks, which the agent can't change
 sudo chmod 755 "$AGENT_HOME/bin/token" "$AGENT_HOME/checks.sh" && sudo chown -R agent:agent "$AGENT_HOME" || exit 1
-# The agent's whole environment. NODE_PATH and the browser's folder let the dashboard's test find Playwright.
+# The agent's whole environment. NODE_PATH and the browser's folder let the dashboard's test find Playwright. All the tools
+# are there, so a check that finds none of them fails: an agent has broken Playwright, and the test would have been skipped.
 agent_env=(HOME="$AGENT_HOME" PATH="$agent_path" LANG=C.UTF-8 TERM=dumb NODE_PATH="$(npm root -g)"
-  PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH")
+  PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" NO_SKIP=1)
 
+shim() { # starts the shim, or starts it over with a budget for the next agent: shim MODEL_CALLS SECONDS
+  if [ -n "${shim_pid:-}" ]; then kill "$shim_pid"; wait "$shim_pid"; fi 2>/dev/null
+  SHIM_TOKEN_COMMAND="$TOKEN_COMMAND https://cognitiveservices.azure.com" SHIM_MAX_CALLS=$1 SHIM_SECONDS=$2 \
+    python3 factory/gpt_oss_shim.py "$SHIM_PORT" "${FACTORY_OPENAI_BASE_URL%%/openai/*}" 6 "$OUT/shim.log" &
+  shim_pid=$!
+  timeout 10 bash -c "until (: </dev/tcp/127.0.0.1/$SHIM_PORT) 2>/dev/null; do sleep 0.05; done"  # until it answers
+}
 log "shim"
 if ! $TOKEN_COMMAND https://cognitiveservices.azure.com >/dev/null; then
   checks="no Azure token: check the federated credential and the repository's secrets"
   exit 1
 fi
-SHIM_TOKEN_COMMAND="$TOKEN_COMMAND https://cognitiveservices.azure.com" SHIM_MAX_CALLS=$MAX_CALLS \
-  python3 factory/gpt_oss_shim.py "$SHIM_PORT" "${FACTORY_OPENAI_BASE_URL%%/openai/*}" 6 "$OUT/shim.log" &
-sleep 1
 
-deadline=$((SECONDS + TIMEOUT)) round=1 resume=
-stage "Writing the change"
-while :; do
-  recording as_agent "timeout $((deadline - SECONDS)) codex exec $resume --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --json \"\$(cat ~/prompt.md)\" </dev/null" \
-    >>"$OUT/codex.jsonl" 2>>"$OUT/codex.err"
-  rc=$?
-  log "codex exited with $rc"
-  log "checks, round $round"
-  checked=$(date +%s%3N)
+unchanged() { # is everything as in that commit? Leaves git's index alone, so that `git diff` still shows the agent all it changed.
+  as_agent "git diff --quiet $1 && test -z \"\$(git ls-files --others --exclude-standard)\""
+}
+
+run_checks() { # runs main's checks on the agent's clone as it is, and sets checks_rc, and checks to how they ended
+  local from failing skipped
+  as_agent "git clean -fdXq"  # what git ignores isn't in the pull request, such as packages that the agent installed
+  from=$(date +%s%3N)
   recording as_agent "timeout 600 bash ~/checks.sh" >"$OUT/checks.txt" 2>&1
   checks_rc=$?
   cat "$OUT/checks.txt"
@@ -145,22 +161,188 @@ while :; do
   skipped=$(grep '^skip' "$OUT/checks.txt" | sed 's/^skip //; s/:.*//' | paste -sd, - | sed 's/,/, /g')
   checks=$([ $checks_rc = 0 ] && echo "all $(grep -c '^ok' "$OUT/checks.txt") passed" || echo "failed: ${failing:-see the log}")
   checks+=${skipped:+; skipped: $skipped}
-  note checks "$checks" "$OUT/checks.txt" $checks_rc $(($(date +%s%3N) - checked))
-  if [ $checks_rc = 0 ] || [ $rc != 0 ] || [ $round -ge "$ROUNDS" ] || [ $((deadline - SECONDS)) -lt 60 ]; then break; fi
-  # Did it change anything? This leaves git's index alone, so that `git diff` still shows the agent all it changed.
-  as_agent "git diff --quiet $base && test -z \"\$(git ls-files --others --exclude-standard)\"" && break
-  # The model sometimes ends without running the checks, sure that it did. So it gets to see what they found. It has also
-  # made one guess after another at the same failure, without running the test again.
-  { printf 'factory/checks.sh fails with your change:\n\n'; tail -c 16000 "$OUT/checks.txt"
-    printf '\nFix that, and run what failed again before you end: you can run commands. If it still fails the same way, stop guessing: print the values that it compares, and find the cause. Once factory/checks.sh passes, end with the summary for the pull request again, for the whole change.\n'; } |
-    sudo tee "$AGENT_HOME/prompt.md" >/dev/null
-  resume="resume --last" round=$((round + 1))
-  stage "Fixing what the checks found"
-done
-[ $round = 1 ] || checks+=", in round $round"
+  note checks "$checks" "$OUT/checks.txt" $checks_rc $(($(date +%s%3N) - from))
+}
 
-jq -s -r '[.[] | select(.type=="item.completed" and .item.type=="agent_message") | .item.text] | last // ""' "$OUT/codex.jsonl" >"$OUT/summary.md" 2>/dev/null
-tail -5 "$OUT/codex.err"
+work() { # has an agent do what ~/prompt.md says, until the checks pass: work SECONDS FROM_COMMIT
+  # Sets rc, said (the agent's last message), round, checks_rc and checks.
+  local deadline=$((SECONDS + $1)) resume= before
+  before=$(cat "$OUT/codex.jsonl" 2>/dev/null | wc -l)
+  round=1
+  while :; do
+    recording as_agent "timeout $((deadline - SECONDS)) codex exec $resume --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --json \"\$(cat ~/prompt.md)\" </dev/null" \
+      >>"$OUT/codex.jsonl" 2>>"$OUT/codex.err"
+    rc=$?
+    log "codex exited with $rc"
+    [ $rc = 0 ] || sudo pkill -KILL -u agent  # what a Codex that was cut off left running
+    # With nothing changed, the checks would end as they did. If they failed and the agent says that they pass, let's see.
+    if [ $checks_rc = 0 ] && unchanged "$2"; then break; fi
+    log "checks, round $round"
+    run_checks
+    if [ $checks_rc = 0 ] || [ $rc != 0 ] || [ $round -ge "$ROUNDS" ] || [ $((deadline - SECONDS)) -lt 60 ] || unchanged "$2"; then break; fi
+    # The model sometimes ends without running the checks, sure that it did. So it gets to see what they found. It has
+    # also made one guess after another at the same failure, without running the test again.
+    { printf 'factory/checks.sh fails with your change:\n\n'; tail -c 16000 "$OUT/checks.txt"
+      printf '\nFix that, and run what failed again before you end: you can run commands. If it still fails the same way, stop guessing: print the values that it compares, and find the cause. Once factory/checks.sh passes, end with the message that you were asked to end with, for all that you changed.\n'; } |
+      sudo tee "$AGENT_HOME/prompt.md" >/dev/null
+    resume="resume --last" round=$((round + 1))
+    stage "Fixing what the checks found"
+  done
+  [ $rc = 0 ] || tail -5 "$OUT/codex.err"
+  said=$(tail -n +$((before + 1)) "$OUT/codex.jsonl" |
+    jq -s -r '[.[] | select(.type=="item.completed" and .item.type=="agent_message") | .item.text] | last // ""' 2>/dev/null)
+}
+
+commit() { # puts all that the agents changed into one commit in their clone, whether they committed or not, and prints its ID
+  # None of the hooks run that the agents could have put there.
+  as_agent "git reset -q --soft $base && git add -A && ! git diff --cached --quiet && git -c core.hooksPath=/dev/null -c user.name=worker -c user.email=worker@localhost commit -q -m 'The change' && git rev-parse HEAD"
+}
+
+settled() { # says what came of a problem, in the job's log, the run's log and the pull request: settled STAGE PROBLEM WHAT HOW
+  local how=${4//$'\n'/ }
+  log "${3,}: $how"
+  note review "$1: ${3,}" <(printf '%s' "$how") $([ "$3" = Open ] && echo 1 || echo 0)
+  jq -n -c --arg stage "$1" --arg problem "$2" --arg what "$3" --arg how "${how:0:600}" \
+    '{stage: $stage, problem: $problem, what: $what, how: $how}' >>"$OUT/settled.jsonl"
+}
+
+left=$FIX_TIMEOUT
+settle() { # has a fresh agent settle one problem with the change: settle STAGE TASK PROBLEM IN_SHORT
+  # If it fixes it and the checks pass, its version becomes the $good one. Otherwise, all stays as it was.
+  local limit=$((left < FIX_EACH ? left : FIX_EACH)) from=$SECONDS was=$checks_rc checks_were=$checks diff new what= how= edited=yes
+  local ending='(Fixed|No problem|Open)[*_]*:[*_`]*[[:space:]]*([^[:space:]].*)'
+  if [ $limit -lt 60 ]; then settled "$1" "$4" Open "nobody got to this one before the time was up."; return; fi
+  stage "$1"
+  cp "$OUT/checks.txt" "$OUT/checks.was"
+  diff=$(as_agent "git show --format= $good")
+  [ ${#diff} -lt 50000 ] || diff='It is long: `git show` prints it.'
+  { printf '%s the change for issue #%s of this repository: %s\n\nYou have %s minutes and %s commands for it. Your fix only goes in if factory/checks.sh passes with it.\n\n' \
+      "$2" "$ISSUE" "$title" $((limit / 60)) "$FIX_MAX_CALLS"
+    printf '# The problem\n\n%s\n\n# The issue\n\n%s\n\n# The change, as it is now\n\n%s\n\n' \
+      "$3" "$(jq -r '.body // ""' "$OUT/issue.json")" "$diff"
+    cat factory/prompts/fixer.md; } | tee -a "$OUT/fixer-prompts.md" | sudo tee "$AGENT_HOME/prompt.md" >/dev/null
+  shim "$FIX_MAX_CALLS" $limit
+  work $limit "$good"
+  left=$((left - (SECONDS - from)))
+  [[ $said =~ $ending ]] && what=${BASH_REMATCH[1]} how=${BASH_REMATCH[2]}
+  how=${how:-$said}
+  unchanged "$good" && edited=
+  if [ $was != 0 ] && [ $checks_rc = 0 ]; then what=Fixed how=${how:-they pass now.}  # that was the problem, whatever the agent says
+  elif [ $rc != 0 ]; then what=Open how="the agent didn't get done with it."
+  elif [ -n "$edited" ] && [ $checks_rc != 0 ]; then what=Open how="the checks fail with the agent's fix, so it isn't in the change."
+  elif [ -z "$edited" ] && [ "$what" = Fixed ]; then what=Open how="the agent changed nothing, but says that it fixed this: $how"
+  # Some agents say "No problem" about what they've just fixed.
+  elif [ -n "$edited" ] && [ "$what" != Open ]; then what=Fixed
+  elif [ -z "$what" ] || [ $checks_rc != 0 ]; then what=Open
+  fi
+  if [ "$what" = Fixed ] && ! new=$(commit); then what=Open how="the agent took back the whole change, so its version isn't kept."; fi
+  if [ "$what" = Fixed ]; then good=$new; else take_back $was "$checks_were"; fi
+  settled "$1" "$4" "$what" "${how:-the agent said nothing.}"
+}
+
+take_back() { # goes back to the last good version, and to how the checks ended with it: take_back CHECKS_RC CHECKS
+  as_agent "git reset -q --hard $good && git clean -fdq"
+  checks_rc=$1 checks=$2
+  cp "$OUT/checks.was" "$OUT/checks.txt"
+}
+
+put_back() { # puts back a place where the change rewrites older tests, if the checks pass with that: put_back STAGE PROBLEM <DIFF
+  local checks_were=$checks what=Open how="nothing was put back: see for yourself whether the issue asks for it." new
+  stage "$1"
+  cp "$OUT/checks.txt" "$OUT/checks.was"
+  if as_agent "git apply --reverse" 2>&3; then
+    run_checks
+    if [ $checks_rc != 0 ]; then how="with the older test as it was, the checks $checks. So it's still as the agents left it."
+    elif new=$(commit); then what="Put back" how="the checks pass with the older test as it was."
+    fi
+  fi
+  if [ "$what" != Open ]; then good=$new; else take_back 0 "$checks_were"; fi
+  settled "$1" "$2" "$what" "$how"
+}
+
+# What fails without any change isn't the agent's to fix. It wouldn't know that, and would "repair" what has nothing to do
+# with the issue.
+stage "Checking main as it is"
+run_checks
+[ $checks_rc = 0 ] || run_checks  # The browser test has stalled once, in about 20 runs.
+if [ $checks_rc != 0 ]; then
+  checks="didn't start: main's own checks $checks"
+  log "$checks"
+  exit 1
+fi
+
+shim "$MAX_CALLS" "$TIMEOUT"
+stage "Writing the change"
+work "$TIMEOUT" "$base"
+[ $round = 1 ] || checks+=", in round $round"
+printf '%s\n' "$said" >"$OUT/summary.md"
+wrote=$rc
+
+review() { # has the models review the change in $OUT/change.diff, and prints what they found: review [OPTION]
+  REVIEW_TOKEN_COMMAND="$TOKEN_COMMAND https://cognitiveservices.azure.com" recording python3 factory/review.py "$@" \
+    "$OUT/issue.json" "$OUT/change.diff" "$OUT/files.diff" "$OUT/notes.jsonl" "$OUT/shim.log" factory/prompts/worker.md AGENTS.md
+}
+
+good=$(commit)  # the version that's worth keeping
+if [ -n "$good" ]; then
+  : >"$OUT/settled.jsonl"
+  if [ $checks_rc != 0 ]; then  # first, so that the reviews see what it takes
+    FIX_EACH=$((FIX_EACH * 2)) FIX_MAX_CALLS=$((FIX_MAX_CALLS * 2)) settle "Fixing what the checks found" \
+      "Get factory/checks.sh to pass with" \
+      "factory/checks.sh fails with it. This is how its output ends:"$'\n\n'"$(tail -c 16000 "$OUT/checks.txt")" "The checks $checks"
+  fi
+
+  stage "Reviewing the change"
+  as_agent "git show --format= $good" >"$OUT/change.diff"
+  # The same with the whole of each file that changed, unless that's more than a model can read at once
+  for context in -U9999 -W -U3; do
+    as_agent "git show --format= $context $good" >"$OUT/files.diff"
+    [ "$(wc -c <"$OUT/files.diff")" -gt 250000 ] || break
+  done
+  review >"$OUT/found.json" || echo '{"reviews": 0, "problems": []}' >"$OUT/found.json"
+  reviews=$(jq .reviews "$OUT/found.json") found=$(jq '.problems | length' "$OUT/found.json")
+  reviewed="$reviews review$([ "$reviews" = 1 ] || echo s), $found finding$([ "$found" = 1 ] || echo s)"
+  log "$reviewed"
+  for n in $(seq "$found"); do
+    short=$(jq -r ".problems[$n - 1] | .[0] + if length > 1 then \" Found \(length) times.\" else \"\" end" "$OUT/found.json")
+    if [ $checks_rc != 0 ]; then
+      settled "Finding $n of $found" "$short" Open "nobody looked into this one, since the checks fail."
+    else
+      settle "Finding $n of $found" "Settle a finding from the reviews of" \
+        "$(jq -r ".problems[$n - 1] | map(\"- \" + .) | join(\"\n\")" "$OUT/found.json")" "$short"
+    fi
+  done
+
+  places=0
+  if [ $checks_rc = 0 ]; then
+    stage "Looking at the older tests once more"
+    as_agent "git show --format= $good" >"$OUT/change.diff"
+    review --older-tests >"$OUT/older.json" || echo '{"places": []}' >"$OUT/older.json"
+    places=$(jq '.places | length' "$OUT/older.json") deadline=$((SECONDS + PUT_BACK_WITHIN))
+    for n in $(seq "$places"); do
+      problem=$(jq -r ".places[$n - 1].problem" "$OUT/older.json")
+      if [ $SECONDS -ge $deadline ]; then settled "Older test $n of $places" "$problem" Open "nobody got to this one before the time was up."
+      else put_back "Older test $n of $places" "$problem" < <(jq -j ".places[$n - 1].diff" "$OUT/older.json")
+      fi
+    done
+  fi
+
+  if [ -s "$OUT/settled.jsonl" ]; then
+    { printf '\n## Reviews\n\nWhat the checks and the reviews found in that version, and what came of it, open problems first:\n\n'
+      jq -s -r 'sort_by(.what != "Open") | to_entries[] | "\(.key + 1). \(.value.problem)\n   **\(.value.what):** \(.value.how)"' "$OUT/settled.jsonl"; } >>"$OUT/summary.md"
+  fi
+  came_of() { # counts what came of the problems whose stage starts with that
+    jq -s -r --arg stage "$1" 'map(select(.stage | startswith($stage))) | group_by(.what) |
+      map("\(length) \(.[0].what | ascii_downcase)") | join(", ")' "$OUT/settled.jsonl"
+  }
+  [ "$found" = 0 ] || reviewed+=": $(came_of Finding)"
+  [ "$places" = 0 ] || reviewed+="; older tests: $(came_of "Older test")"
+  checks+="; $reviewed"
+  # If the first agent ran out of time, something may be missing, unless it was reviewed and nothing is left open.
+  rc=$wrote
+  if [ $checks_rc = 0 ] && [ "$reviews" != 0 ] && ! grep -q '"what":"Open"' "$OUT/settled.jsonl"; then rc=0; fi
+fi
+
 as_agent "git add -A && git diff --cached --binary $base" >"$OUT/patch.diff"
 if [ $rc = 124 ]; then outcome=timeout
 elif [ ! -s "$OUT/patch.diff" ]; then outcome=$([ $rc = 0 ] && echo no_change || echo error)

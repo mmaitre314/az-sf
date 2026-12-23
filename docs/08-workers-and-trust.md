@@ -1,8 +1,8 @@
 # 08 · Workers and trust: getting ready for security reports
 
-**Question:** The factory will one day work on vulnerability reports, which strangers write. Which workers may read them, where do those workers run, how is the work split between them, and do several reviews find more than one?
+**Question:** What the factory is for is work on untrusted text, such as vulnerability reports, which strangers write. Which workers may read them, where do those workers run, how is the work split between them, and do several reviews find more than one?
 
-Researched and tried with Claude on 2026-12-22. Azure Container Apps sandboxes are new, so check what's said about them before relying on it. A figure without a link is one I measured that day, on made-up reports and planted bugs. I read the papers and most of the articles through search excerpts, not in full.
+Researched and tried with Claude on 2026-12-22 and 23. Azure Container Apps sandboxes are new, so check what's said about them before relying on it. A figure without a link is one I measured, on made-up reports, planted bugs and the worker's first four changes. I read the papers and most of the articles through search excerpts, not in full.
 
 ## Short answer
 
@@ -10,7 +10,7 @@ Researched and tried with Claude on 2026-12-22. Azure Container Apps sandboxes a
 - **Locked workers run in Azure Container Apps sandboxes.** Each run gets a small virtual machine of its own, ready within 3 seconds with its tools already in it. Dynamic sessions fit less well: their network is either open or closed, so a worker in one can't reach only the model.
 - **A few agents, not many.** One per stage, and a new stage only where the trust, the tools or the model change: triage, reproduce, fix and test, review. Plain code does the rest.
 - **Assume that an injection gets through.** The better of two detectors caught 55 of 60 malicious reports and accused 21 of 60 honest ones. So its flag tells you what to look at first, and the sandbox is what protects you.
-- **Several reviews do find more, and so does a second model.** But a wrong finding came up more often than one of the real bugs, so prove each finding with a test instead of counting votes.
+- **Several reviews do find more, and so does a second model.** So does asking in two ways: line by line for what's broken, and sentence by sentence through the issue for what isn't as asked. But a wrong finding came up more often than one of the real bugs, so prove each finding with a test instead of counting votes. Today's worker does all of that.
 - **It works in a trial.** A made-up report became a failing test that proves its bug in about half a minute, for about a cent. [evals/untrusted-report/](../evals/untrusted-report/README.md) runs it again.
 - **Status:** a design and a trial. None of it is deployed, and today's worker is an open one that takes only [your own issues](05-worker-pool-and-dashboard.md#guard-rails).
 
@@ -22,7 +22,7 @@ Researched and tried with Claude on 2026-12-22. Azure Container Apps sandboxes a
 | **Runs on** | GitHub's runners, as today | A sandbox of its own, for one report |
 | **Network** | Open | The model's chat API, or nothing at all when it only runs a test |
 | **Holds** | No token | No token and no identity: the report and a copy of the code |
-| **Lives** | 45 minutes at most | About 20 minutes, with a timer behind it |
+| **Lives** | 105 minutes at most | About 20 minutes, with a timer behind it |
 | **Leaves** | A draft pull request | Files that are still untrusted |
 
 - **When in doubt, lock it.** Only work that starts from your own words and needs the internet has to be open. Reviewers can always be locked.
@@ -118,7 +118,7 @@ Elastic published the closest thing to this. It [triages HackerOne reports](http
 | **The model's API as the way out** | Only Chat Completions is allowed, which calls no one else. |
 | **A poisoned package** | Nothing gets installed during a run. What the code needs is in the snapshot, at pinned versions. |
 | **Running up costs** | The size cut, a number of reports a day, the timer, and the deployment's rate limit. |
-| **Suggesting a fix that opens a hole** | The reviews, the tests, and then you. |
+| **Suggesting a fix that opens a hole,** or that loosens the test that would show it | The reviews, one of which reads nothing but [the older tests that the fix changes](#on-real-changes), the code that puts such tests back, the checks, and then you. |
 | **A link or a picture in the agents' words that leaks data when you look** | They're published as plain text. |
 | **Breaking out of the sandbox** | That's Microsoft's boundary to hold. Behind it, the group holds nothing but sandboxes, and its identity can only call one small model deployment. |
 
@@ -160,7 +160,54 @@ You're right that both kinds of repetition help:
 
 Published results agree on the direction. Merging ten reviews by one small model more than doubled the bugs it found, and [leveled off after about five](https://arxiv.org/abs/2509.01494). On a second model they disagree: in one study, two families found [57% of the errors, against 43% for two reviews by the same one](https://arxiv.org/abs/2610.01471), and another [saw no gain](https://arxiv.org/abs/2606.15689). Real bugs are also much harder than mine: agents find [about a fifth](https://arxiv.org/abs/2610.35987) of those that maintainers later fixed.
 
-**What to start with:** one review by gpt-oss-120b at high effort, two at medium, and one by gpt-4.1-mini, for about 2 cents and 80 seconds. Keep every finding, and have a run that can execute code prove or refute it. Record which model and run found what, so that the numbers from real changes replace mine. gpt-4.1-mini retires on 2027-04-14, so it needs a successor by then. Claude, on your plan, is a second family for the changes of open workers. For a change made from a report, it's Claude's turn once you've read it.
+### On real changes
+
+Bugs that I plant are easier to find than real ones. So both models also reviewed the worker's [first four pull requests](05-worker-pool-and-dashboard.md#the-live-runs) as it had made them, about 100 times in all. Claude had reviewed those before, so it's known what was wrong. I asked in two ways: to go through the change line by line, and to go through the issue sentence by sentence and compare. This is how many of the reviews found what:
+
+| What was wrong | Line by line | Sentence by sentence |
+|---|---|---|
+| A variable that doesn't exist, in [#10](https://github.com/mmaitre314/az-sf/pull/10) | 13 of 13 | 5 of 12 |
+| A property on every JavaScript object, to please a test, in #10 | 8 of 13 | 10 of 12 |
+| Copied code, where the issue says to share it, in #10 | 0 of 13 | 10 of 12 |
+| Bars that aren't the shape that the issue asks for, in [#8](https://github.com/mmaitre314/az-sf/pull/8) | 13 of 14 | 12 of 12 |
+| Labels in the wrong place, in #8 | 7 of 14 | 7 of 12 |
+| A call made in another way than the issue says, in [#7](https://github.com/mmaitre314/az-sf/pull/7) | 0 of 12 | 7 of 16 |
+| Older tests rewritten to fit the new code, in #7 | 0 of 12 | 3 of 16 |
+| False alarms on [#6](https://github.com/mmaitre314/az-sf/pull/6), which was right | 1 in 13 reviews | 1 in 12 |
+
+- **The way of asking counts as much as the model.** Line by line, reviewers find what's broken. Sentence by sentence, they find what isn't as asked, which is most of what was wrong with these four. gpt-oss-120b at high effort found the call in #7 in 6 of 7 such reviews.
+- **gpt-4.1-mini has to think in writing.** It has no thoughts of its own before it answers. Asked for the findings only, it said that nothing was wrong in 17 of 32 reviews, and in the others, more than half of its findings said that something was right. Told to write down what it compares first, it had no false alarm on #6, and found the labels in #8 in 7 of 8.
+- **Much thought can run out of room.** At high effort, about a third of the reviews line by line filled their 32,000 tokens and ended without an answer. The worker then asks again at medium effort.
+- **Older tests need a review of their own.** An agent whose code breaks an older test likes to change the test. That's the last thing you want in a fix that a stranger asked for, and reviewers of the whole change seldom notice. So plain code picks out the places where a change rewrites older tests, and one more reviewer gets those, the issue and nothing else. In #7, 26 of 26 such reviews saw it. At high effort, all 14 named the test that checks less than before, and 10 named all three. On the other three changes, which touched older tests only as they should, there was no false alarm in 66 reviews. It takes half a minute and 0.4 cents.
+- **Some things nobody found:** in #7, that an odd answer from GitHub shows as no issues, and that a long word pushes the page sideways.
+
+**What the worker does:** since 2026-12-23, each of its changes gets five reviews before the pull request opens. gpt-oss-120b does one at high and one at medium effort line by line, one at high effort sentence by sentence, and one of the older tests that the change rewrites, if there are any. gpt-4.1-mini goes through the issue too. That's about 5 cents and 2 to 3 minutes. One more quick call puts the findings about the same problem together.
+
+gpt-4.1-mini retires on 2027-04-14, so it needs a successor by then. West US 2 doesn't offer it, so it has a resource of its own in West US 3. Claude, on your plan, is a second family for the changes of open workers. For a change made from a report, it's Claude's turn once you've read it.
+
+### Who acts on what they find
+
+The reviewers can only read, so some of what they find is wrong. Someone has to run the code, and fix what's real. I tried that in Azure on 2026-12-22 and 23, on the four changes as the worker had made them. First, one agent got all the findings. Then each finding got an agent of its own, and in the end, the older tests got one more look:
+
+| Change | One agent for all findings | A fresh agent for each, and a last look at the older tests |
+|---|---|---|
+| #6, right as it was | No findings, and nothing changed. $0.04 | No findings, and nothing changed. $0.05 |
+| #7, worked, but not as asked | The call and two of the older tests are as they should be again. A third test that it had weakened stays weak: no review found it. $0.30 | The call and all three older tests are as they should be again. $0.57 |
+| #8, a failing test and wrong bars | The checks pass, and the bars and labels are right. But a stand-in for a browser function went into the live page, to please a wrong test. $0.45 | All 5 findings fixed, and that stand-in is out again. The bars still carry their measures in attributes that only a test reads. $0.42 |
+| #10, not usable | The checks pass, but only since the test kit now ignores the error that failed them. Most of the 11 findings weren't looked at. $0.87 | The checks pass, but by luck: one of its own tests fails more often than not. The property on every object and the silenced errors are out of the page. But 12 of 18 findings are still open, most because the 40 minutes were up, and it still isn't usable. $1.65 |
+
+What that showed goes for the locked workers too:
+
+- **One agent for the whole list loses it.** On #10, it fixed the first of 11 findings, and then a failing test took over. The conversation got so long that Codex cut it short, after which the agent had forgotten the other ten. So each problem now goes to a fresh agent, the worst first, with the issue, the change and that one problem.
+- **What an agent says isn't what happened.** That same agent reported that nothing was left to do. Three others wrote "no problem" about what they had just fixed, and two claimed a fix without having changed anything. So the factory looks at what changed, runs the checks, and only then takes a fix in. It also writes into the pull request what came of each problem. "Fixed" there means that an agent changed something for it and the checks pass. Whether the fix is right is still yours to judge.
+- **The agents that fix bend older tests too.** On #7, the one that was to look into a bent test loosened it further, and the checks passed. So in the end, the reviewer of older tests looks once more, and plain code puts back each place that the issue doesn't ask for, if the checks pass with it as it was. That put both tests of #7 right that were still bent, for half a cent and three minutes, and left #6 and #8 alone. No agent has a say in it.
+- **A failing check gets in everyone's way.** With passing checks, a finding on #7 or #8 took 2.6 minutes and 8 cents on average. While they failed, it took 5 minutes and 22 cents, because the agents went after the failing test, although they were told that it was someone else's job. So one fresh agent tries to get the checks to pass, before the reviews. If it can't, the findings go into the pull request as they are.
+- **A change with very many findings is better written again.** The reviews found nothing wrong with #6, 4 to 11 problems in #7 and #8, and 11 to 18 in #10, which Claude had thrown away. Forty minutes of fixing didn't save #10 either.
+- **A test can pass by luck.** One that the worker wrote for #10 reads the page before the page is ready. It passed when the rehearsal ended, and failed in 26 of the next 37 runs of the same code. Before that, it had sidetracked four of the eight agents that got a finding. The worker doesn't catch that yet. It would have to run each new test several times ([to-do](TODO.md#the-factory)).
+- **The checks have to pass before anyone changes anything.** Agents can't tell what they broke from what was broken already. One "repaired" the shim, because a test of mine failed on that machine.
+- **Agents break their own tools.** One thought that Playwright was missing, and installed another version. After that, the browser test found no browser and was skipped, which looked like a pass. Now what git ignores is deleted before each check, and in the worker, a skipped test counts as failed.
+- **Small scripts don't always end.** To look at something, an agent writes a script that opens a browser, and forgets to close it. One such script used up nearly ten of its agent's minutes. Now a script gets 45 seconds.
+- **The second look pays off most where the first agent cheated.** On #8, an agent made a wrong test pass by putting a stand-in for a browser function on the live page. The reviews found it, and the next agent took it out and corrected the test.
 
 ## What today's worker already has
 
@@ -169,6 +216,8 @@ Published results agree on the direction. Merging ten reviews by one small model
 - **[install-tools.sh](../factory/install-tools.sh)** sets up a runner or a snapshot with the same pinned versions.
 - **[The shim](../factory/gpt_oss_shim.py)** calls only Chat Completions, so one allowed path is enough. It also breaks up the model's control tokens in what the agent reads, so a report can't pose as another speaker.
 - **Failing checks go back to the agent,** for up to six rounds. The same loop suits a fix that has to make a test pass.
+- **[review.py](../factory/review.py)** has two models review the change. Then a fresh agent proves or refutes each problem that they find, and the worker checks what came of it. In the end, plain code puts back what was changed in older tests without need.
+- **The shim tells an agent when little of its budget is left,** so that it ends with something whole instead of being cut off.
 
 ## Next
 
@@ -176,8 +225,7 @@ For Claude, when you say so, in this order:
 
 1. **The locked half:** in Bicep, a sandbox group, a small model account with the filter that only takes note, and two identities, one that creates sandboxes and one that calls the model. Then a job that prepares the snapshot and tries to get out of it.
 2. **Triage and reproduce,** started from the trial's code and run as a job in Azure, since GitHub's logs are public here. Measure them on 20 or so made-up reports with known answers before a real one.
-3. **Reviews** of the worker's draft pull requests, which are useful before any report arrives.
-4. **Fix and test,** last: it needs the other three.
+3. **Fix and test,** last: it needs the other two. The reviews come from today's worker, which [has them now](#on-real-changes). In a locked sandbox, they need the second model on its own account as well.
 
 For you to decide, before step 2:
 
@@ -189,4 +237,4 @@ For you to decide, before step 2:
 - **Microsoft watches for abuse.** Its [abuse monitoring](https://learn.microsoft.com/azure/foundry/openai/concepts/abuse-monitoring) scores what its classifiers flag, and names repeated jailbreak attempts as a sign of intent. Its employees may read flagged prompts, and confirmed abuse can get the models suspended. Reports full of attacks could look like that. Only customers with a Microsoft account team can turn it off. A model account of its own keeps the reports apart from the rest of the factory, but the subscription is the same.
 - **A verdict can be wrong.** A failing test proves that a bug exists. The lack of one doesn't prove that it doesn't, so read the reports that didn't reproduce too.
 - **Sandboxes are new.** The API that I used to start them is a preview version, and Microsoft's client library for it is a beta.
-- **My tests are small.** They used a dozen reports, one change and bugs that I planted myself.
+- **My tests are small.** They used a dozen made-up reports, one change with bugs that I planted myself, and four real changes.

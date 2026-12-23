@@ -70,15 +70,23 @@ What's left to do on the factory and its experiments. It was gathered on 2026-12
 
 - [x] **Start the worker's first live run.** Done on 2026-12-22, by you, on [#2](https://github.com/mmaitre314/az-sf/issues/2). Its [draft pull request](https://github.com/mmaitre314/az-sf/pull/6) was open in under five minutes, for 26 cents. [docs/05](05-worker-pool-and-dashboard.md#the-live-runs) has the details.
 - [x] **Merge the worker's first pull request, and have it do the next three issues.** Done on 2026-12-22, by Claude, once you said so. It opened a pull request for each, for $3.20 together: one was right as it was, two needed a fix, and one wasn't usable, so Claude wrote that change. [docs/05](05-worker-pool-and-dashboard.md#the-live-runs) has the details.
-- [ ] **Show each run's agent log on the dashboard,** [#9](https://github.com/mmaitre314/az-sf/issues/9), which you asked for on 2026-12-22. You decide where the logs go: the Log Analytics workspace that holds the runs, as the issue proposes, or a storage account. Claude then builds the store and the query, and the worker the page's part.
-- [ ] **Measure the worker on 10–20 real issues.**
-  - Record the pass rate, the cost per merged pull request, and how much fixing each one needed. The first four are in [docs/05](05-worker-pool-and-dashboard.md#the-live-runs).
-  - This answers an open question in the [README](../README.md#open-questions), and is step 3 in [docs/03](03-gpt-oss-120b.md#next-steps).
-- [ ] **Have models review the worker's pull requests.** Claude, when you say so. Three reviews of a change by gpt-oss-120b and one by gpt-4.1-mini cost about 2 cents, and [docs/08](08-workers-and-trust.md#do-several-reviews-find-more) has the test behind that. The three of the first four that weren't right are good cases to try it on.
-- [ ] **Get ready for untrusted reports,** such as vulnerability reports from strangers. [docs/08](08-workers-and-trust.md#next) has the design and the steps.
+- [x] **Show each run's agent log on the dashboard,** [#9](https://github.com/mmaitre314/az-sf/issues/9). Done on 2026-12-22, by Claude, once you chose Log Analytics for the logs. It also follows a run while it goes on.
+- [ ] **Show how far each run has come,** [#12](https://github.com/mmaitre314/az-sf/issues/12): the stages that are done and the ones to come, which depend on the kind of run. Claude, when you say so. The first step is the worker's own stages, up to the opened pull request.
+- [ ] **Get ready for untrusted reports,** such as vulnerability reports from strangers. That's what the factory is for, as you said on 2026-12-22. [docs/08](08-workers-and-trust.md#next) has the design and the steps.
   - You decide where the reports arrive, where their fixes go and which code they're about. It can't be this repository, where everything is public.
   - You also decide whether to turn off web search for the whole subscription.
   - Claude then builds it, starting with the locked sandboxes and a model account of their own in Bicep.
+  - Its logs have to stay in Azure ([#11](https://github.com/mmaitre314/az-sf/issues/11)), while today's worker leaves them in GitHub, for anyone to download.
+- [ ] **Measure the worker on 10–20 real issues,** while it works on the factory itself.
+  - Note what each run shows about the factory's design: that's what those issues are for.
+  - Record the pass rate, the cost per merged pull request, and how much fixing each one needed. The first four are in [docs/05](05-worker-pool-and-dashboard.md#the-live-runs).
+  - This answers an open question in the [README](../README.md#open-questions), and is step 3 in [docs/03](03-gpt-oss-120b.md#next-steps).
+- [ ] **Find out how much a stronger model would help.** Optional, since the factory's own code mostly serves to test its design. Have one do #3 and #4 again from where the worker started, and compare the changes. You choose the model, and Claude does the rest:
+  - Claude, on your plan;
+  - or Qwen 3.8 27B, for a night on a CPU, or on a GPU once Microsoft gives you quota ([docs/03](03-gpt-oss-120b.md#other-options)).
+- [x] **Have models review the worker's pull requests.** Done on 2026-12-23, by Claude, once you said so. Two models review each change five times before the pull request opens, and a fresh agent proves or refutes each problem that they find. In the end, the factory puts back what the agents changed in older tests without need. [docs/08](08-workers-and-trust.md#on-real-changes) has the tests behind that, on the worker's first four changes.
+- [ ] **Catch new tests that pass by luck.** One that the worker wrote for #10 fails in most runs of the same code, and passed just when it counted ([docs/08](08-workers-and-trust.md#who-acts-on-what-they-find)). So the checks should run each test that a change adds several times. That's small enough to be the worker's next issue, which Claude can write when you say so.
+- [ ] **Run the checks on GitHub after each push to main,** the way the worker does: on the same machine image, as its agent's user. Claude, when you say so. The worker stops at once if main's own checks fail, and today you'd only find out from its next run. On 2026-12-22, one of the tests failed when the worker's agent ran it, and nowhere else.
 - [ ] **Build a planning skill** that splits a goal into small issues with tests. Claude, when you say so.
 - [ ] **Answer the README's other open questions.** You:
   - In Cost Management, check that the model's charges come out of the Visual Studio credit.
@@ -88,6 +96,7 @@ What's left to do on the factory and its experiments. It was gathered on 2026-12
 
 - **The worker's tools** are pinned in [factory/install-tools.sh](../factory/install-tools.sh): Codex 0.177.3, Playwright 1.63.0 and Bicep 0.49.2. [evals/codex-smoke/run.sh](../evals/codex-smoke/run.sh) pins the same Codex. The shim depends on that version's behavior, so run the [smoke test](../evals/codex-smoke/README.md) before you move: 4 minutes and 5 cents.
 - **The model** is version 1 of gpt-oss-120b, in [infra/main.bicep](../infra/main.bicep). Azure has versions 2 to 4 too, and version 4 does no better ([docs/04](04-codex-on-azure.md#what-it-means-for-the-factory)). Run the smoke test when you change it.
+- **The second reviewer,** gpt-4.1-mini, retires on 2027-04-14. Before that, choose another model that isn't from gpt-oss-120b's family, in infra/main.bicep and [factory/review.py](../factory/review.py). West US 2, where the rest is, didn't offer gpt-4.1-mini, so it has an account in West US 3.
 - **The dashboard's deploy** makes the calls of Microsoft's deployment client itself, in [deploy.py](../dashboard/deploy.py). There's nothing to upgrade, but Microsoft doesn't document those calls. If deploys fail day after day, compare them with what a newer client sends: [docs/06](06-static-web-apps-poc.md#without-microsofts-client) has the calls, and how to go back to the client.
 - **MSAL,** which signs you in to the dashboard, is copied into the repository at version 5.31.2. [Its README](../dashboard/site/vendor/README.md) says how to update it. Look when Microsoft announces a security fix.
 

@@ -2,12 +2,13 @@
 
 **Question:** How can the factory turn GitHub issues into pull requests with nobody at a keyboard, record what every run does and costs, and show that on a phone? And how should the workers' first real project, that dashboard, be set up?
 
-Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static web app replaced the first dashboard, and on 2026-12-22, when the guard against strangers replaced GitHub's environments, and the worker was rehearsed in Azure and then did its first four issues for real. Prices, limits and product features change, so check them before relying on them.
+Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static web app replaced the first dashboard, on 2026-12-22, when the guard against strangers replaced GitHub's environments, and the worker was rehearsed in Azure and then did its first four issues for real, and on 2026-12-23, when two models started to review its changes. Prices, limits and product features change, so check them before relying on them.
 
 ## Short answer
 
 - **One worker, in GitHub Actions.** When the repository's owner labels one of their own issues `factory:ready`, Codex with gpt-oss-120b works on it, and its change comes back as a draft pull request. Nobody else can start it, and it takes nobody else's issues. The agent holds no token and can't push. The job that pushes runs none of the agent's code.
-- **Every run and model call goes to Log Analytics, without keys.** On the smoke test, the shim's token counts were within half a percent of Azure's own metering, and the gap is the harness's own probe requests.
+- **Two models review each change, before you see it.** A fresh agent then proves or refutes each problem that they found, and fixes it if it's real. The pull request says what came of each.
+- **Every run goes to Log Analytics, with its model calls and its agent's log, without keys.** On the smoke test, the shim's token counts were within half a percent of Azure's own metering, and the gap is the harness's own probe requests.
 - **The dashboard is a static web page, and a Logic App serves its data,** both behind Microsoft Entra sign-in. They cost about nothing. Portal dashboards and workbooks are hard to use on a phone, and the Azure mobile app doesn't show them.
 - **Status:**
   - The telemetry is live and verified.
@@ -18,12 +19,15 @@ Researched with Claude on 2026-12-13, and updated on 2026-12-21, when a static w
 
 ### What's recorded
 
-Two custom tables in the `factory-logs` workspace ([infra/telemetry.bicep](../infra/telemetry.bicep)):
+Three custom tables in the `factory-logs` workspace ([infra/telemetry.bicep](../infra/telemetry.bicep)):
 
 | Table | One row per | Columns |
 |---|---|---|
-| `FactoryRuns_CL` | Agent run (a worker run, or a smoke test task) | Where it came from (`Source`, `Repo`, `Task`, `Title`, `Url`), agent and model, `Outcome` (passed, failed, no_change, timeout, error), the checks, duration, commands, model calls and tries, tokens (input, cached, output, reasoning), and `CostUsd` |
-| `FactoryCalls_CL` | Model call through the shim | Run, model, status, tries, latency, tokens, and the tool calls the shim rewrote or recovered |
+| `FactoryRuns_CL` | Agent run (a worker run, or a smoke test task) | Where it came from (`Source`, `Repo`, `Task`, `Title`, `Url`), agent and model, `Outcome` (running, passed, failed, no_change, timeout, error), the checks, duration, commands, model calls and tries, tokens (input, cached, output, reasoning), and `CostUsd` |
+| `FactoryCalls_CL` | Model call | Run, model, status, tries, latency, tokens, and the tool calls the shim rewrote or recovered |
+| `FactorySteps_CL` | Step of a run's log | Run and step number, kind (what the agent thought and said, read, searched, ran and changed, plus the worker's stages, checks and reviews), its text and output, exit code, lines added and removed, and duration |
+
+The worker sends a run when it starts and then every 30 seconds, each time with the steps and model calls that are new. So a run has several rows in `FactoryRuns_CL`, of which the last one counts. [steps.py](../factory/steps.py) makes the steps from Codex's own session file, which has more than its `--json` output: when each step started and ended, and what an edit changed.
 
 The Foundry resource also sends its own logs and metrics to the workspace, through a diagnostic setting:
 
@@ -37,7 +41,7 @@ The Foundry resource also sends its own logs and metrics to the workspace, throu
 - **Who may send:** only identities with the Monitoring Metrics Publisher role on that rule. Today that's the agents' managed identity.
 - **The token:** [factory/telemetry.py](../factory/telemetry.py) sends with an Entra token. In Azure it comes from the managed identity. In GitHub Actions it comes from trading the job's OpenID Connect token ([factory/bin/github-token](../factory/bin/github-token)).
 
-The first 5 GB a month are free, and the workspace caps ingestion at 0.1 GB a day.
+The first 5 GB a month are free, and the workspace caps ingestion at 0.1 GB a day. The logs are most of it: in nine rehearsals, one was 160 to 660 KB, so the cap is about 150 runs a day. Everything goes after 30 days.
 
 ### Do the numbers add up?
 
@@ -69,21 +73,25 @@ The shim counts every try, including the retries it makes when the model sends b
 2. **The work job.** Its GitHub token can only read.
    - It installs what an agent needs for this repository, at pinned versions ([factory/install-tools.sh](../factory/install-tools.sh)), and creates a Linux user `agent` with a copy of the repository.
    - It starts the shim. The shim gets an Entra token by trading the job's OpenID Connect token, and signs the agent's model calls with it.
+   - It runs the checks before any change. If they fail on main as it is, the run stops there: an agent can't tell that it isn't to blame, and repairs whatever it finds.
    - The agent works on the issue.
-   - The checks then run as the agent, using `factory/checks.sh` from main, which the agent can't change. If one fails, the agent gets its output and goes on, for six rounds at most.
-   - All rounds together get 30 minutes and 200 model calls.
-   - The job saves the agent's changes as a patch, with its summary and the run's record, and sends the record to Log Analytics.
+   - The checks then run as the agent, using `factory/checks.sh` from main, which the agent can't change. If one fails, the agent gets its output and goes on, for six rounds at most, with 30 minutes and 200 model calls for all of them. If they still fail, a fresh agent tries.
+   - Five reviews by two models go through the change ([review.py](../factory/review.py)): two line by line, two sentence by sentence through the issue, and one through the places where it rewrites older tests, if it does. One more call puts the findings about the same problem together. [docs/08](08-workers-and-trust.md#on-real-changes) has the tests behind that.
+   - For each problem, worst first, a fresh agent proves or refutes it by running something, and fixes it if it's real. Its fix goes into the change if the checks pass with it. Each agent gets 8 minutes and 40 model calls, or twice that for the checks, and all of them together 40 minutes.
+   - If the checks still fail after the fresh agent's try, nobody looks into the problems, and the pull request lists them as open. No fix could be proven, and the agents would chase the failing test instead ([docs/08](08-workers-and-trust.md#who-acts-on-what-they-find)).
+   - In the end, one more review looks at the older tests that the change still rewrites, since these agents too like to make a test fit their code. The job itself puts back each place that the issue doesn't ask for, if the checks pass with it.
+   - The job saves the change as a patch, with its summary, what came of each problem, and the run's record. While it runs, it sends the record and the log to Log Analytics every 30 seconds.
 3. **The publish job.** Its token can push, and it runs none of the agent's code.
    - It applies the patch to a fresh checkout and pushes it to a branch `factory/issue-<number>-<run>`.
-   - It opens a draft pull request that closes the issue, with the agent's summary and the run's facts.
-   - It comments on the issue and labels it `factory:pr-open` (checks passed) or `factory:needs-work`.
+   - It opens a draft pull request that closes the issue, with the agent's summary, the problems that the reviews found, open ones first, and the run's facts.
+   - It comments on the issue and labels it `factory:pr-open` if the checks pass and no problem is left open, or else `factory:needs-work`.
 
 ### Guard rails
 
 | Risk | What stops it |
 |---|---|
 | The agent reads or misuses the job's credentials | It runs as another Linux user, with an empty environment and no sudo. The job's OpenID Connect and GitHub tokens stay in the runner's environment, which other users can't read. The shim holds the Azure token, and replaces the dummy one Codex sends. |
-| The agent spends without limit | The shim stops it after 200 model calls, and the agent is stopped after 30 minutes and the job after 45. At $0.15 and $0.60 per million input and output tokens, 200 calls cost at most about $5, and only if every one filled the model's 128K-token context. In the rehearsals, an issue cost $0.14 to $1.20. Behind that is the subscription's [spending limit](https://learn.microsoft.com/azure/cost-management-billing/manage/spending-limit): when the month's credit runs out, Azure stops everything in it until the next month. |
+| The agents spend without limit | The first agent is stopped after 200 model calls or 30 minutes. Each one after it gets 40 or 80 calls, and all of them together 40 minutes. The job stops after 105. At $0.15 and $0.60 per million input and output tokens, 200 calls cost at most about $5, and only if every one filled the model's 128K-token context. Live, writing the change has cost $0.26 to $1.78, and in rehearsals, the reviews and what came of them have cost $0.05 to $1.65. Behind that is the subscription's [spending limit](https://learn.microsoft.com/azure/cost-management-billing/manage/spending-limit): when the month's credit runs out, Azure stops everything in it until the next month. |
 | The agent pushes code, or changes the workflows | It has no token. The publish job applies its patch and never runs it. Changes to `.github/workflows/` aren't published, and GitHub wouldn't let the job's token push them anyway. Every pull request is a draft, for a person to review. |
 | Someone else starts a run | Labeling an issue or starting a workflow takes write access, which on a personal repository is the owner's alone, unless they invite someone. The work job also checks that the owner is the one who did it. |
 | The agent works on a stranger's issue | Only people with write access can open issues. If the owner lets others open them again, the agent still gets only the owner's. The owner's label isn't enough, because an issue's author can still change it after it's labeled. The workflow checks the author of an issue that you label, and the job checks again before the agent starts, which covers starts by hand. The job doesn't give the agent the issue's comments, which anyone can write. For someone else's idea, open an issue of your own. |
@@ -105,7 +113,10 @@ Locally, with stand-ins for the model, the Logs Ingestion API, GitHub and the Az
   - It stops before the agent starts when someone else wrote the issue. [Its test](../factory/tests/test_worker.py) runs with the repository's checks, like the ones for the workflows and the setup.
 - **publish.sh:** a normal patch, a patch that changes a workflow, a patch that doesn't apply, and no patch. Testing turned up two gaps, both fixed: a failed apply used to stop the job without telling anyone, and a failed run used to get the `factory:pr-open` label. If GitHub refuses the pull request, the job links to its branch instead.
 - **The workflow's condition:** [its test](../factory/tests/test_workflows.py) works it out for the owner and for strangers, by label and by hand.
-- **The rounds:** the agent gets the output of the checks that failed, and what it changed in the earlier rounds stays.
+- **The rounds:** the agent gets the output of the checks that failed, and what it changed in the earlier rounds stays. It doesn't start at all if the checks fail on main.
+- **The reviews:** if a change rewrites or removes lines of older tests, one reviewer gets just those. Each problem gets an agent of its own, which knows nothing of the others and has its own budget. A fix that makes the checks fail stays out, and so does one by an agent that didn't get done, that says it fixed something and changed nothing, or that took back the whole change. The next agent starts from the last good version. While the checks fail without any fix, no agent starts. A review that fails is left out, and doesn't lose the change.
+- **The older tests at the end:** if an agent bent one while it settled something else, the last review sees that, and the job puts it back. If the checks fail with the test as it was, it stays as the agent left it, and the pull request says so.
+- **What the agents write:** an `@name` or "fixed #3" in a summary notifies nobody and closes no issue.
 - **setup-github.sh:** [its tests](../factory/tests/test_setup_github.py) check that it makes the right calls, keeps strangers out before it stores anything, and passes the secrets' values on stdin. It warns when Azure doesn't trust the repository, when GitHub refuses a setting, and when someone else has write access. Its requests, sent by the real GitHub CLI to a local server, matched GitHub's published description of its API.
 
 In GitHub, once the owner had run setup-github.sh on 2026-12-22, without a warning:
@@ -161,6 +172,7 @@ What they settled:
 What they changed:
 
 - **The worker is told to follow the issue, and to leave older tests alone.** On #5, it had done what the code around its change does, where the issue says otherwise. That broke three tests, which it then changed.
+- **Two models review each change, and fresh agents settle what they find,** since 2026-12-23. [docs/08](08-workers-and-trust.md#who-acts-on-what-they-find) has what that made of these four.
 - **A failing check gets six rounds instead of three.** On #3, the agent gave up with 19 of its 30 minutes left. In its last two rounds it changed something and stopped, without running the test again. Now it's also told to look for the cause when its fix changes nothing. On #4 that didn't come into play: the first round used up the 200 calls.
 - **The worker is told to suspect its own new test first,** and never to add code only to please a test. On #3 and #4, that's what failed: a test that it had just written. On #4, a comment in its code even says what's wrong with the test. Both times it had tripped over what a function that runs in the page can take and return, which the test file now explains.
 - **The agent's user gets an empty home.** GitHub's machine has a big template for new home folders, and copying it took 30 seconds. Now it takes one.
@@ -168,7 +180,7 @@ What they changed:
 ### Limits
 
 - **No CI on the pull requests.** Pull requests opened with the job's GitHub token don't start other workflows. The worker runs the checks itself and reports them in the pull request.
-- **No record until the end.** A run's record is sent when the run ends, so a run in progress doesn't show anywhere yet. [#9](https://github.com/mmaitre314/az-sf/issues/9), the agent's log for each run, would change that in its last step.
+- **The logs are public, for now.** Each run's artifact holds its log for 14 days, and anyone signed in to GitHub can download it. That's fine for work on this repository. The logs of workers on vulnerability reports have to stay in Azure ([#11](https://github.com/mmaitre314/az-sf/issues/11)).
 - **One run per issue at a time.** Runs on different issues go in parallel. Standard GitHub-hosted runners are free and unlimited for public repositories, and GitHub Free allows 20 jobs at once ([GitHub's Actions limits](https://docs.github.com/en/actions/reference/limits)). The model runs out first: the deployment takes about a million tokens a minute, and an agent uses about 0.4 million. So two can work at a time. With more, the shim waits for its turn, and the agents get less done in their 30 minutes.
 
 ## The phone dashboard
@@ -188,13 +200,14 @@ What they changed:
 [dashboard/README.md](../dashboard/README.md) says how it works, how to change it and how to set it up. [docs/07](07-static-web-apps-threat-model.md) is its threat model.
 
 - **The page is static,** on Azure Static Web Apps, so there's no server to wait for. It shows the runs in the last 24 hours, spend over 24 hours and 30 days, tokens, the pass rate, the factory's open issues, spend per day for two weeks, and the 25 latest runs with their outcomes and model calls.
-- **Its data comes from its API,** a Logic App that runs four fixed queries on Log Analytics as its own managed identity. That takes a few seconds, so the page shows the runs it read last in the meantime.
+- **Each run has its log,** in a view that reads like Claude Code's. What the agent thought and said is in the open, and each thing that it did is one line, which opens to what went in and what came out. While a run goes on, the open log reads on every 20 seconds. In a whole run on 2026-12-23, nine of ten steps were there within 35 seconds, and the log was complete a few seconds after the run ended.
+- **Its data comes from its API,** a Logic App that runs five fixed queries on Log Analytics as its own managed identity. That takes a few seconds, so the page shows the runs it read last in the meantime.
 - **Sign-in is MSAL in the page,** with two app registrations that let in only you, and no secret. The token that the page gets is good for that API and nothing else.
 - **It installs as an app,** with an icon and a window of its own. Chrome on Android [asks for](https://web.dev/articles/install-criteria) a manifest with a name, a start address, a display mode, and icons of 192 and 512 pixels. Since version 108 it [doesn't ask for a service worker](https://developer.chrome.com/blog/update-install-criteria), and the page has none. So it doesn't work offline, and it can't tell you when a run ends: push notifications take a service worker, and [a private key](https://web.dev/articles/push-notifications-web-push-protocol) on a server.
 - **It reports problems to Application Insights,** sign-in above all, with a key that every visitor can read. The key adds telemetry and does nothing else. It's the one exception to the repository's rule of no keys.
 - **What issues wrote shows as text.** The page never parses it as HTML, links only to github.com, and has a strict Content Security Policy.
 - **It deploys without a key.** main.bicep deploys the site and the Logic App. A GitHub workflow uploads the page as a managed identity, whenever main changes it.
-- **It costs about nothing.** The site is on the Free plan. Each visit runs seven of the Logic App's operations, and the first few thousand a month are free. Queries on the workspace's tables are free.
+- **It costs about nothing.** The site is on the Free plan. Each visit runs eight of the Logic App's operations, and the first few thousand a month are free. Queries on the workspace's tables are free.
 
 The first version was one Python file on Container Apps, behind the platform's own sign-in, which was never set up. It took about 13 seconds to wake up after a quiet spell. [docs/06](06-static-web-apps-poc.md) compares the two, and the tag [swa-poc-2026-12-21](https://github.com/mmaitre314/az-sf/tree/swa-poc-2026-12-21) keeps the first.
 
@@ -220,7 +233,7 @@ The first version was one Python file on Container Apps, behind the platform's o
 
 ## Next
 
-- **Reviews.** Four of each draft pull request, by two models, for about 2 cents. [docs/08](08-workers-and-trust.md#do-several-reviews-find-more) has the test behind that. In the live runs, most of what was wrong could be seen by comparing the change with its issue, and one change had it although all its checks passed.
+- **Each run's progress on the dashboard** ([#12](https://github.com/mmaitre314/az-sf/issues/12)): the stages that are done, and the ones to come.
 - **Workers for untrusted reports,** such as vulnerability reports from strangers. They need locked machines, which docs/08 designs and tries out. This worker isn't built for that: it can reach the internet.
 - **A planning skill.** Claude would split a goal into small issues with tests.
 - **Measure on the dashboard:** the pass rate, and the cost per merged pull request.
