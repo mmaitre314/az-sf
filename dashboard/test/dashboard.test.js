@@ -544,6 +544,150 @@ test("stages that you opened stay open when the page reads the runs again", asyn
   assert.deepEqual(await openOnes(), [true, false]);
 });
 
+test("run items keep their element when unchanged, and reorder correctly", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  // Use the first three sample runs.
+  const baseRuns = SAMPLE.runs.slice(0, 3);
+  const api = new FakeDashboardApi(entra, { runs: baseRuns });
+  const page = await open(t, entra, api);
+  await page.goto(origin + "/");
+  await settle(page);
+  // Mark the first and third items for later identification.
+  await page.evaluate(() => {
+    const items = document.querySelectorAll("#runs .run");
+    if (items[0]) items[0].dataset.same = "yes";
+    if (items[2]) items[2].dataset.same = "yes";
+  });
+  // Create a new run that appears first, change the Checks of the second original run,
+  // and keep the first and third original runs unchanged.
+  const newRun = { ...baseRuns[0], RunId: "new-run-123", Checks: "extra checks" };
+  const changedRun = { ...baseRuns[1], Checks: "changed checks" };
+  // Preserve the third original run (baseRuns[2]) so its `data-same` marker stays.
+  api.runs = [newRun, baseRuns[0], changedRun, baseRuns[2]];
+  await page.evaluate(() => updateRuns());
+  // The new run appears first.
+  assert.equal(await page.evaluate(() => document.querySelectorAll("#runs .run")[0].dataset.runId), "new-run-123");
+  // The previously marked items should still have the marker.
+  const same = await page.evaluate(() => [...document.querySelectorAll("#runs .run")].filter((r) => r.dataset.same === "yes").map((r) => r.dataset.runId));
+  assert.deepEqual(same, [baseRuns[0].RunId, baseRuns[2].RunId]);
+});
+
+test("focus stays on a Log link after runs are refreshed", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const runs = SAMPLE.runs.slice(0, 2);
+  const api = new FakeDashboardApi(entra, { runs });
+  const page = await open(t, entra, api);
+  await page.goto(origin + "/");
+  await settle(page);
+  // Focus the Log link of the first run.
+  const firstLog = await page.locator("#runs .run .to-log").first();
+  await firstLog.focus();
+  // Insert a new run before the existing ones and bump the cost of the original first run.
+  const newRun = { ...runs[0], RunId: "new-first", CostUsd: runs[0].CostUsd + 1 };
+  api.runs = [newRun, ...runs];
+  await page.evaluate(() => updateRuns());
+  // The active element should still be a Log link belonging to the original first run.
+  const activeIsLog = await page.evaluate(() => document.activeElement.classList.contains("to-log"));
+  assert.ok(activeIsLog, "Log link kept focus");
+});
+
+test("model calls stay open and refresh when the count changes", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  // Clone the first sample run to avoid mutating global SAMPLE data.
+  const run = { ...SAMPLE.runs[0] };
+  const api = new FakeDashboardApi(entra, { runs: [run], modelCalls: { [run.RunId]: SAMPLE.calls } });
+  const page = await open(t, entra, api);
+  await page.goto(origin + "/");
+  await settle(page);
+  const press = () => page.locator("#runs details.calls summary").first().click();
+  const callsDiv = page.locator("#runs details.calls > div");
+  // Open model calls.
+  await press();
+  await callsDiv.locator("table").waitFor();
+  const beforeRows = await callsDiv.locator("table tr").count();
+  // Add another call and increase the run's ModelCalls count.
+  const extra = { ...SAMPLE.calls[0], TimeGenerated: new Date().toISOString() };
+  api.modelCalls[run.RunId] = [...api.modelCalls[run.RunId], extra];
+  // Update the run object to reflect the new count.
+  api.runs[0].ModelCalls = api.modelCalls[run.RunId].length;
+  await page.evaluate(() => updateRuns());
+  // Wait for the refreshed table to appear (row count should increase).
+  await page.waitForFunction((prev) => document.querySelectorAll('#runs details.calls > div table tr').length > prev, beforeRows);
+  // The details should still be open and show the new row.
+  assert.ok(await page.evaluate(() => document.querySelector("#runs details.calls").open));
+  const afterRows = await callsDiv.locator("table tr").count();
+  assert.equal(afterRows, beforeRows + 1);
+  // The API was asked twice for this run's calls (once on open, once on refresh).
+  const asked = api.calls.slice(1).map((c) => new URL(c.url).searchParams.get("run")).filter(Boolean);
+  assert.deepEqual(asked, [run.RunId, run.RunId]);
+});
+
+  // Model calls stay closed until opened after the count changes.
+  test("model calls stay closed and only fetch when opened after count increase", async (t) => {
+    const entra = new FakeEntra(origin, { session: true });
+    // Use a fresh run and its model calls.
+    const run = { ...SAMPLE.runs[0] };
+    const api = new FakeDashboardApi(entra, { runs: [run], modelCalls: { [run.RunId]: SAMPLE.calls } });
+    const page = await open(t, entra, api);
+    await page.goto(origin + "/");
+    await settle(page);
+
+    // Initially the model‑calls <details> is closed and no API request for calls has been made.
+    const details = page.locator("#runs details.calls").first();
+    assert.ok(!(await details.evaluate((el) => el.open)));
+    const modelCallRunsBefore = api.calls
+      .map((c) => new URL(c.url).searchParams.get("run"))
+      .filter(Boolean);
+    assert.deepEqual(modelCallRunsBefore, []);
+
+    // Add a new call and increase the run's ModelCalls count.
+    const extra = { ...SAMPLE.calls[0], TimeGenerated: new Date().toISOString() };
+    api.modelCalls[run.RunId] = [...api.modelCalls[run.RunId], extra];
+    api.runs[0].ModelCalls = api.modelCalls[run.RunId].length;
+    // Refresh the runs while the details stay closed.
+    await page.evaluate(() => updateRuns());
+
+    // No model‑calls request should have been issued yet.
+    const modelCallRunsAfterRefresh = api.calls
+      .map((c) => new URL(c.url).searchParams.get("run"))
+      .filter(Boolean);
+    assert.deepEqual(modelCallRunsAfterRefresh, []);
+
+    // Now open the model‑calls details.
+    await page.locator("#runs details.calls summary").first().click();
+    const callsDiv = page.locator("#runs details.calls > div");
+    await callsDiv.locator("table").waitFor();
+    // The table includes a header row plus the original rows and the new one.
+    const rows = await callsDiv.locator("table tr").count();
+    // Original calls: SAMPLE.calls.length rows, plus one header, plus the newly added call.
+    assert.equal(rows, SAMPLE.calls.length + 2);
+
+    // Exactly one API request for this run should have been made when opening.
+    const modelCallRunsAfterOpen = api.calls
+      .map((c) => new URL(c.url).searchParams.get("run"))
+      .filter(Boolean);
+    assert.deepEqual(modelCallRunsAfterOpen, [run.RunId]);
+  });
+
+test("spend chart's table stays open when runs are refreshed", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const api = new FakeDashboardApi(entra, { daily: [{ Day: "2026-12-13T00:00:00Z", CostUsd: 1 }] });
+  const page = await open(t, entra, api);
+  await page.goto(origin + "/");
+  await settle(page);
+  // Open the spend table.
+  await page.locator("#daily details summary").click();
+  await page.locator("#daily details table").waitFor();
+  // Change the daily data.
+  api.daily = [{ Day: "2026-12-13T00:00:00Z", CostUsd: 42 }];
+  await page.evaluate(() => updateRuns());
+  // The table should still be open and show the new cost.
+  const isOpen = await page.evaluate(() => document.querySelector("#daily details").open);
+  assert.ok(isOpen, "spend details remained open");
+  const costCells = await page.locator("#daily details table td").filter({ hasText: "$42.00" }).count();
+  assert.ok(costCells > 0, "new cost appears in the spend table");
+});
+
 test("a stage's name and result show as text, and don't push the page sideways", async (t) => {
   const odd = `<b>${"w".repeat(200)}</b>`;
   const stages = [{ Name: odd, State: "running", Start: at(1), Result: odd }, ...Array(40).fill({ Name: "x", State: "todo" })];

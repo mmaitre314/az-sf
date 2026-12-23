@@ -340,27 +340,45 @@ function callRow(call) {
 }
 
 // A run's model calls, which the page asks the API for when you open them.
+// The element is cached per RunId, preserving its open state across runs refreshes.
 function modelCalls(runId) {
-  const calls = el("div", {});
-  const details = el("details", { class: "calls" }, el("summary", {}, "Model calls"), calls);
-  let asked = false;
+  const callsDiv = el("div", {});
+  const details = el("details", { class: "calls" }, el("summary", {}, "Model calls"), callsDiv);
+  // Use a data attribute to track whether we've fetched already.
+  details.dataset.asked = "false";
   details.addEventListener("toggle", async () => {
-    if (!details.open || asked) return;
-    asked = true;
-    calls.replaceChildren("Loading…");
-    try {
-      const read = rowsOf(await api.ask(`&run=${encodeURIComponent(runId)}`), "calls");
-      calls.replaceChildren(read.length ? el("table", {},
-        el("tr", {}, ...["Time", "Reply"].map((name) => el("th", {}, name)),
-          ...["Took", "In", "Out"].map((name) => el("th", { class: "number" }, name))),
-        ...read.map(callRow)) : "None recorded.");
-    } catch (e) {
-      asked = false;
-      calls.replaceChildren(`Couldn't read them. ${failure(e)}`);
-      report.exception(e, { step: "model calls" });
-    }
+    if (!details.open) return;
+    if (details.dataset.asked === "true") return;
+    details.dataset.asked = "true";
+    await loadCalls(details, runId, true);
   });
   return details;
+}
+
+// Helper to (re)load the table of model calls inside a cached <details>.
+// If `showLoading` is true, a temporary "Loading…" placeholder is shown.
+async function loadCalls(details, runId, showLoading) {
+  const callsDiv = details.querySelector("div");
+  if (showLoading) callsDiv.replaceChildren("Loading…");
+  try {
+    const read = rowsOf(await api.ask(`&run=${encodeURIComponent(runId)}`), "calls");
+    callsDiv.replaceChildren(
+      read.length
+        ? el(
+            "table",
+            {},
+            el("tr", {}, ...["Time", "Reply"].map((name) => el("th", {}, name)),
+              ...["Took", "In", "Out"].map((name) => el("th", { class: "number" }, name))),
+            ...read.map(callRow)
+          )
+        : "None recorded."
+    );
+  } catch (e) {
+    // Reset asked flag so a later toggle can retry.
+    details.dataset.asked = "false";
+    callsDiv.replaceChildren(`Couldn't read them. ${failure(e)}`);
+    report.exception(e, { step: "model calls" });
+  }
 }
 
 function lost(run, now) {
@@ -387,12 +405,71 @@ function runHead(run, now, ...links) {
 // The model calls of each run, which stay open when the page reads the runs again, unless there are more by then.
 const callsOf = new Map();
 
+// Cache of run <li> elements by RunId, for preserving DOM nodes across updates.
+const runElements = new Map();
+
+function getCallsDetail(run) {
+  // Returns a cached or new <details> element for model calls, handling count changes.
+  if (!run.RunId) return null;
+  const count = Number(run.ModelCalls) || 0;
+  let detail = callsOf.get(run.RunId);
+  if (detail) {
+    const prev = Number(detail.dataset.calls || "0");
+    if (prev === count) return detail;
+    // Count changed – update stored count.
+    detail.dataset.calls = String(count);
+    // Reset the asked flag so a later toggle re-fetches if the panel was closed.
+    detail.dataset.asked = "false";
+    // If the old element was open, refresh its contents without showing the loading placeholder.
+    if (detail.open) loadCalls(detail, run.RunId, false);
+    return detail;
+  }
+  // No cached element – create a new one.
+  const newDetail = modelCalls(run.RunId);
+  newDetail.dataset.calls = String(count);
+  callsOf.set(run.RunId, newDetail);
+  return newDetail;
+}
+
 function runItem(run, now) {
   const log = run.Steps ? [el("a", { class: "to-log", href: `#log=${encodeURIComponent(run.RunId)}` }, "Log")] : [];
-  const key = `${run.RunId} ${run.ModelCalls}`;
-  if (run.RunId && !callsOf.has(key)) callsOf.set(key, modelCalls(run.RunId));
-  return el("li", { class: "run" }, ...runHead(run, now, ...log),
-    ...[stageRow(run, now), run.RunId && callsOf.get(key)].filter(Boolean));
+  const callsDetail = getCallsDetail(run);
+  const li = el("li", { class: "run", "data-run-id": run.RunId || "" },
+    ...runHead(run, now, ...log),
+    ...[stageRow(run, now), callsDetail].filter(Boolean)
+  );
+  // Store for later reuse if it has a RunId.
+  if (run.RunId) runElements.set(run.RunId, li);
+  return li;
+}
+
+/**
+ * Update an existing run <li> element with fresh data while preserving focus.
+ * The element's children are replaced, but the <li> node itself remains, so any
+ * external references (e.g., focus) stay valid.
+ */
+function updateRunElement(li, run, now) {
+  // Record if an interactive descendant currently has focus.
+  const active = document.activeElement;
+  let selector = null;
+  if (li.contains(active)) {
+    if (active.matches("a.to-log")) selector = "a.to-log";
+    else if (active.matches("details.stages summary")) selector = "details.stages summary";
+    else if (active.matches("details.calls summary")) selector = "details.calls summary";
+  }
+  // Rebuild the inner content for this run.
+  const log = run.Steps ? [el("a", { class: "to-log", href: `#log=${encodeURIComponent(run.RunId)}` }, "Log")] : [];
+  const callsDetail = getCallsDetail(run);
+  const newChildren = [
+    ...runHead(run, now, ...log),
+    ...[stageRow(run, now), callsDetail].filter(Boolean),
+  ];
+  li.replaceChildren(...newChildren);
+  // Restore focus if needed.
+  if (selector) {
+    const newEl = li.querySelector(selector);
+    if (newEl) newEl.focus({ preventScroll: true });
+  }
 }
 
 // When the runs shown were read, such as "2:41 PM", or "Sun 2:41 PM" on another day, and what's up with newer ones.
@@ -414,9 +491,45 @@ function showRuns({ time, totals, runs, daily }, newer) {
   $("tokens24h").textContent = compact(t.Tokens24h);
   $("passed30d").textContent = percent(t.Passed30d, t.Runs30d);
   const now = new Date();
-  $("daily").replaceChildren(...spendChart(lastDays(daily, now)));
-  $("runs").replaceChildren(...(runs.length ? runs.map((run) => runItem(run, now))
-    : [el("li", { class: "label" }, "No runs in the last 30 days.")]));
+  // Preserve the spend chart's open state across refreshes.
+  const existingSpendDetails = $("daily").querySelector("details");
+  const spendElements = spendChart(lastDays(daily, now));
+  if (existingSpendDetails && spendElements[1] && spendElements[1].nodeName === "DETAILS") {
+    spendElements[1].open = existingSpendDetails.open;
+  }
+  $("daily").replaceChildren(...spendElements);
+
+  const runsContainer = $("runs");
+  // Build the list of <li> elements in order, reusing cached ones when possible.
+  const newElements = runs.length
+    ? runs.map((run) => {
+        const runId = run.RunId;
+        if (runId && runElements.has(runId)) {
+          const li = runElements.get(runId);
+          // Update its content while preserving focus where needed.
+          updateRunElement(li, run, now);
+          return li;
+        }
+        // No cached element – create a new one.
+        const li = runItem(run, now);
+        if (runId) runElements.set(runId, li);
+        return li;
+      })
+    : [el("li", { class: "label" }, "No runs in the last 30 days.")];
+
+  // Reorder DOM nodes to match newElements ordering without destroying them.
+  let i = 0;
+  for (const li of newElements) {
+    const cur = runsContainer.children[i];
+    if (cur !== li) {
+      runsContainer.insertBefore(li, cur || null);
+    }
+    i++;
+  }
+  // Remove any leftover old nodes.
+  while (runsContainer.children.length > i) {
+    runsContainer.removeChild(runsContainer.lastChild);
+  }
   showAge(time, newer);
   $("message").hidden = true;
   $("dashboard").hidden = false;
