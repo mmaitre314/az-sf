@@ -246,7 +246,7 @@ The locked half is there since 2026-12-23: the sandboxes, a small model account 
 
 1. **Triage,** the one call to the model before the agent starts.
 2. **Measure both** on 20 or so made-up reports with known answers, before a real one.
-3. **Take in real reports,** from where you decide that they arrive. Until then, whoever starts the job hands it one.
+3. **Take in real reports,** from where you decide that they arrive. Until then, whoever starts the job hands it one. What starts it then also has to notice when it breaks before its first record: the dashboard shows nothing of such a run. That happened on 2026-12-23, when the job couldn't fetch main's code.
 4. **Fix and test,** last: it needs the others. The reviews come from today's worker, which [has them now](#on-real-changes). In a locked sandbox, they need the second model on its own account as well.
 
 For you to decide, before step 3:

@@ -99,7 +99,13 @@ def main(code=None):
     def ended():
         status = arm("GET", f"{JOB}/executions/{name}?api-version=2026-07-01")["properties"].get("status")
         return status if status in ("Succeeded", "Failed", "Stopped", "Degraded") else None
-    say(f"the job has {wait_for('the job', 20, ended).lower()}")
+    status = wait_for("the job", 20, ended)
+    say(f"the job has {status.lower()}")
+    if status != "Succeeded":  # it may have broken before it could record anything, and what it printed says why
+        say("waiting for what it printed, which takes a few minutes to arrive...")
+        printed = wait_for("what the job printed", 10, lambda: query(
+            f'ContainerAppConsoleLogs | where ContainerGroupName startswith "{name}" | order by TimeGenerated asc | project Log'))
+        sys.exit("\n".join(row["Log"] for row in printed)[-10000:])
 
     run_id = "report-" + name.rpartition("-")[2]
     run = wait_for("the run's record", 10, lambda: query(

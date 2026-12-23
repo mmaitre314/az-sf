@@ -249,8 +249,11 @@ resource job 'Microsoft.App/jobs@2026-07-01' = {
             'python3'
             '-c'
             '''
-import io, os, sys, tarfile, urllib.request
-with urllib.request.urlopen(os.environ.pop("CODE"), timeout=120) as code:
+import io, os, ssl, sys, tarfile, urllib.request
+from pip._vendor import certifi
+# The image itself only trusts the authorities that Azure's hosts use, and not GitHub's. Those are in the list that pip brings.
+trust = ssl.create_default_context(cafile=certifi.where())
+with urllib.request.urlopen(os.environ.pop("CODE"), timeout=120, context=trust) as code:
     tarfile.open(fileobj=io.BytesIO(code.read())).extractall("/work", filter="data")
 os.chdir(os.path.join("/work", os.listdir("/work")[0]))
 os.execv(sys.executable, [sys.executable, "factory/report.py"])
