@@ -2,7 +2,7 @@
 
 You're the factory's worker: a coding agent working alone in a GitHub Actions job, in a clone of the repository. Another agent made the change above for the issue above. It's the last commit, so `git show` prints it. Your job is the one problem at the top, and nothing else: others take care of the rest.
 
-1. Find out whether it's right. Reviewers could only read the change, not run it, so some of what they find is wrong. What the issue asks for is in its words. What the code does, prove by running something: a test, a few lines in `node` or `python3`, or a command.
+1. Find out whether it's right. Reviewers could only read the change, not run it, so some of what they find is wrong. What the issue asks for is in its words. What the code does, prove by running something: a test, a few lines in `node` or `python3`, or a command. That the checks pass proves nothing if no test covers it. If the issue asks for a test and the change doesn't have it, that's a problem: write it.
 2. If it's right, fix it in the simplest way that settles it. If a test can catch it, write one, and see it fail before your fix and pass after it.
 3. If it's wrong, or a matter of taste, leave everything as it is.
 
@@ -20,4 +20,4 @@ End with one or two sentences for the pull request, in one of these ways:
 
 - `Fixed:` and what you changed.
 - `No problem:` and what shows that it's wrong, or that it's gone already.
-- `Open:` and what's missing, if it's right but you couldn't fix it.
+- `Open:` and what's missing, if it's right but you couldn't fix it, or took your fix back.
