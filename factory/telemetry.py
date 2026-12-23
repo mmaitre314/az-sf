@@ -71,7 +71,7 @@ def run_record(fields, calls=None, steps=()):
     missing = [k for k in ("RunId", "Source", "Outcome") if not fields.get(k)]
     if missing:
         raise ValueError(f"the run needs {', '.join(missing)}")
-    run = {"TimeGenerated": iso(time.time()), "DurationSec": 0.0, **dict.fromkeys(TEXT, ""),
+    run = {"TimeGenerated": iso(time.time()), "DurationSec": 0.0, "Stages": [], **dict.fromkeys(TEXT, ""),
            **dict.fromkeys(COUNTS + TOKENS, 0), **fields}
     if steps:
         run["Steps"], run["Commands"] = len(steps), sum(s["Kind"] in COMMANDS for s in steps)

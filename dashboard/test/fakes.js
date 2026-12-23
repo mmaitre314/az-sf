@@ -287,11 +287,13 @@ class FakeGitHub {
   }
 }
 
-// One query's answer from Log Analytics: a table of columns and rows. The columns are the sample's.
+// One query's answer from Log Analytics: a table of columns and rows. The columns are the sample's. A list, such as a run's
+// stages, comes as a string of JSON, and as null in the rows that have none.
 function table(rows, sample) {
   const names = Object.keys(sample[0]);
+  const value = (v) => v && typeof v === "object" ? JSON.stringify(v) : v;
   return { tables: [{ name: "PrimaryResult", columns: names.map((name) => ({ name, type: "dynamic" })),
-    rows: rows.map((row) => names.map((n) => row[n])) }] };
+    rows: rows.map((row) => names.map((n) => value(row[n]))) }] };
 }
 
 // The dashboard's API as Logic Apps runs it. It answers any origin's preflight, and allows any origin on every answer. It

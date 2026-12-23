@@ -21,3 +21,19 @@ When the repository's owner labels one of their own issues `factory:ready`, [.gi
 - [checks.sh](checks.sh) runs the repository's checks: the Python tests, the dashboard's browser test and a build of every Bicep file. Run it before you commit.
 - [codex-config.toml](codex-config.toml) holds Codex's settings, as a template the scripts fill in.
 - [bin/entra-token](bin/entra-token) prints a Microsoft Entra token from the managed identity, in Azure, so nothing needs an API key. [bin/github-token](bin/github-token) does the same in GitHub Actions, by trading the job's OpenID Connect token.
+
+## The stages of a run
+
+The `Stages` column of a run's record lists what the run goes through, in order, from its start to the merged change. Each run brings its own list, and the dashboard shows whatever list it gets. So a new kind of worker, or another order, takes no change to the page. A worker sends the whole list with each record, and may add to it as it goes.
+
+A stage is an object with these fields:
+
+| Field | What it holds |
+|---|---|
+| `Name` | What gets done in it, such as `Write the change` |
+| `State` | `done`, `running`, `waiting` (for the owner), `failed`, or `todo` if it's still to come |
+| `Start`, `End` | When it started and ended, such as `2026-12-13T02:36:20Z`. Left out as long as it hasn't. |
+| `Result` | What came out of it, in a few words, such as `5 reviews, 2 findings`. Left out if there's nothing to say. |
+| `Branch`, `Until` | Only in stages that end on GitHub, after the worker is done: the branch of the run's pull request, and whether the stage ends once that's `opened` or `merged`. The worker leaves such a stage `todo`, and the page asks GitHub how far it is. |
+
+Runs from before 2026-12-23, and the smoke test's, have no stages.

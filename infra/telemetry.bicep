@@ -46,6 +46,7 @@ var runColumns = [
   { name: 'CostUsd', type: 'real', description: 'Estimated cost of the tokens at list prices, in US dollars.' }
   { name: 'Url', type: 'string', description: 'Link to the pull request, or to the run\'s log.' }
   { name: 'Steps', type: 'int', description: 'Steps of the run in FactorySteps_CL.' }
+  { name: 'Stages', type: 'dynamic', description: 'List of what the run goes through, from its start to the merged change, with how far each stage is: see factory/README.md.' }
 ]
 
 var callColumns = [

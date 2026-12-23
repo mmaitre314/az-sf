@@ -69,7 +69,7 @@ FactoryRuns_CL
 | summarize arg_max(TimeGenerated, *) by RunId
 | top 25 by TimeGenerated desc
 | project TimeGenerated, RunId, Source, Task, Title, Outcome, Checks, DurationSec, ModelCalls, InputTokens, OutputTokens,
-    CostUsd, Url, Steps
+    CostUsd, Url, Steps, Stages
 '''
   // The model calls of the run that the request's run parameter names, or none. The run's ID comes from the request. It
   // goes through base64 so that, whatever it holds, it can't end the string and add to the query.
