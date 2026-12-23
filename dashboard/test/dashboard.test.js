@@ -490,6 +490,116 @@ test("a run shows a mark for each of its stages, which open to how long each too
   assert.deepEqual(drawn, [["18px", "18px", false, false], ["18px", "18px", true, true]], "an empty circle for what's to come");
 });
 
+// Pull‑request stages become links and show PR state.
+test("pull‑request stages reflect GitHub data", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  // Default FakeGitHub includes the three sample pulls.
+  const page = await open(t, entra, new FakeDashboardApi(entra));
+  await page.clock.setFixedTime(NOW);
+  await page.goto(origin + "/");
+  await settle(page);
+  // Give the pull‑request fetch a moment to complete and refresh the UI.
+  await page.waitForTimeout(20);
+  const [first] = await stagesOnPage(page);
+  // The first run now has its two PR stages updated.
+  assert.equal(first.text, "5 of 6 · Merge it");
+  assert.deepEqual(first.marks, ["good ✓", "good ✓", "good ✓", "good ✓", "good ✓", "warning !"]);
+  const openStage = first.list[4];
+  const mergeStage = first.list[5];
+  assert.deepEqual(openStage, ["good ✓", "Open a pull request", "done · #21"]);
+  assert.deepEqual(mergeStage, ["warning !", "Merge it", "waiting for you · 18 min"]);
+});
+
+test("merged pull‑request marks both stages as done", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const mergedPR = {
+    number: 31,
+    title: "Merged PR",
+    state: "closed",
+    html_url: "https://github.com/mmaitre314/az-sf/pull/31",
+    created_at: "2026-12-13T02:42:00Z",
+    closed_at: null,
+    merged_at: "2026-12-13T02:52:00Z",
+    head: { ref: "factory/issue-12-1001", repo: { full_name: "mmaitre314/az-sf" } },
+  };
+  const page = await open(t, entra, new FakeDashboardApi(entra), { github: new FakeGitHub({ pulls: [mergedPR] }) });
+  await page.clock.setFixedTime(NOW);
+  await page.goto(origin + "/");
+  await settle(page);
+  await page.waitForTimeout(20);
+  const [first] = await stagesOnPage(page);
+  // Both PR stages are now done.
+  assert.equal(first.text, "6 of 6");
+  assert.deepEqual(first.marks, ["good ✓", "good ✓", "good ✓", "good ✓", "good ✓", "good ✓"]);
+  const openStage = first.list[4];
+  const mergeStage = first.list[5];
+  assert.deepEqual(openStage, ["good ✓", "Open a pull request", "done · #31"]);
+  assert.deepEqual(mergeStage, ["good ✓", "Merge it", "done · 10 min"]);
+});
+
+test("stages stay to‑come when no matching pull‑request is found", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const otherPR = {
+    number: 40,
+    title: "Other repo PR",
+    state: "open",
+    html_url: "https://github.com/other/az-sf/pull/40",
+    created_at: "2026-12-13T02:42:00Z",
+    closed_at: null,
+    merged_at: null,
+    head: { ref: "factory/issue-12-1001", repo: { full_name: "someone-else/az-sf" } },
+  };
+  const nullRepoPR = {
+    number: 41,
+    title: "No repo PR",
+    state: "open",
+    html_url: "https://github.com/mmaitre314/az-sf/pull/41",
+    created_at: "2026-12-13T02:42:00Z",
+    closed_at: null,
+    merged_at: null,
+    head: { ref: "factory/issue-12-1001", repo: null },
+  };
+  const page = await open(t, entra, new FakeDashboardApi(entra), { github: new FakeGitHub({ pulls: [otherPR, nullRepoPR] }) });
+  await page.clock.setFixedTime(NOW);
+  await page.goto(origin + "/");
+  await settle(page);
+  await page.waitForTimeout(20);
+  const [first] = await stagesOnPage(page);
+  // Both PR stages remain unknown (to‑come).
+  assert.equal(first.text, "4 of 6 · Open a pull request");
+  const openStage = first.list[4];
+  const mergeStage = first.list[5];
+  assert.deepEqual(openStage, ["to-come", "Open a pull request", "to come"]);
+  assert.deepEqual(mergeStage, ["to-come", "Merge it", "to come"]);
+});
+
+test("a non‑GitHub PR URL does not become a link", async (t) => {
+  const entra = new FakeEntra(origin, { session: true });
+  const nonGitHubPR = {
+    number: 99,
+    title: "Non GitHub URL",
+    state: "open",
+    html_url: "https://example.com/pull/99",
+    created_at: "2026-12-13T02:42:00Z",
+    closed_at: null,
+    merged_at: null,
+    head: { ref: "factory/issue-12-1001", repo: { full_name: "mmaitre314/az-sf" } },
+  };
+  const page = await open(t, entra, new FakeDashboardApi(entra), { github: new FakeGitHub({ pulls: [nonGitHubPR] }) });
+  await page.clock.setFixedTime(NOW);
+  await page.goto(origin + "/");
+  await settle(page);
+  await page.waitForTimeout(20);
+  // Verify that the stage is still enriched with its PR state but not linked.
+  const [first] = await stagesOnPage(page);
+  const openStage = first.list[4];
+  assert.deepEqual(openStage, ["good ✓", "Open a pull request", "done · #99"]);
+  // The stage name should not be wrapped in an <a> element.
+  const openItem = page.locator("#runs .stages ol li").nth(4);
+  const link = await openItem.locator("a").count();
+  assert.equal(link, 0);
+});
+
 // A run that goes on, recorded that many seconds before NOW, with these stages.
 let runsMade = 0;
 const going = (stages, seconds = 60) => ({ ...SAMPLE.runs[0], RunId: `made-up-${++runsMade}`, Outcome: "running", Checks: "",

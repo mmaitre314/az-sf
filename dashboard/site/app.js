@@ -284,14 +284,48 @@ function stagesOf(run) {
   }
 }
 
+// Pull‑request data, keyed by branch name. Filled by `loadPullRequests()`.
+let PRsByBranch = new Map();
+
+/**
+ * Enrich a stage with pull‑request information when applicable.
+ * Returns a new stage object – the original is left unchanged.
+ */
+function augmentStage(stage) {
+  if (!stage.Branch) return stage;
+  const pr = PRsByBranch.get(stage.Branch);
+  if (!pr) return stage;
+  const enriched = { ...stage, Url: pr.html_url };
+  // The stage's `Until` tells us which PR milestone we care about.
+  if (stage.Until === "opened") {
+    enriched.State = "done";
+    enriched.Result = `#${pr.number}`;
+  } else if (stage.Until === "merged") {
+    enriched.Start = pr.created_at;
+    if (pr.merged_at) {
+      enriched.State = "done";
+      enriched.End = pr.merged_at;
+    } else if (pr.closed_at) {
+      enriched.State = "failed";
+      enriched.End = pr.closed_at;
+      enriched.Result = "closed without merging";
+    } else {
+      enriched.State = "waiting";
+      // End stays undefined – the stage is still pending.
+    }
+  }
+  return enriched;
+}
+
 // The runs whose stages are open, by their RunId: each time that the runs are read, the list of them is built again.
 const openStages = new Set();
 
 // How far a run is: a mark for each of its stages, which opens to what came of them. Null for a run without stages.
 function stageRow(run, now) {
   // In a run that stopped reporting nothing goes on anymore, and it doesn't say since when.
-  const stages = stagesOf(run).map((stage) => (
-    stage.State === "running" && lost(run, now) ? { ...stage, State: "failed", Start: "" } : stage));
+  const stages = stagesOf(run)
+    .map(augmentStage)
+    .map((stage) => (stage.State === "running" && lost(run, now) ? { ...stage, State: "failed", Start: "" } : stage));
   if (!stages.length) return null;
   const look = (stage) => STATES[stage.State] || STATES.todo;
   const mark = (stage, attrs) => el("span", { class: `mark ${look(stage)[0]}`, ...attrs }, look(stage)[1]);
@@ -308,8 +342,13 @@ function stageRow(run, now) {
       el("span", { class: "marks", role: "img", "aria-label": stages.map((s) => `${s.Name}: ${look(s)[2]}`).join(", ") },
         ...stages.map((stage) => mark(stage))),
       " ", el("span", { class: "current" }, `${done} of ${stages.length}${current ? DOT + current.Name : ""}`)),
-    el("ol", {}, ...stages.map((stage) => el("li", {}, mark(stage, { "aria-hidden": "true" }), el("div", {}, stage.Name,
-      el("div", { class: "label" }, [look(stage)[2], ...took(stage), ...(stage.Result ? [stage.Result] : [])].join(DOT)))))));
+    el("ol", {}, ...stages.map((stage) => {
+      const nameNode = safeUrl(stage.Url) ? el("a", { href: stage.Url }, stage.Name) : stage.Name;
+      return el("li", {},
+        mark(stage, { "aria-hidden": "true" }),
+        el("div", {}, nameNode,
+          el("div", { class: "label" }, [look(stage)[2], ...took(stage), ...(stage.Result ? [stage.Result] : [])].join(DOT))));
+    })));
   row.open = openStages.has(run.RunId);
   row.addEventListener("toggle", () => openStages[row.open ? "add" : "delete"](run.RunId));
   return row;
@@ -326,6 +365,16 @@ function ago(when, now) {
 // Links go to GitHub only: a run's fields come from issues, which anyone can write.
 function safeUrl(url) {
   return typeof url === "string" && url.startsWith("https://github.com/") ? url : null;
+}
+
+/**
+ * Simple helper to fetch a JSON document from the GitHub API.
+ * It aborts after 10 seconds and throws if the response is not OK.
+ */
+async function fetchGitHub(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(10e3) });
+  if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+  return await response.json();
 }
 
 // What a reply held, by its Status. Any other Status is the HTTP status of a request that failed.
@@ -415,11 +464,31 @@ function showRuns({ time, totals, runs, daily }, newer) {
   $("passed30d").textContent = percent(t.Passed30d, t.Runs30d);
   const now = new Date();
   $("daily").replaceChildren(...spendChart(lastDays(daily, now)));
-  $("runs").replaceChildren(...(runs.length ? runs.map((run) => runItem(run, now))
-    : [el("li", { class: "label" }, "No runs in the last 30 days.")]));
+  // Build the runs list using a helper to avoid duplication (used by repaintRuns as well).
+  const runsList = runs.length ? buildRunsList(runs, now) : [el("li", { class: "label" }, "No runs in the last 30 days.")];
+  $("runs").replaceChildren(...runsList);
   showAge(time, newer);
   $("message").hidden = true;
   $("dashboard").hidden = false;
+}
+
+/**
+ * Build an array of DOM elements for the runs list.
+ * Extracted from `showRuns` so that other callers (e.g., `repaintRuns`) can reuse the same logic.
+ */
+function buildRunsList(runs, now) {
+  return runs.map((run) => runItem(run, now));
+}
+
+/** Re‑render the runs list using the last read runs.
+ * Used when pull‑request data arrives after the runs were already displayed.
+ */
+function repaintRuns() {
+  if (!shown) return;
+  // If the saved state doesn't contain a runs array (e.g., runs: null), skip repainting.
+  if (!Array.isArray(shown.runs)) return;
+  const now = new Date();
+  $("runs").replaceChildren(...buildRunsList(shown.runs, now));
 }
 
 // The labels that say where the factory is with an issue, and the words for them.
@@ -430,10 +499,9 @@ const BOARD = { "factory:ready": "Waiting", "factory:pr-open": "Pull request ope
 async function showBoard() {
   const board = $("board");
   try {
-    const response = await fetch("https://api.github.com/repos/mmaitre314/az-sf/issues?state=open&per_page=100",
-      { signal: AbortSignal.timeout(10e3) });
-    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-    const issues = (await response.json()).filter((issue) => !issue.pull_request);
+    const issues = (await fetchGitHub(
+      "https://api.github.com/repos/mmaitre314/az-sf/issues?state=open&per_page=100"))
+      .filter((issue) => !issue.pull_request);
     board.replaceChildren(...Object.entries(BOARD).flatMap(([label, words]) => {
       const found = issues.filter((issue) => issue.labels.some((l) => l.name === label));
       return [el("div", { class: "label" }, `${words}: ${found.length}`),
@@ -445,6 +513,34 @@ async function showBoard() {
   } catch (e) {
     board.textContent = "GitHub didn't answer.";
     report.exception(e, { step: "issues" });
+  }
+}
+
+/**
+ * Load pull‑request data from GitHub and store it in `PRsByBranch`.
+ * The function runs once per page load. If the runs are already shown when the data arrives,
+ * it rebuilds the list so that stage marks reflect the pull‑request state.
+ */
+async function loadPullRequests() {
+  try {
+    const pulls = await fetchGitHub(
+      "https://api.github.com/repos/mmaitre314/az-sf/pulls?state=all&per_page=100");
+    // Keep only PRs whose head repo is this repository. Prefer the newest for each branch (GitHub sorts newest first).
+    const map = new Map();
+    for (const pr of pulls) {
+      if (!pr.head || !pr.head.repo) continue;
+      if (pr.head.repo.full_name !== "mmaitre314/az-sf") continue;
+      const branch = pr.head.ref;
+      if (!map.has(branch)) map.set(branch, pr);
+    }
+    PRsByBranch = map;
+  } catch (e) {
+    // If GitHub errors, report it but keep the map empty so stages stay as they were.
+    report.exception(e, { step: "pull requests" });
+    PRsByBranch = new Map();
+  } finally {
+    // If runs have already been displayed, refresh them so that the new PR info is reflected.
+    if (shown) repaintRuns();
   }
 }
 
@@ -625,6 +721,8 @@ async function main() {
   addEventListener("hashchange", showView);
   const asked = performance.now();
   const board = showBoard();
+  // Start loading pull‑request information in parallel. The UI will be refreshed when the data arrives.
+  loadPullRequests();
   try {
     const read = { ...runsIn(await askApi(config.apiUrl, result.accessToken)), account, time: Date.now() };
     note("Runs read in", `${Math.round(performance.now() - asked)} ms`);
