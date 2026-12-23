@@ -523,14 +523,41 @@ async function showBoard() {
   }
 }
 
-// Reads the runs again, as when you come back from a log that you read for a while.
+// Reads the runs again, as when you come back from a log that you read for a while. Returns whether it could.
 async function updateRuns() {
-  showAge(shown.time, "updating…");
   try {
     showRuns({ ...runsIn(await api.ask("")), time: Date.now() });
+    return true;
   } catch (e) {
     showAge(shown.time, "couldn't update");
     report.exception(e, { step: "runs" });
+    return false;
+  }
+}
+
+// Waits this long, and then until the page can be seen.
+async function waitToBeSeen(ms) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  while (document.visibilityState !== "visible") {
+    await new Promise((resolve) => document.addEventListener("visibilitychange", resolve, { once: true }));
+  }
+}
+
+// While a run goes on, reads the runs again as often as the worker records one, as long as you look at them. A run's pull
+// request opens a minute or so after its end, so the page also looks for that, for up to OPENS_WITHIN.
+const UPDATE_AFTER = 30e3; // ms
+const UPDATE_WITHIN = 5 * 60e3; // ms, when the API keeps failing
+const OPENS_WITHIN = 5 * 60e3; // ms
+async function followRuns() {
+  for (let wait = UPDATE_AFTER; ;) {
+    await waitToBeSeen(wait);
+    if (openedLog) continue;
+    const now = new Date();
+    const goesOn = shown.runs.some((run) => run.Outcome === "running" && !lost(run, now));
+    const opensSoon = shown.runs.some((run) => run.Outcome !== "running" && now - parseTime(run.TimeGenerated) < OPENS_WITHIN
+      && stagesOf(run).some((stage) => stage.Until === "opened" && !pulls.has(stage.Branch)));
+    if (opensSoon) await readPulls();
+    if (goesOn) wait = (await updateRuns()) ? UPDATE_AFTER : Math.min(2 * wait, UPDATE_WITHIN);
   }
 }
 
@@ -705,6 +732,7 @@ async function main() {
     note("Runs read in", `${Math.round(performance.now() - asked)} ms`);
     showRuns(read);
     keepRuns(read);
+    followRuns();
     await board;
     return "dashboard";
   } catch (e) {

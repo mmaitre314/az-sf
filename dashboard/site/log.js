@@ -191,7 +191,10 @@ function showView(e) {
     delete document.body.dataset.view;
     $("log").replaceChildren();
     scrollTo(0, runsScroll);
-    if (shown && Date.now() - shown.time > RELOAD_AFTER) updateRuns();
+    if (shown && Date.now() - shown.time > RELOAD_AFTER) {
+      showAge(shown.time, "updating…");
+      updateRuns();
+    }
   }
 }
 
@@ -228,9 +231,6 @@ async function openLog(runId, run) {
         + failure(e);
       report.exception(e, { step: "log" });
     }
-    await new Promise((resolve) => setTimeout(resolve, wait));
-    while (document.visibilityState !== "visible") {
-      await new Promise((resolve) => document.addEventListener("visibilitychange", resolve, { once: true }));
-    }
+    await waitToBeSeen(wait);
   }
 }

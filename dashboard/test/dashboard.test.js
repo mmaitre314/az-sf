@@ -562,16 +562,32 @@ test("a stage's name and result show as text, and don't push the page sideways",
   assert.deepEqual([run.text, run.list[0].slice(1)], [`0 of 41 · ${odd}`, [odd, `going on · 60 s · ${odd}`]]);
 });
 
-// The page at NOW, with the sample's runs or others, and what GitHub has of pull requests.
-async function openRuns(t, { github = new FakeGitHub({ pulls: [] }), ...more } = {}) {
+// The page with these runs, for tests of what it does with them later: when it reads them again, or GitHub answers.
+async function openRuns(t, { github = new FakeGitHub({ pulls: [] }), timers, ...more } = {}, options = {}) {
   const entra = new FakeEntra(origin, { session: true });
   const api = new FakeDashboardApi(entra, more);
-  const page = await open(t, entra, api, { github, ...UTC });
-  await page.clock.setFixedTime(NOW);
+  const page = await open(t, entra, api, { github, ...UTC, ...options });
+  await (timers ? page.clock.install({ time: NOW }) : page.clock.setFixedTime(NOW));
   await page.goto(origin + "/");
   await settle(page);
-  return { page, api, github, asked: (what) => github.calls.filter(({ url }) => url.includes(`/${what}?`)).length };
+  const pass = async (seconds) => { // goes on at once
+    await page.clock.fastForward(seconds * 1000);
+    await page.waitForTimeout(150);
+  };
+  const asked = (what) => github.calls.filter(({ url }) => url.includes(`/${what}?`)).length;
+  return { page, api, github, pass, asked, reads: () => asksRuns(api) };
 }
+const asksRuns = (api) => api.calls.filter(({ url }) => !/&(run|log)=/.test(url)).length;
+
+// What the page says of the runs' age, from now on.
+const agesOf = async (page) => {
+  await page.evaluate(() => {
+    window.ages = [];
+    const age = document.getElementById("age");
+    new MutationObserver(() => window.ages.push(age.textContent)).observe(age, { childList: true });
+  });
+  return () => page.evaluate(() => window.ages);
+};
 
 test("a run's last stages show what became of its pull request on GitHub", async (t) => {
   const github = new FakeGitHub();
@@ -645,7 +661,7 @@ test("reading the runs again leaves what you opened and where you are as it was"
   const asked = () => api.calls.map(({ url }) => new URL(url).searchParams.get("run")).filter(Boolean);
   const update = async (now) => {
     api.runs = now;
-    await page.evaluate(() => updateRuns());
+    assert.equal(await page.evaluate(() => updateRuns()), true);
   };
   const costMore = () => { api.daily = api.daily.map((day) => ({ ...day, CostUsd: day.CostUsd + 1 })); };
   const costs = () => table.locator("td:last-child").allTextContents();
@@ -710,6 +726,81 @@ test("reading the runs again leaves what you opened and where you are as it was"
     assert.deepEqual(await page.locator("#runs .title").allTextContents(), now.map((run) => run.Title));
     assert.equal(await page.getByText("No runs in the last 30 days.").count(), now.length ? 0 : 1);
   }
+});
+
+test("while a run goes on, and you look at the runs, the page reads them again every 30 seconds", async (t) => {
+  const run = { ...going([], 5), RunId: SAMPLE.runs[0].RunId, Checks: "Writing the change" }; // which has a log
+  const record = (seconds, news) => Object.assign(run, news, { TimeGenerated: new Date(NOW + seconds * 1000).toISOString() });
+  const { page, api, pass, reads } = await openRuns(t, { runs: [run], timers: true }, { expected: /status of 502/ });
+  const shows = () => page.locator("#runs .run").innerText();
+  const ages = await agesOf(page);
+  await tellThatYou(page, "leave");
+  await pass(31);
+  assert.equal(reads(), 1, "nobody's looking");
+  await tellThatYou(page, "comeBack");
+  await page.waitForTimeout(150);
+  assert.equal(reads(), 2);
+  record(55, { Checks: "Finding 1 of 2" });
+  await pass(20);
+  assert.equal(reads(), 2);
+  await pass(11);
+  assert.equal(reads(), 3);
+  assert.match(await shows(), /Finding 1 of 2/);
+
+  // An open log reads on by itself.
+  await openLogOf(page);
+  await pass(31);
+  assert.equal(reads(), 3);
+  await page.goBack();
+
+  // When the API fails, the runs stay, and the page waits longer.
+  api.broken = true;
+  await pass(31);
+  assert.equal(reads(), 4);
+  assert.match((await look(page)).age, /couldn't update/);
+  assert.match(await shows(), /Finding 1 of 2/);
+  api.broken = false;
+  await pass(31);
+  assert.equal(reads(), 4);
+  await pass(31);
+  assert.equal(reads(), 5);
+  assert.doesNotMatch((await look(page)).age, /update/);
+  record(200, { Outcome: "passed", Checks: "all 6 passed" });
+  await pass(31);
+  assert.equal(reads(), 6);
+  assert.match(await shows(), /all 6 passed/);
+  await pass(600);
+  assert.equal(reads(), 6, "nothing goes on anymore");
+  assert.deepEqual((await ages()).filter((age) => /updating/.test(age)), [], "nothing flickers");
+});
+
+test("the page doesn't read again without a run that goes on, or for one that stopped reporting", async (t) => {
+  for (const runs of [SAMPLE.runs, [going([], 11 * 60)]]) {
+    const { pass, reads } = await openRuns(t, { runs, timers: true });
+    await pass(31);
+    await pass(31);
+    assert.equal(reads(), 1);
+  }
+});
+
+test("a run's pull request shows soon after the run, for which the page asks GitHub again, for five minutes", async (t) => {
+  const run = going(SAMPLE.runs[0].Stages, 5);
+  const { page, github, pass, asked } = await openRuns(t, { runs: [run], timers: true });
+  await pass(31);
+  assert.equal(asked("pulls"), 1, "not while the run goes on");
+  Object.assign(run, { Outcome: "passed", TimeGenerated: new Date(NOW + 40e3).toISOString() });
+  await pass(31);
+  await pass(31);
+  assert.equal(asked("pulls"), 2);
+  github.pulls = SAMPLE.pulls;
+  await pass(31);
+  assert.equal((await stagesOnPage(page))[0].text, "5 of 6 · Merge it");
+  await pass(31);
+  assert.equal(asked("pulls"), 3);
+
+  const without = await openRuns(t, { runs: [{ ...run, TimeGenerated: new Date(NOW).toISOString() }], timers: true });
+  for (let i = 0; i < 12; i++) await without.pass(31);
+  assert.equal(without.asked("pulls"), 10, "it may never open");
 });
 
 // The run whose log the sample has.
@@ -878,9 +969,10 @@ test("the way back from a log leads to the runs as you left them, and they're re
   await page.waitForTimeout(300);
   assert.deepEqual([(await shows()).log, api.calls.length], [true, called]);
   api.totals = [{ ...SAMPLE.totals[0], Runs24h: 6 }];
+  const ages = await agesOf(page);
   await page.goBack();
   await page.waitForFunction(() => document.getElementById("runs24h").textContent === "6");
-  assert.equal(plain((await look(page)).age), "As of 5:00 AM");
+  assert.deepEqual((await ages()).map(plain), ["As of 3:00 AM · updating…", "As of 5:00 AM"]);
   assert.deepEqual(asksFor(api).slice(-1), ["runs"]);
 
   // When they can't be read again, the old ones stay.
