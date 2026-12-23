@@ -164,8 +164,9 @@ run_checks() { # runs main's checks on the agent's clone as it is, and sets chec
   note checks "$checks" "$OUT/checks.txt" $checks_rc $(($(date +%s%3N) - from))
 }
 
-work() { # has an agent do what ~/prompt.md says, until the checks pass: work SECONDS FROM_COMMIT
-  # Sets rc, said (the agent's last message), round, checks_rc and checks.
+work() { # has an agent do what ~/prompt.md says, until the checks pass: work SECONDS FROM_COMMIT [ALL_OR_NOTHING]
+  # Sets rc, said (the agent's last message), round, checks_rc and checks. With ALL_OR_NOTHING, what an agent leaves half done
+  # when its time is up goes away, so nobody checks it.
   local deadline=$((SECONDS + $1)) resume= before
   before=$(cat "$OUT/codex.jsonl" 2>/dev/null | wc -l)
   round=1
@@ -177,6 +178,7 @@ work() { # has an agent do what ~/prompt.md says, until the checks pass: work SE
     [ $rc = 0 ] || sudo pkill -KILL -u agent  # what a Codex that was cut off left running
     # With nothing changed, the checks would end as they did. If they failed and the agent says that they pass, let's see.
     if [ $checks_rc = 0 ] && unchanged "$2"; then break; fi
+    if [ $rc != 0 ] && [ -n "${3:-}" ]; then break; fi
     log "checks, round $round"
     run_checks
     if [ $checks_rc = 0 ] || [ $rc != 0 ] || [ $round -ge "$ROUNDS" ] || [ $((deadline - SECONDS)) -lt 60 ] || unchanged "$2"; then break; fi
@@ -222,7 +224,7 @@ settle() { # has a fresh agent settle one problem with the change: settle STAGE 
       "$3" "$(jq -r '.body // ""' "$OUT/issue.json")" "$diff"
     cat factory/prompts/fixer.md; } | tee -a "$OUT/fixer-prompts.md" | sudo tee "$AGENT_HOME/prompt.md" >/dev/null
   shim "$FIX_MAX_CALLS" $limit
-  work $limit "$good"
+  work $limit "$good" $([ $was = 0 ] && echo all-or-nothing)  # if the checks failed and now pass, that counts anyway
   left=$((left - (SECONDS - from)))
   [[ $said =~ $ending ]] && what=${BASH_REMATCH[1]} how=${BASH_REMATCH[2]}
   how=${how:-$said}

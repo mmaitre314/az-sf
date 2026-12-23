@@ -84,6 +84,8 @@ def test_a_fix_only_goes_in_if_its_done_and_the_checks_pass(work, models, adds, 
     steps = [json.loads(line) for line in (out / "steps.jsonl").read_text().splitlines()]
     assert [(step["Text"], step["ExitCode"]) for step in steps if "of 2: " in step["Text"]] == [
         ("Finding 1 of 2: open", 1), ("Finding 2 of 2: fixed", 0)]
+    assert [step["Kind"] for step in steps].count("checks") == 3 + {"bad\n": 2, "undo\n": 1, "half\n": 1}.get(adds, 0), (
+        "none after an agent that changed nothing, or whose time was up: what it left half done goes away")
     patch = (out / "patch.diff").read_text()
     assert patch.endswith("\n+more\n+fix\n") and re.findall(r"\+\+\+ b/(.+)", patch) == ["fix.txt", "more.txt", "old.txt", "work.txt"]
     assert (out / "summary.md").read_text().endswith(f"\n   **Open:** {came_of_it}\n2. `a.py`, at `helo`: A typo. (low)\n"

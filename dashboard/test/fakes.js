@@ -13,10 +13,15 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
+const vm = require("node:vm");
 const { chromium } = require("playwright");
 const apiConfig = require("../api/config/index.js");
 
 const SITE = path.resolve(__dirname, "../site");
+// With a script that doesn't parse, each test would wait ten seconds for a page that never comes. So this says at once where.
+for (const file of fs.readdirSync(SITE).filter((name) => name.endsWith(".js")).map((name) => path.join(SITE, name))) {
+  new vm.Script(fs.readFileSync(file, "utf8"), { filename: file });
+}
 const SAMPLE = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../sample.json"), "utf8"));
 const SCHEMA = JSON.parse(fs.readFileSync(path.join(__dirname, "envelopes.schema.json"), "utf8"));
 const SITE_CONFIG = JSON.parse(fs.readFileSync(path.join(SITE, "staticwebapp.config.json"), "utf8"));
