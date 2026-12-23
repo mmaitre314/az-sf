@@ -23,7 +23,7 @@ Three custom tables in the `factory-logs` workspace ([infra/telemetry.bicep](../
 
 | Table | One row per | Columns |
 |---|---|---|
-| `FactoryRuns_CL` | Agent run (a worker run, or a smoke test task) | Where it came from (`Source`, `Repo`, `Task`, `Title`, `Url`), agent and model, `Outcome` (running, passed, failed, no_change, timeout, error), the checks, duration, commands, model calls and tries, tokens (input, cached, output, reasoning), and `CostUsd` |
+| `FactoryRuns_CL` | Agent run (of a worker, or a smoke test task) | Where it came from (`Source`, `Repo`, `Task`, `Title`, `Url`), agent and model, `Outcome` (running, passed, failed, no_change, timeout, error), its [stages](../factory/README.md#the-stages-of-a-run), the checks, duration, commands, model calls and tries, tokens (input, cached, output, reasoning), and `CostUsd` |
 | `FactoryCalls_CL` | Model call | Run, model, status, tries, latency, tokens, and the tool calls the shim rewrote or recovered |
 | `FactorySteps_CL` | Step of a run's log | Run and step number, kind (what the agent thought and said, read, searched, ran and changed, plus the worker's stages, checks and reviews), its text and output, exit code, lines added and removed, and duration |
 
@@ -38,7 +38,7 @@ The Foundry resource also sends its own logs and metrics to the workspace, throu
 
 - **The workspace:** it turns shared keys off (`disableLocalAuth`), and a policy denies workspaces, or Application Insights, that turn them back on ([infra/main.bicep](../infra/main.bicep)).
 - **The route in:** records go through a data collection rule of kind Direct, which has its own Logs Ingestion endpoint.
-- **Who may send:** only identities with the Monitoring Metrics Publisher role on that rule. Today that's the agents' managed identity.
+- **Who may send:** only identities with the Monitoring Metrics Publisher role on that rule. Today that's the agents' managed identity, and the one of the job that works on reports ([docs/08](08-workers-and-trust.md#what-keeps-a-report-out-of-github)).
 - **The token:** [factory/telemetry.py](../factory/telemetry.py) sends with an Entra token. In Azure it comes from the managed identity. In GitHub Actions it comes from trading the job's OpenID Connect token ([factory/bin/github-token](../factory/bin/github-token)).
 
 The first 5 GB a month are free, and the workspace caps ingestion at 0.1 GB a day. The logs are most of it: in nine rehearsals, one was 160 to 660 KB, so the cap is about 150 runs a day. Everything goes after 30 days.
@@ -180,7 +180,7 @@ What they changed:
 ### Limits
 
 - **No CI on the pull requests.** Pull requests opened with the job's GitHub token don't start other workflows. The worker runs the checks itself and reports them in the pull request.
-- **The logs are public, for now.** Each run's artifact holds its log for 14 days, and anyone signed in to GitHub can download it. That's fine for work on this repository. The logs of workers on vulnerability reports have to stay in Azure ([#11](https://github.com/mmaitre314/az-sf/issues/11)).
+- **This worker's logs are public.** Each run's artifact holds its log for 14 days, and anyone signed in to GitHub can download it. That's fine for work on this repository. The worker on vulnerability reports [keeps everything in Azure](08-workers-and-trust.md#what-keeps-a-report-out-of-github).
 - **One run per issue at a time.** Runs on different issues go in parallel. Standard GitHub-hosted runners are free and unlimited for public repositories, and GitHub Free allows 20 jobs at once ([GitHub's Actions limits](https://docs.github.com/en/actions/reference/limits)). The model runs out first: the deployment takes about a million tokens a minute, and an agent uses about 0.4 million. So two can work at a time. With more, the shim waits for its turn, and the agents get less done in their 30 minutes.
 
 ## The phone dashboard

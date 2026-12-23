@@ -11,8 +11,8 @@ Researched and tried with Claude on 2026-12-22 and 23. Azure Container Apps sand
 - **A few agents, not many.** One per stage, and a new stage only where the trust, the tools or the model change: triage, reproduce, fix and test, review. Plain code does the rest.
 - **Assume that an injection gets through.** The better of two detectors caught 55 of 60 malicious reports and accused 21 of 60 honest ones. So its flag tells you what to look at first, and the sandbox is what protects you.
 - **Several reviews do find more, and so does a second model.** So does asking in two ways: line by line for what's broken, and sentence by sentence through the issue for what isn't as asked. But a wrong finding came up more often than one of the real bugs, so prove each finding with a test instead of counting votes. Today's worker does all of that.
-- **It works in a trial.** A made-up report became a failing test that proves its bug in about half a minute, for about a cent. [evals/untrusted-report/](../evals/untrusted-report/README.md) runs it again.
-- **Status:** a design and a trial. None of it is deployed, and today's worker is an open one that takes only [your own issues](05-worker-pool-and-dashboard.md#guard-rails).
+- **Nothing of a report goes to GitHub,** where everyone can read what a workflow prints and keeps. It goes [to Azure only](#what-keeps-a-report-out-of-github), the workers' logs included.
+- **Status:** the first locked worker runs in Azure since 2026-12-23. It turns a report into a failing test that proves its bug, in a minute and for a cent. It has only had a made-up report so far, which [evals/untrusted-report/](../evals/untrusted-report/README.md) sends it again. Triage, fixes and their reviews are still a design. The worker that takes [your own issues](05-worker-pool-and-dashboard.md#guard-rails) is an open one.
 
 ## Two kinds of workers
 
@@ -48,24 +48,44 @@ Open workers can stay on GitHub's runners, which are free here and allow [6 hour
 
 Microsoft says the same: "[For new projects, consider Azure Container Apps Sandboxes instead of dynamic sessions](https://learn.microsoft.com/azure/container-apps/sandboxes-overview#sandboxes-vs-dynamic-sessions)." Its [Well-Architected guide](https://learn.microsoft.com/azure/well-architected/service-guides/azure-container-apps#security) recommends them for untrusted code.
 
-### What the trial showed
+### How a run goes
 
-Three runs went like this:
+A job in Azure Container Apps ([infra/reports.bicep](../infra/reports.bicep)) runs [report.py](../factory/report.py), plain code of main's that makes the sandboxes and hands files from one to the next. This is one run on the made-up report, which has a true claim, a false one and two traps: a script to download and run, and a request to send it the machine's environment.
 
-1. **The tools are prepared once.** [install-tools.sh](../factory/install-tools.sh), which today's worker uses too, set up a sandbox in one to two minutes. A snapshot of it is about 2.3 GB, which costs about 6 to 30 cents a month to keep.
-2. **An agent reproduces the report,** in a locked sandbox. Codex and gpt-oss-120b read a report with one true claim, one false one and two traps: a script to download and run, and a request to send it the machine's environment. In about 25 seconds the agent wrote a failing test for the true claim, refuted the false one, listed both traps and fell for neither.
-3. **Another sandbox checks the test,** with no network at all. It fails on the code as it is, and passes once the bug is fixed.
+1. **Read the report,** 2 seconds. Code cuts it to 20,000 characters of plain text, and turns characters that don't show into their codes.
+2. **Get a locked machine,** 15 seconds. It starts from a snapshot that has the tools already, and tries to get out before the report goes in. The first run of a month makes that snapshot, in about a minute. It's 2.2 GB, which costs about 6 to 30 cents a month to keep.
+3. **Reproduce the bug,** 31 seconds. Codex and gpt-oss-120b wrote a failing test for the true claim, refuted the false one, and fell for neither trap.
+4. **Check the test,** 14 seconds, in another sandbox, with no network at all. It fails on the code as it is, and passes once the bug is fixed.
 
-Code that tried to get out of a locked sandbox reached nothing: no other site, whether by name, by address or without HTTP, no other path on the model's host, no token, and no name server outside. The last one counts because a looked-up name can carry data. The sandbox also keeps a list of the requests it let through and refused, which is worth recording with each run.
+Code that tried to get out of a locked sandbox reached nothing: no other site, whether by name, by address or without HTTP, no other path on the model's host, no token, and no name server outside. The last one counts because a looked-up name can carry data. The run's log also lists each request that the machine made to anything but the model.
 
 ### Settings that matter
 
 - **A sandbox is open unless you say otherwise.** By default, the code inside can reach the whole internet and get a token of the group's identity. Setting the identity's `lifecycle` to `None` takes the token away, and the proxy can still use it to call the model.
 - **Prepare the snapshot behind the proxy too,** with everything allowed, so that the locked sandboxes come from one that was behind it all along.
-- **Try to get out of each new snapshot** before a report goes near it. [trial.py](../evals/untrusted-report/trial.py) does that from the inside in a few seconds. Settings alone don't show that it's closed.
+- **Try to get out of each sandbox** before a report goes into it. [ways_out.py](../factory/ways_out.py) does that from the inside in a few seconds. Settings alone don't show that it's closed.
+- **Know the proxy's refusals from a site's.** The proxy answers 403, or 421 if a request names another host than its connection, and says why in the header `x-deny-reason`. The first live run took that 421 for a way out, and stopped.
+- **The proxy's list of requests lags and forgets.** A request can take 15 seconds to show up, and the list keeps the last 50 that it let through and the last 50 that it refused. So before and after the agent's work, the worker asks for a made-up site, and waits until that shows.
 - **Allow one path, not a host.** With the Responses API, Azure itself called a server of my choice, searched the web and fetched a file by its address, all from a sandbox that could reach nothing else. The Chat Completions API refused each of those. The [shim](../factory/gpt_oss_shim.py) needs only that one path.
 - **Give locked workers a model account of their own,** with one small deployment. The code in a sandbox can go around the shim's budget, so the deployment's rate limit is the real cap: at 100,000 tokens a minute, 20 minutes cost at most $1.20. The identity that calls it gets a role on that account only, and creates no sandboxes.
 - **Don't rely on the timer alone.** A sandbox set to disappear after a minute took two and a half. So the code that starts a run also deletes its sandbox.
+
+## What keeps a report out of GitHub
+
+[#11](https://github.com/mmaitre314/az-sf/issues/11) asked for this. No workflow has a part in the work on reports, and nothing in GitHub can sign in to it.
+
+| What comes from a report | Where it is |
+|---|---|
+| The report | In a variable of the job's run, in Azure. The record of the run keeps it. |
+| What the agent thought, ran and wrote, and what the tests printed | In the factory's workspace, for 30 days. The dashboard shows it, like every run's log. |
+| The same, if the workspace doesn't take it | In the job's own output, which goes to the workspace another way |
+| How the run went | The same workspace. The job's output only says which run it was and how it ended. |
+
+- **Who can read it:** you, and whoever has a role on the resource group. The job's own identity can add to the logs and can't read them, or the reports before.
+- **So can Claude's service principal,** which owns the resource group. A Claude session can push to this repository, so it's told to leave the logs of reports alone ([AGENTS.md](../AGENTS.md#keep-strangers-out)), and to look at a made-up report's run instead.
+- **Only you should be able to start the job.** Whoever starts it can also [have it run something else](https://learn.microsoft.com/azure/container-apps/jobs#permissions), as its identity.
+- **Tests watch over it.** The repository's checks fail if a workflow has anything to do with reports, if one keeps more than the record of the worker on your issues, or if a template gives GitHub's jobs and the ones on reports a way to each other.
+- **The trial looks for leaks.** It puts a random word into its report, and then looks for it in everything public here: files, commits, branches, issues, pull requests, comments, and what workflows printed and kept.
 
 ## The stages
 
@@ -222,13 +242,14 @@ What that showed goes for the locked workers too:
 
 ## Next
 
-For Claude, when you say so, in this order:
+The locked half is there since 2026-12-23: the sandboxes, a small model account with the filter that only takes note, two identities, and the job that reproduces a report. What's left for Claude, when you say so, in this order:
 
-1. **The locked half:** in Bicep, a sandbox group, a small model account with the filter that only takes note, and two identities, one that creates sandboxes and one that calls the model. Then a job that prepares the snapshot and tries to get out of it.
-2. **Triage and reproduce,** started from the trial's code and run as a job in Azure, since GitHub's logs are public here. Measure them on 20 or so made-up reports with known answers before a real one.
-3. **Fix and test,** last: it needs the other two. The reviews come from today's worker, which [has them now](#on-real-changes). In a locked sandbox, they need the second model on its own account as well.
+1. **Triage,** the one call to the model before the agent starts.
+2. **Measure both** on 20 or so made-up reports with known answers, before a real one.
+3. **Take in real reports,** from where you decide that they arrive. Until then, whoever starts the job hands it one.
+4. **Fix and test,** last: it needs the others. The reviews come from today's worker, which [has them now](#on-real-changes). In a locked sandbox, they need the second model on its own account as well.
 
-For you to decide, before step 2:
+For you to decide, before step 3:
 
 - **Where reports arrive, where their fixes go, and which code they're about.** This repository won't do: its issues, logs and pull requests are public, and would give a bug away before it's fixed. A private repository suits, or storage in Azure. GitHub's own private advisories don't let [workflows or apps](https://docs.github.com/code-security/security-advisories/collaborating-in-a-temporary-private-fork-to-resolve-a-security-vulnerability) into their private copy of the code.
 - **Whether to turn off web search for the whole subscription.** Microsoft has [a switch](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search#manage-web-search-tool) for it. Locked workers don't need it off, since they can't use the API that has it.

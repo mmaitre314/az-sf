@@ -24,9 +24,9 @@ param dailyCapGb string = '0.1'
 var runColumns = [
   { name: 'TimeGenerated', type: 'dateTime', description: 'When the run was recorded: at its end, or before that with the outcome running.' }
   { name: 'RunId', type: 'string', description: 'Unique ID of the run. Its model calls in FactoryCalls_CL and its steps in FactorySteps_CL have the same RunId.' }
-  { name: 'Source', type: 'string', description: 'What started the run: smoke for the smoke test, worker for an issue.' }
+  { name: 'Source', type: 'string', description: 'What started the run: smoke for the smoke test, worker for an issue, report for a report from a stranger.' }
   { name: 'Repo', type: 'string', description: 'GitHub repository the agent worked on, as owner/name. Empty for the smoke test.' }
-  { name: 'Task', type: 'string', description: 'Issue number, or the name of the smoke test\'s task.' }
+  { name: 'Task', type: 'string', description: 'Issue number, or the name of the smoke test\'s task. Empty for a report.' }
   { name: 'Title', type: 'string', description: 'Title of the issue or task.' }
   { name: 'Agent', type: 'string', description: 'Coding agent and its version, such as codex-cli 0.177.3.' }
   { name: 'Model', type: 'string', description: 'Model deployment the agent used.' }
@@ -193,5 +193,6 @@ resource foundryLogs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' 
 }
 
 output workspaceName string = workspace.name
+output ruleName string = rule.name
 output ingestionEndpoint string = rule.properties.endpoints.logsIngestion
 output ruleImmutableId string = rule.properties.immutableId

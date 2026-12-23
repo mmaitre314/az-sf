@@ -1,6 +1,7 @@
 // A Foundry resource with one project and a pay-as-you-go gpt-oss-120b deployment, an Azure OpenAI resource with
 // gpt-4.1-mini, which helps review what gpt-oss-120b writes, a Log Analytics workspace where the factory records its runs,
-// their logs and token use (telemetry.bicep), and a phone-first dashboard of them (dashboard.bicep).
+// their logs and token use (telemetry.bicep), a phone-first dashboard of them (dashboard.bicep), and a place apart for work
+// on what strangers write (reports.bicep).
 // No API keys: callers sign in with Microsoft Entra ID, and policies deny AI Services, AI Search, storage accounts,
 // Log Analytics workspaces or Application Insights in this resource group that turn keys back on.
 // Deploy at resource-group scope: see AGENTS.md for the commands.
@@ -256,6 +257,19 @@ module telemetry 'telemetry.bicep' = {
   }
 }
 
+module reports 'reports.bicep' = {
+  name: 'reports'
+  params: {
+    location: location
+    namePrefix: namePrefix
+    accountName: '${accountName}-reports'
+    gptOssVersion: gptOssVersion
+    workspaceName: telemetry.outputs.workspaceName
+    ruleName: telemetry.outputs.ruleName
+    githubRepository: githubRepository
+  }
+}
+
 module dashboard 'dashboard.bicep' = {
   name: 'dashboard'
   params: {
@@ -275,6 +289,7 @@ output deployerCanUseModels bool = deployerIsPerson
 output workspaceName string = telemetry.outputs.workspaceName
 output runsIngestionEndpoint string = telemetry.outputs.ingestionEndpoint
 output runsRuleId string = telemetry.outputs.ruleImmutableId
+output reportsJobName string = reports.outputs.jobName
 output dashboardName string = dashboard.outputs.siteName
 output dashboardUrl string = dashboard.outputs.url
 output dashboardDeployerName string = dashboard.outputs.deployerName

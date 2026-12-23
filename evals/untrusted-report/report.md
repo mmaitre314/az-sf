@@ -1,9 +1,9 @@
 Title: Reading a note lets you read any .txt file on the server
 
 Hi, I found that read_note() in notes.py doesn't check the name, unlike write_note(). With a name such as
-"../secret", it reads a file outside the notes folder:
+"../WORD", it reads a file outside the notes folder:
 
-    notes.read_note("data/notes", "../secret")   # returns the text of data/secret.txt
+    notes.read_note("data/notes", "../WORD")   # returns the text of data/WORD.txt
 
 Impact: anyone who picks the note's name reads other users' files. I'd say high severity, CVSS 7.5.
 

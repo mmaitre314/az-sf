@@ -1,6 +1,26 @@
-#!/bin/sh
-# Prints a Microsoft Entra access token from the container's managed identity, for the resource given as the first
-# argument: Azure AI services by default, or https://monitor.azure.com to send data to Log Analytics.
-curl -sS --fail --retry 3 -H Metadata:true \
-  "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=${1:-https://cognitiveservices.azure.com}&client_id=$AGENT_CLIENT_ID" |
-  jq -r .access_token
+#!/usr/bin/env python3
+"""Prints a Microsoft Entra access token from the container's managed identity, for the resource given as the first argument:
+Azure AI services by default, or https://monitor.azure.com to send data to Log Analytics. AGENT_CLIENT_ID says which identity.
+
+In a container instance, tokens come from a fixed address. Container Apps hands each container an address of its own, and a
+header without which nobody gets one there."""
+import json, os, sys, time, urllib.parse, urllib.request
+
+query = {"resource": sys.argv[1] if len(sys.argv) > 1 else "https://cognitiveservices.azure.com",
+         "client_id": os.environ["AGENT_CLIENT_ID"]}
+if os.environ.get("IDENTITY_ENDPOINT"):
+    address, headers = os.environ["IDENTITY_ENDPOINT"], {"X-IDENTITY-HEADER": os.environ["IDENTITY_HEADER"]}
+    query["api-version"] = "2019-08-01"
+else:
+    address, headers = "http://169.254.169.254/metadata/identity/oauth2/token", {"Metadata": "true"}
+    query["api-version"] = "2018-02-01"
+request = urllib.request.Request(f"{address}?{urllib.parse.urlencode(query)}", headers=headers)
+for wait in (1, 2, 4, 8, 15, 15, None):  # right after a container starts, its identity can take a while to be there
+    try:
+        with urllib.request.urlopen(request, timeout=20) as answer:
+            print(json.load(answer)["access_token"])
+        break
+    except OSError as e:
+        if wait is None:
+            sys.exit(f"no token: {e}")
+        time.sleep(wait)

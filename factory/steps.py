@@ -163,7 +163,9 @@ def from_session(rows):
     for row in rows:
         try:
             step = session.step(row)
-        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+            if step and not (0 <= step[1] < 1e9 and 0 < step[0] < 1e11):
+                raise ValueError("a time that can't be")
+        except (AttributeError, IndexError, KeyError, OverflowError, TypeError, ValueError):
             odd += 1  # Codex writes it differently now, or the agent wrote to the file. The rest is worth having.
             continue
         if step:
@@ -192,6 +194,13 @@ def read(path):
                 pass
 
 
+def record(number, end, ms, step):
+    """The FactorySteps_CL record of a step."""
+    start = datetime.datetime.fromtimestamp(end - ms / 1000, datetime.timezone.utc)
+    return {"TimeGenerated": start.isoformat(timespec="milliseconds").replace("+00:00", "Z"), "Step": number,
+            "Path": "", "Output": "", **step, "DurationMs": ms}
+
+
 def steps(sessions, notes):
     """The steps of a run, in order."""
     found, last = [], 0
@@ -201,13 +210,11 @@ def steps(sessions, notes):
         found.append((last, end, ms, step))
     found += [(end, end, ms, step) for end, ms, step in from_notes(read(notes))]
     for number, (_, end, ms, step) in enumerate(sorted(found, key=lambda step: step[0]), 1):
-        start = datetime.datetime.fromtimestamp(end - ms / 1000, datetime.timezone.utc)
-        yield {"TimeGenerated": start.isoformat(timespec="milliseconds").replace("+00:00", "Z"), "Step": number,
-               "Path": "", "Output": "", **step, "DurationMs": ms}
+        yield record(number, end, ms, step)
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    for record in steps(*sys.argv[1:]):
-        print(json.dumps(record))
+    for row in steps(*sys.argv[1:]):
+        print(json.dumps(row))
