@@ -284,6 +284,21 @@ function stagesOf(run) {
   }
 }
 
+// The factory's pull requests by their branch, as GitHub's API has them, once it has answered.
+let pulls = new Map();
+
+// A stage that ends on GitHub, after the worker is done, with how far its pull request is. Any other stays as it is.
+function onGitHub(stage) {
+  const pull = pulls.get(stage.Branch);
+  if (!pull) return stage;
+  const found = { ...stage, Url: pull.html_url };
+  if (stage.Until === "opened") return { ...found, State: "done", Result: `#${pull.number}` };
+  found.Start = pull.created_at;
+  if (pull.merged_at) return { ...found, State: "done", End: pull.merged_at };
+  if (pull.closed_at) return { ...found, State: "failed", End: pull.closed_at, Result: "closed without merging" };
+  return { ...found, State: "waiting" };
+}
+
 // The runs whose stages are open, by their RunId: each time that the runs are read, the list of them is built again.
 const openStages = new Set();
 
@@ -291,7 +306,7 @@ const openStages = new Set();
 function stageRow(run, now) {
   // In a run that stopped reporting nothing goes on anymore, and it doesn't say since when.
   const stages = stagesOf(run).map((stage) => (
-    stage.State === "running" && lost(run, now) ? { ...stage, State: "failed", Start: "" } : stage));
+    stage.State === "running" && lost(run, now) ? { ...stage, State: "failed", Start: "" } : onGitHub(stage)));
   if (!stages.length) return null;
   const look = (stage) => STATES[stage.State] || STATES.todo;
   const mark = (stage, attrs) => el("span", { class: `mark ${look(stage)[0]}`, ...attrs }, look(stage)[1]);
@@ -308,7 +323,8 @@ function stageRow(run, now) {
       el("span", { class: "marks", role: "img", "aria-label": stages.map((s) => `${s.Name}: ${look(s)[2]}`).join(", ") },
         ...stages.map((stage) => mark(stage))),
       " ", el("span", { class: "current" }, `${done} of ${stages.length}${current ? DOT + current.Name : ""}`)),
-    el("ol", {}, ...stages.map((stage) => el("li", {}, mark(stage, { "aria-hidden": "true" }), el("div", {}, stage.Name,
+    el("ol", {}, ...stages.map((stage) => el("li", {}, mark(stage, { "aria-hidden": "true" }), el("div", {},
+      safeUrl(stage.Url) ? el("a", { href: stage.Url }, stage.Name) : stage.Name,
       el("div", { class: "label" }, [look(stage)[2], ...took(stage), ...(stage.Result ? [stage.Result] : [])].join(DOT)))))));
   row.open = openStages.has(run.RunId);
   row.addEventListener("toggle", () => openStages[row.open ? "add" : "delete"](run.RunId));
@@ -404,6 +420,13 @@ function showAge(time, newer = "") {
 }
 
 let shown = null; // the runs on the page, and when they were read
+
+function listRuns() {
+  const now = new Date();
+  $("runs").replaceChildren(...(shown.runs.length ? shown.runs.map((run) => runItem(run, now))
+    : [el("li", { class: "label" }, "No runs in the last 30 days.")]));
+}
+
 function showRuns({ time, totals, runs, daily }, newer) {
   shown = { runs, time };
   const t = totals[0] || {};
@@ -413,10 +436,8 @@ function showRuns({ time, totals, runs, daily }, newer) {
   $("cost30d").textContent = money(t.Cost30d);
   $("tokens24h").textContent = compact(t.Tokens24h);
   $("passed30d").textContent = percent(t.Passed30d, t.Runs30d);
-  const now = new Date();
-  $("daily").replaceChildren(...spendChart(lastDays(daily, now)));
-  $("runs").replaceChildren(...(runs.length ? runs.map((run) => runItem(run, now))
-    : [el("li", { class: "label" }, "No runs in the last 30 days.")]));
+  $("daily").replaceChildren(...spendChart(lastDays(daily, new Date())));
+  listRuns();
   showAge(time, newer);
   $("message").hidden = true;
   $("dashboard").hidden = false;
@@ -425,15 +446,34 @@ function showRuns({ time, totals, runs, daily }, newer) {
 // The labels that say where the factory is with an issue, and the words for them.
 const BOARD = { "factory:ready": "Waiting", "factory:pr-open": "Pull request open", "factory:needs-work": "Needs you" };
 
-// Shows how many open issues have each of the factory's labels, with links to the newest. GitHub's public API takes 60
-// requests an hour without a token, and lists pull requests too. Never fails, so that the runs show anyway.
+// A list from GitHub's public API, which takes 60 requests an hour without a token.
+const REPO = "mmaitre314/az-sf";
+async function askGitHub(path) {
+  const response = await fetch(`https://api.github.com/repos/${REPO}/${path}&per_page=100`,
+    { signal: AbortSignal.timeout(10e3) });
+  if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+  return response.json();
+}
+
+// Finds the pull requests of the factory's branches, and shows the runs' stages that end with them. Never fails, so that the
+// runs show anyway.
+async function readPulls() {
+  try {
+    // Anyone can open one from a copy of their own, with a branch of the same name. The newest comes first.
+    const ours = (await askGitHub("pulls?state=all")).filter((pull) => pull.head.repo?.full_name === REPO);
+    pulls = new Map(ours.reverse().map((pull) => [pull.head.ref, pull]));
+    if (shown) listRuns();
+  } catch (e) {
+    report.exception(e, { step: "pull requests" });
+  }
+}
+
+// Shows how many open issues have each of the factory's labels, with links to the newest. GitHub lists pull requests with
+// them. Never fails, so that the runs show anyway.
 async function showBoard() {
   const board = $("board");
   try {
-    const response = await fetch("https://api.github.com/repos/mmaitre314/az-sf/issues?state=open&per_page=100",
-      { signal: AbortSignal.timeout(10e3) });
-    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-    const issues = (await response.json()).filter((issue) => !issue.pull_request);
+    const issues = (await askGitHub("issues?state=open")).filter((issue) => !issue.pull_request);
     board.replaceChildren(...Object.entries(BOARD).flatMap(([label, words]) => {
       const found = issues.filter((issue) => issue.labels.some((l) => l.name === label));
       return [el("div", { class: "label" }, `${words}: ${found.length}`),
@@ -624,7 +664,7 @@ async function main() {
   showView();
   addEventListener("hashchange", showView);
   const asked = performance.now();
-  const board = showBoard();
+  const board = Promise.all([showBoard(), readPulls()]);
   try {
     const read = { ...runsIn(await askApi(config.apiUrl, result.accessToken)), account, time: Date.now() };
     note("Runs read in", `${Math.round(performance.now() - asked)} ms`);

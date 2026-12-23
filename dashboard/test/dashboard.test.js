@@ -562,6 +562,81 @@ test("a stage's name and result show as text, and don't push the page sideways",
   assert.deepEqual([run.text, run.list[0].slice(1)], [`0 of 41 · ${odd}`, [odd, `going on · 60 s · ${odd}`]]);
 });
 
+// The page at NOW, with the sample's runs or others, and what GitHub has of pull requests.
+async function openRuns(t, { github = new FakeGitHub({ pulls: [] }), ...more } = {}) {
+  const entra = new FakeEntra(origin, { session: true });
+  const api = new FakeDashboardApi(entra, more);
+  const page = await open(t, entra, api, { github, ...UTC });
+  await page.clock.setFixedTime(NOW);
+  await page.goto(origin + "/");
+  await settle(page);
+  return { page, api, github, asked: (what) => github.calls.filter(({ url }) => url.includes(`/${what}?`)).length };
+}
+
+test("a run's last stages show what became of its pull request on GitHub", async (t) => {
+  const github = new FakeGitHub();
+  const { page, asked } = await openRuns(t, { github });
+  const again = async (pulls) => {
+    github.pulls = pulls;
+    await page.reload();
+    await settle(page);
+    return (await stagesOnPage(page))[0];
+  };
+  const links = (run) => page.locator("#runs .run").nth(run).locator(".stages li a")
+    .evaluateAll((all) => all.map((link) => [link.textContent, link.href]));
+  const to = (n) => ["Open a pull request", "Merge it"].map((name) => [name, `https://github.com/mmaitre314/az-sf/pull/${n}`]);
+  const [waits, closed, ...older] = await stagesOnPage(page);
+  assert.deepEqual([waits.text, ...waits.list.slice(4)], ["5 of 6 · Merge it", ["good ✓", "Open a pull request", "done · #21"],
+    ["warning !", "Merge it", "waiting for you · 18 min"]]);
+  assert.deepEqual([closed.text, ...closed.list.slice(4)], ["3 of 6 · Write the change",
+    ["good ✓", "Open a pull request", "done · #20"], ["critical ✗", "Merge it", "failed · 60 min · closed without merging"]]);
+  assert.deepEqual(older, SAMPLE.runs.slice(2).map(() => null));
+  assert.deepEqual([await links(0), await links(1)], [to(21), to(20)]);
+  assert.equal(asked("pulls"), 1);
+
+  const [others, ours] = SAMPLE.pulls;
+  const merged = { ...ours, number: 23, closed_at: "2026-12-13T02:52:00Z", merged_at: "2026-12-13T02:52:00Z" };
+  const done = await again([merged, { ...ours, closed_at: "2026-12-13T02:43:00Z" }]);
+  assert.deepEqual([done.text, done.list[4][2], done.list[5]], ["6 of 6", "done · #23", ["good ✓", "Merge it", "done · 10 min"]],
+    "the newest one of a branch counts");
+  // The branch of someone else's copy can have any name, and a copy that's gone is null.
+  const strangers = [others, { ...others, number: 24, head: { ...others.head, repo: null } }];
+  assert.equal((await again([...strangers, ours])).list[4][2], "done · #21");
+  assert.equal((await again(strangers)).text, "4 of 6 · Open a pull request");
+  assert.equal((await again([{ ...ours, html_url: "javascript:alert(1)" }])).text, "5 of 6 · Merge it");
+  assert.deepEqual(await links(0), [], "no link to anywhere but GitHub");
+});
+
+test("the runs don't wait for GitHub's pull requests, and show without them", async (t) => {
+  const github = new FakeGitHub();
+  const [handle, answers] = [github.handle.bind(github), []];
+  github.handle = async (route, url) => {
+    if (url.pathname.endsWith("/pulls")) await new Promise((resolve) => answers.push(resolve));
+    return handle(route, url);
+  };
+  const entra = new FakeEntra(origin, { session: true });
+  const page = await open(t, entra, new FakeDashboardApi(entra), { github, expected: /status of 403/ });
+  const load = async () => {
+    await page.goto(origin + "/");
+    await page.locator("#runs .stages").first().waitFor();
+    assert.equal((await stagesOnPage(page))[0].text, "4 of 6 · Open a pull request");
+  };
+  await load();
+  await page.locator("#runs .stages summary").first().click();
+  answers.pop()();
+  await page.waitForFunction(() => /Merge it/.test(document.querySelector("#runs .current").textContent));
+  assert.equal((await stagesOnPage(page))[0].open, true);
+  await settle(page);
+  for (const trouble of [{ status: 403 }, { status: 200, pulls: { message: "odd" } }]) {
+    Object.assign(github, trouble);
+    await load();
+    answers.pop()();
+    const shown = await settle(page);
+    assert.deepEqual([shown.runs, shown.message], [SAMPLE.runs.length, null]);
+    assert.equal((await stagesOnPage(page))[0].text, "4 of 6 · Open a pull request");
+  }
+});
+
 // The run whose log the sample has.
 const LOGGED = SAMPLE.runs[0];
 
