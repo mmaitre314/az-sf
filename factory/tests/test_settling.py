@@ -19,8 +19,10 @@ def test_an_agent_of_its_own_settles_each_finding(work, models, tmp_path):  # no
         assert "# The issue: Write\n\nLines." in question and "You're the factory's worker" in question and "Be brief." in question
         assert "\n+more" in question and ("\n line 1\n" in question) is ("Go through the change" in question)
     author, again, first, second = rounds_of(home)
-    for agent, problem, change in ((first, "- `b.py`, at `return n`: Always n. Never 0. (high)\n- `b.py`, at", "+more\n+more\n"),
-                                   (second, "- `a.py`, at `helo`: A typo. (low)\n\n#", "+more\n+more\n+fix\n")):
+    for agent, problem, change, once_more in (
+            (first, "- `b.py`, at `return n`: Always n. Never 0. (high)\n- `b.py`, at", "+more\n+more\n",
+             "`b.py`, at `return n`: Always n. Never 0. (high) Found 3 times."),
+            (second, "- `a.py`, at `helo`: A typo. (low)\n\n#", "+more\n+more\n+fix\n", "`a.py`, at `helo`: A typo. (low)")):
         assert "resume" not in agent["args"], "it doesn't know what the others thought"
         prompt = agent["args"][-1]
         assert prompt.startswith("Settle a finding from the reviews of the change for issue #7 of this repository: Write\n\n"
@@ -28,6 +30,7 @@ def test_an_agent_of_its_own_settles_each_finding(work, models, tmp_path):  # no
                                  "with it.\n\n# The problem\n\n" + problem)
         assert "\n\n# The issue\n\nLines.\n\n# The change, as it is now\n\ndiff --git" in prompt and change in prompt
         assert "Your job is the one problem at the top" in prompt and "Round 2." not in prompt
+        assert prompt.endswith("\n\n# Once more: the problem that is your job\n\n" + once_more), "or it takes on the whole issue"
         assert agent["last"].startswith("The change\n") and change in agent["last"], "all of it is in the last commit"
         assert agent["before"].endswith("line 19\n"), "and what was there before in the one before it"
     assert "A typo" not in first["args"][-1] and "Always n" not in second["args"][-1]

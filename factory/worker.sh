@@ -229,6 +229,7 @@ settled() { # says what came of a problem, in the job's log, the run's log and t
 left=$FIX_TIMEOUT
 settle() { # has a fresh agent settle one problem with the change: settle STAGE TASK PROBLEM IN_SHORT
   # If it fixes it and the checks pass, its version becomes the $good one. Otherwise, all stays as it was.
+  # The prompt ends with the problem once more. When that was only at the top, most agents went over the whole change instead.
   local limit=$((left < FIX_EACH ? left : FIX_EACH)) from=$SECONDS was=$checks_rc checks_were=$checks diff new what= how= edited=yes
   local ending='(Fixed|No problem|Open)[*_]*:[*_`]*[[:space:]]*([^[:space:]].*)'
   if [ $limit -lt 60 ]; then settled "$1" "$4" Open "nobody got to this one before the time was up."; return; fi
@@ -240,7 +241,9 @@ settle() { # has a fresh agent settle one problem with the change: settle STAGE 
       "$2" "$ISSUE" "$title" $((limit / 60)) "$FIX_MAX_CALLS"
     printf '# The problem\n\n%s\n\n# The issue\n\n%s\n\n# The change, as it is now\n\n%s\n\n' \
       "$3" "$(jq -r '.body // ""' "$OUT/issue.json")" "$diff"
-    cat factory/prompts/fixer.md; } | tee -a "$OUT/fixer-prompts.md" | sudo tee "$AGENT_HOME/prompt.md" >/dev/null
+    cat factory/prompts/fixer.md
+    printf '\n# Once more: the problem that is your job\n\n%s\n' "$4"; } |
+    tee -a "$OUT/fixer-prompts.md" | sudo tee "$AGENT_HOME/prompt.md" >/dev/null
   shim "$FIX_MAX_CALLS" $limit
   work $limit "$good" $([ $was = 0 ] && echo all-or-nothing)  # if the checks failed and now pass, that counts anyway
   left=$((left - (SECONDS - from)))

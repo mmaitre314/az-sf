@@ -11,7 +11,8 @@ from test_worker import progress, rounds_of, run, stages_of, work  # noqa: F401,
 
 def get_the_checks_to_pass(agent, output):
     """Whether that's what an agent was asked for, with how the checks ended and more time than a finding gets."""
-    return agent["args"][-1].startswith(
+    prompt = agent["args"][-1]
+    return prompt.endswith("\n\n# Once more: the problem that is your job\n\nThe checks failed: enough lines") and prompt.startswith(
         "Get factory/checks.sh to pass with the change for issue #7 of this repository: Write\n\nYou have 16 minutes and 80 commands "
         "for it. Your fix only goes in if factory/checks.sh passes with it.\n\n# The problem\n\nfactory/checks.sh fails with it. "
         f"This is how its output ends:\n\nFAIL enough lines\n{output}\n\n# The issue")
