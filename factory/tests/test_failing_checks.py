@@ -6,7 +6,7 @@ import os
 import pytest
 
 from test_review import models, says  # noqa: F401, the first one is a fixture
-from test_worker import rounds_of, run, stages_of, work  # noqa: F401, two are fixtures
+from test_worker import progress, rounds_of, run, stages_of, work  # noqa: F401, two are fixtures
 
 
 def get_the_checks_to_pass(agent, output):
@@ -56,6 +56,7 @@ def test_while_the_checks_fail_nobody_looks_into_what_the_reviews_find(work, mod
     assert stages_of(out)[-1] == "Reviewing the change", "putting older tests back couldn't show anything either"
     assert [(step["Text"], step["ExitCode"]) for step in steps if step["Kind"] == "review" and "of 2: " in step["Text"]] == [
         ("Finding 1 of 2: open", 1), ("Finding 2 of 2: open", 1)]
+    assert progress(out)[1:] == [("failed", "failed: enough lines"), ("done", "4 reviews, 2 findings"), ("failed", "2 open")]
 
 
 def test_the_checks_count_for_the_version_thats_kept(work, models):  # noqa: F811

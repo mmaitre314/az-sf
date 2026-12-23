@@ -7,7 +7,7 @@ import re
 import pytest
 
 from test_review import TYPO, models, says  # noqa: F401, the second one is a fixture
-from test_worker import rounds_of, run, stages_of, work  # noqa: F401, two are fixtures
+from test_worker import progress, rounds_of, run, stages_of, work  # noqa: F401, two are fixtures
 
 
 def test_an_agent_of_its_own_settles_each_finding(work, models, tmp_path):  # noqa: F811
@@ -61,6 +61,8 @@ What the checks and the reviews found in that version, and what came of it, open
     assert [(step["Text"], step["Output"], step["ExitCode"]) for step in steps if "of 2: " in step["Text"]] == [
         ("Finding 1 of 2: fixed", "it's 0 now.", 0), ("Finding 2 of 2: no problem", "`helo` is a name.", 0)]
     assert [step["Kind"] for step in steps].count("checks") == 4, "not again after an agent that changed nothing"
+    assert progress(out) == [("done", "main's checks pass"), ("done", "all 1 passed, in round 2"), ("done", "4 reviews, 2 findings"),
+                             ("done", "1 fixed, 1 no problem")]
 
 
 @pytest.mark.parametrize("adds, says, came_of_it", [
@@ -123,6 +125,7 @@ def test_the_factory_puts_back_the_older_tests_that_an_agent_bent_to_fit(work, m
     assert stages_of(out)[3:] == ["Reviewing the change", "Finding 1 of 1", "Looking at the older tests once more"] + [
         f"Older test {n} of 3" for n in (1, 2, 3) if seconds]
     assert (out / "checks.txt").read_text().endswith("ok   enough lines\n"), "of the version that's kept"
+    assert progress(out)[3] == ("failed", record["Checks"].partition("1 finding: ")[2])
 
 
 def test_a_long_change_isnt_in_the_prompt(work, models):  # noqa: F811
@@ -139,6 +142,7 @@ def test_nothing_happens_after_reviews_that_find_nothing(work, models):  # noqa:
     record = json.loads((out / "record.json").read_text())
     assert (record["Outcome"], record["Checks"]) == ("passed", "all 1 passed; 4 reviews, 0 findings")
     assert (out / "summary.md").read_text() == "Round 1.\n"
+    assert progress(out)[2:] == [("done", "4 reviews, 0 findings"), ("done", "nothing to settle")]
 
 
 def test_reviews_that_cant_start_dont_lose_the_change(work):  # noqa: F811

@@ -59,15 +59,25 @@ stage() { # starts a stage of the run, which the dashboard shows until the next 
   note stage "$1"
 }
 
+stages() { # changes the run's list of stages, which shows on the dashboard how far it is: stages JQ_OPTIONS_AND_FILTER
+  jq "$@" "$OUT/stages.json" >"$OUT/stages.new" && mv "$OUT/stages.new" "$OUT/stages.json"
+}
+begin() { # begins a stage of that list, which are fewer than the log's: begin NAME
+  stages --arg name "$1" 'map(if .Name == $name then . + {State: "running", Start: (now | todate)} else . end)'
+}
+end() { # ends the one that's running, if any: end STATE RESULT
+  stages --arg state "$1" --arg result "$2" \
+    'map(if .State == "running" then . + {State: $state, End: (now | todate), Result: $result} else . end)'
+}
 record() { # records the run as it stands, with its model calls and the steps so far: record OUTCOME CHECKS
   # The agent could have put anything there, such as a link to a file of the job's user. So it's the agent who reads it.
   as_agent "timeout 20 cat ~/.codex/sessions/*/*/*/*.jsonl" 2>/dev/null </dev/null | head -c 50000000 >"$OUT/sessions.jsonl"
   python3 factory/steps.py "$OUT/sessions.jsonl" "$OUT/notes.jsonl" >"$OUT/steps.jsonl"
   jq -n --arg id "worker-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-1}" --arg repo "$GITHUB_REPOSITORY" --arg task "$ISSUE" \
     --arg title "$title" --arg agent "$agent" --arg outcome "$1" --arg checks "$2" --arg url "$run_url" \
-    --argjson secs $(($(date +%s) - started)) \
+    --argjson secs $(($(date +%s) - started)) --slurpfile stages "$OUT/stages.json" \
     '{RunId: $id, Source: "worker", Repo: $repo, Task: $task, Title: $title, Agent: $agent, Model: "gpt-oss-120b",
-      Outcome: $outcome, Checks: $checks, DurationSec: $secs, Url: $url}' >"$OUT/run.json"
+      Outcome: $outcome, Checks: $checks, DurationSec: $secs, Url: $url, Stages: $stages[0]}' >"$OUT/run.json"
   if [ -n "${FACTORY_INGEST_ENDPOINT:-}" ]; then
     FACTORY_TOKEN_COMMAND="$TOKEN_COMMAND https://monitor.azure.com" \
       python3 factory/telemetry.py "$OUT/run.json" "$OUT/shim.log" "$OUT/steps.jsonl"
@@ -84,6 +94,7 @@ recording() { # runs a command, and records the run every $EVERY seconds until i
 finish() { # records the run however it ended, and reports it to the workflow
   local changed=false
   [ -s "$OUT/patch.diff" ] && changed=true
+  end failed "$checks"  # if it stopped in the middle of a stage
   record "$outcome" "$checks"
   # The record with the totals from the model calls, for the pull request and the job summary
   FACTORY_INGEST_ENDPOINT='' python3 factory/telemetry.py "$OUT/run.json" "$OUT/shim.log" "$OUT/steps.jsonl" |
@@ -95,6 +106,13 @@ finish() { # records the run however it ended, and reports it to the workflow
 }
 trap finish EXIT
 
+# The last two happen on GitHub, once the worker is done, and the dashboard asks GitHub about them.
+jq -n --arg branch "factory/issue-$ISSUE-${GITHUB_RUN_ID:-0}" '[
+  {Name: "Set up"}, {Name: "Write the change"}, {Name: "Review it"}, {Name: "Settle the findings"},
+  {Name: "Open a pull request", Branch: $branch, Until: "opened"}, {Name: "Merge it", Branch: $branch, Until: "merged"}
+] | map(. + {State: "todo"})' >"$OUT/stages.json"
+
+begin "Set up"
 stage "Setting up"
 gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" >"$OUT/issue.json" || exit 1
 # Whoever wrote an issue can change it at any time, even after the owner has read it and started this run. So the agent
@@ -272,8 +290,10 @@ if [ $checks_rc != 0 ]; then
   log "$checks"
   exit 1
 fi
+end done "main's checks pass"
 
 shim "$MAX_CALLS" "$TIMEOUT"
+begin "Write the change"
 stage "Writing the change"
 work "$TIMEOUT" "$base"
 [ $round = 1 ] || checks+=", in round $round"
@@ -293,7 +313,9 @@ if [ -n "$good" ]; then
       "Get factory/checks.sh to pass with" \
       "factory/checks.sh fails with it. This is how its output ends:"$'\n\n'"$(tail -c 16000 "$OUT/checks.txt")" "The checks $checks"
   fi
+  end "$([ $checks_rc = 0 ] && echo done || echo failed)" "$checks"
 
+  begin "Review it"
   stage "Reviewing the change"
   as_agent "git show --format= $good" >"$OUT/change.diff"
   # The same with the whole of each file that changed, unless that's more than a model can read at once
@@ -305,6 +327,9 @@ if [ -n "$good" ]; then
   reviews=$(jq .reviews "$OUT/found.json") found=$(jq '.problems | length' "$OUT/found.json")
   reviewed="$reviews review$([ "$reviews" = 1 ] || echo s), $found finding$([ "$found" = 1 ] || echo s)"
   log "$reviewed"
+  end "$([ "$reviews" = 0 ] && echo failed || echo done)" "$reviewed"
+
+  begin "Settle the findings"
   for n in $(seq "$found"); do
     short=$(jq -r ".problems[$n - 1] | .[0] + if length > 1 then \" Found \(length) times.\" else \"\" end" "$OUT/found.json")
     if [ $checks_rc != 0 ]; then
@@ -337,12 +362,16 @@ if [ -n "$good" ]; then
     jq -s -r --arg stage "$1" 'map(select(.stage | startswith($stage))) | group_by(.what) |
       map("\(length) \(.[0].what | ascii_downcase)") | join(", ")' "$OUT/settled.jsonl"
   }
-  [ "$found" = 0 ] || reviewed+=": $(came_of Finding)"
-  [ "$places" = 0 ] || reviewed+="; older tests: $(came_of "Older test")"
-  checks+="; $reviewed"
+  came=  # such as "1 fixed, 2 open; older tests: 1 put back"
+  [ "$found" = 0 ] || came=$(came_of Finding)
+  [ "$places" = 0 ] || came+="${came:+; }older tests: $(came_of "Older test")"
+  end "$([[ $came == *" open"* ]] && echo failed || echo done)" "${came:-nothing to settle}"
+  checks+="; $reviewed${came:+$([ "$found" = 0 ] && echo ";" || echo ":") $came}"
   # If the first agent ran out of time, something may be missing, unless it was reviewed and nothing is left open.
   rc=$wrote
   if [ $checks_rc = 0 ] && [ "$reviews" != 0 ] && ! grep -q '"what":"Open"' "$OUT/settled.jsonl"; then rc=0; fi
+else
+  end failed "the agent changed nothing"
 fi
 
 as_agent "git add -A && git diff --cached --binary $base" >"$OUT/patch.diff"

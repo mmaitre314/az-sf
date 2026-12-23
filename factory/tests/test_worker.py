@@ -1,6 +1,7 @@
 """Tests for the worker's two scripts, factory/worker.sh and factory/publish.sh, up to where they need a real machine."""
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -195,6 +196,19 @@ def stages_of(out):
     return [step["Text"] for step in steps if step["Kind"] == "stage"]
 
 
+def progress(out):
+    """The state of the worker's own stages in the run's last record, and what came of each. The rest is the same for all runs."""
+    stages = json.loads((out / "record.json").read_text())["Stages"]
+    assert [stage["Name"] for stage in stages] == ["Set up", "Write the change", "Review it", "Settle the findings",
+                                                   "Open a pull request", "Merge it"]
+    assert [{**stage, "Name": ""} for stage in stages[4:]] == [
+        {"Name": "", "State": "todo", "Branch": "factory/issue-7-99", "Until": until} for until in ("opened", "merged")]
+    times = [stage[at] for stage in stages for at in ("Start", "End") if at in stage]
+    assert times == sorted(times) and all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", time) for time in times)
+    assert all((("Start" in stage), ("End" in stage)) == ((stage["State"] != "todo",) * 2) for stage in stages)
+    return [(stage["State"], stage.get("Result")) for stage in stages[:4]]
+
+
 @pytest.mark.parametrize("adds, passes_with, rounds, outcome, checks", [
     ("more\n", 1, 1, "passed", "all 1 passed"),
     ("more\n", 3, 3, "passed", "all 1 passed, in round 3"),
@@ -224,6 +238,9 @@ def test_the_agent_gets_to_fix_what_the_checks_find(work, adds, passes_with, rou
     ended = [step["ExitCode"] for step in steps if step["Kind"] == "checks"]
     assert ended == ([0] + [1] * (rounds - 1) + [0] if adds else [0]), "not again if the agent changed nothing"
     assert record["Steps"] == len(steps) == (3 + 4 * rounds + 7 if adds else 6)
+    assert progress(out) == [("done", "main's checks pass"), *(
+        [("done", checks), ("failed", "0 reviews, 0 findings"), ("done", "nothing to settle")] if adds else
+        [("failed", "the agent changed nothing"), ("todo", None), ("todo", None)])]
 
 
 def test_the_worker_doesnt_start_if_the_checks_fail_on_main(work):
@@ -233,6 +250,7 @@ def test_the_worker_doesnt_start_if_the_checks_fail_on_main(work):
     record = json.loads((out / "record.json").read_text())
     assert (record["Outcome"], record["Checks"], record["Tries"]) == ("error", "didn't start: main's own checks failed: enough lines", 0)
     assert stages_of(out) == ["Setting up", "Checking main as it is"]
+    assert progress(out) == [("failed", record["Checks"]), *[("todo", None)] * 3]
 
 
 def test_a_test_that_stalls_once_doesnt_stop_a_run(work):
@@ -252,6 +270,9 @@ def test_the_owner_can_follow_a_run(work, ingestion):  # noqa: F811
     assert {(run["Outcome"], run["Checks"]) for run in runs[1:-1]} >= {("running", "Writing the change")}
     assert (runs[-1]["Outcome"], runs[-1]["Checks"], runs[-1]["Steps"]) == ("passed", "all 1 passed; 0 reviews, 0 findings", 14)
     assert {run["RunId"] for run in runs} == {"worker-99-1"}
+    states = [[stage["State"] for stage in run["Stages"]] for run in runs]
+    assert states[0] == ["running", *["todo"] * 5] and ["done", "running", *["todo"] * 4] in states
+    assert not any("End" in stage for run in runs for stage in run["Stages"] if stage["State"] == "running")
     steps = [[step["Kind"] for step in body] for stream, body in sent if stream == "FactorySteps"]
     assert sum(steps, []) == ["stage", "stage", "checks", "stage", "command", "said", "checks", "stage", *["review"] * 4, "stage",
                               "review"], "each goes once"
